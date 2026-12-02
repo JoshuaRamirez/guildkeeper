@@ -1,0 +1,29 @@
+# Packages this repository's addon folder with the BigWigs packager and uploads the zip to the CurseForge project
+# named by `## X-Curse-Project-ID` in its .toc, and to this repository's GitHub releases. It runs only when a tag is
+# pushed (for example `git tag 0.1.0 && git push --tags`), so a plain push publishes nothing.
+#
+# Needs one repository secret, CF_API_KEY: a CurseForge API token (CurseForge > My Account > API Tokens).
+# GITHUB_TOKEN is provided by GitHub Actions itself.
+name: Package and release
+
+on:
+  push:
+    tags:
+      - "*"
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      CF_API_KEY: ${{ secrets.CF_API_KEY }}
+      GITHUB_OAUTH: ${{ secrets.GITHUB_TOKEN }}
+    permissions:
+      contents: write
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Package and upload
+        uses: BigWigsMods/packager@v2

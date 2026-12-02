@@ -1,0 +1,400 @@
+select(2, ...).Loaded[#select(2, ...).Loaded + 1] = "Core/Net.lua" -- stamp
+-- Net.lua
+-- Layer: infrastructure. How one GuildKeeper talks to the GuildKeepers of guildmates (3.1.0-build.6).
+--
+-- The guild lead, 2026-11-30: "the core addon needs to be able to network with other players running the addon in
+-- the same guild so that the exceptions can transfer p2p/group somehow - i know addons can do this". This is the
+-- transport; Core/ExceptionSync.lua is the first thing that uses it. Design:
+-- docs/design/2026-11-30-guildkeeper-dual-bars-timed-exceptions-p2p.md, section 4.
+--
+-- THE CHANNEL. Addon messages under one prefix (Net.PREFIX), through GK.AddonChannel (Core/Compat.lua): GUILD to
+-- everyone in the guild who runs GuildKeeper, PARTY or RAID to a group, WHISPER to one player. A message is at most
+-- 255 bytes, so a payload is cut into chunks and put back together on the other side.
+--
+-- WHAT A MESSAGE IS. A table written with Share.Encode (Core/Share.lua: strings, numbers, booleans and tables, read
+-- back by a parser that builds data and nothing else). NOTHING IN A MESSAGE IS EVER RUN: there is no loadstring
+-- here or anywhere a message reaches. In front of it, the Adler-32 of the encoded bytes, checked before the parser
+-- sees them. Each chunk is `<kind><id>.<seq>.<n>|<bytes>`, the kind one capital letter.
+--
+-- WHO IS HEARD. A message from anyone who is not in my guild's roster right now is dropped before it is read,
+-- whatever channel it came on (a party member from another guild included). What a guildmate's message may DO is
+-- its subscriber's rule (ExceptionSync: records only from the trusted ranks); the transport hands the subscriber
+-- the sender's roster record to decide with.
+--
+-- DORMANT UNTIL USED. Nothing is registered (no prefix, no event) until a feature subscribes, so an install whose
+-- features use no sync -- the core alone, the Recruiter alone -- listens to nothing.
+--
+-- THE THROTTLE. The client lets an addon send a burst of messages and then about one a second; past that it drops
+-- them, and a flood can disconnect the player. Everything goes through one queue drained by a token bucket
+-- (Net.BURST at once, Net.REFILL more each second), so a large catch-up takes longer instead of costing anything.
+
+local _, GK = ...
+
+local Net = GK.NewModule("Net")
+
+Net.PREFIX = "GKNet1"          -- at most 16 characters (the client's limit)
+Net.PROTOCOL = 1
+Net.MESSAGE_LIMIT = 255        -- the client's, per addon message
+Net.CHUNK = 240                -- what one chunk may carry including its header, under the limit with room
+Net.MAX_CHUNKS = 64            -- a payload over ~15 KB is refused rather than sent
+Net.ASSEMBLY_TIMEOUT = 30      -- seconds an unfinished payload waits for its NEXT chunk (restarted by each one)
+Net.PAYLOAD_BUDGET = 5000      -- bytes a feature should keep one payload under (~23 chunks): split larger ones
+Net.MAX_ASSEMBLIES = 8         -- unfinished payloads held per sender
+Net.BURST = 8
+Net.REFILL = 1                 -- messages per second after the burst
+Net.ROSTER_TTL = 10            -- seconds the guild roster index is reused
+Net.CHANNELS = { GUILD = true, PARTY = true, RAID = true, WHISPER = true }
+Net.DROP_REASONS = { "non-guild", "wrong-guild", "untrusted-rank", "bad-checksum", "malformed", "duplicate",
+	"timeout", "self", "wrong-prefix", "too-large", "send-failed", "unknown-kind" }
+
+-- ---------------------------------------------------------------------------
+-- Names
+-- ---------------------------------------------------------------------------
+
+--- A character's name with no realm and no case, for matching a sender against the roster.
+function Net.NameKey(name)
+	if type(name) ~= "string" then return nil end
+	name = name:gsub("^%s+", ""):gsub("%s+$", ""):gsub("%-[^%-]*$", "")
+	if name == "" then return nil end
+	return name:lower()
+end
+
+local ID_ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyz"
+local function Base36(n)
+	local out = ""
+	repeat
+		local d = n % 36
+		out = ID_ALPHABET:sub(d + 1, d + 1) .. out
+		n = math.floor(n / 36)
+	until n == 0
+	return out
+end
+
+-- ---------------------------------------------------------------------------
+-- Counters
+-- ---------------------------------------------------------------------------
+
+local function NewStats()
+	local dropped = {}
+	for _, reason in ipairs(Net.DROP_REASONS) do dropped[reason] = 0 end
+	return {
+		sent = 0, sentChunks = 0, sentBytes = 0, chunked = 0,
+		received = 0, receivedChunks = 0, receivedBytes = 0, reassembled = 0,
+		dropped = dropped, queuePeak = 0, peers = {},
+	}
+end
+
+-- ---------------------------------------------------------------------------
+-- An endpoint: one player's side of the channel
+-- ---------------------------------------------------------------------------
+-- Everything about the client is passed in, so the suite can run a dozen players in one process
+-- (Tests/net.lua) and the live endpoint below is the same code with the client's functions.
+--
+--   opts.me        this player's name
+--   opts.send      fn(prefix, text, channel, target) -> ok   (the client's SendAddonMessage)
+--   opts.clock     fn() -> seconds, fractional               (GetTime)
+--   opts.member    fn(sender) -> roster record { name, rankIndex } or nil when not in my guild
+--   opts.schedule  fn(delay, fn)                             (C_Timer.After); nil = the caller pumps
+--   opts.random    fn(lo, hi) -> integer                     (the first message id)
+
+function Net.NewEndpoint(opts)
+	local ep = {
+		me = opts.me,
+		meKey = Net.NameKey(opts.me),
+		send = opts.send,
+		clock = opts.clock,
+		member = opts.member,
+		schedule = opts.schedule,
+		handlers = {},
+		queue = {},
+		tokens = Net.BURST,
+		refilledAt = opts.clock(),
+		pumping = false,
+		nextId = (opts.random and opts.random(1, 1679615) or 1),
+		assemblies = {},   -- senderKey -> { [id] = { n, parts = {}, got, at, kind } }
+		done = {},         -- senderKey .. "#" .. id -> time finished, for duplicates
+		stats = NewStats(),
+	}
+
+	local function Drop(reason)
+		ep.stats.dropped[reason] = (ep.stats.dropped[reason] or 0) + 1
+		return false, reason
+	end
+	ep.Drop = Drop
+
+	--- Subscribes `fn(payload, sender, channel, member)` to messages of `kind` (one capital letter).
+	function ep.Subscribe(kind, fn)
+		if type(kind) ~= "string" or not kind:match("^%u$") or type(fn) ~= "function" then return false end
+		ep.handlers[kind] = fn
+		return true
+	end
+
+	function ep.Unsubscribe(kind)
+		ep.handlers[kind] = nil
+	end
+
+	local function Refill()
+		local now = ep.clock()
+		local gained = (now - ep.refilledAt) * Net.REFILL
+		if gained > 0 then
+			ep.tokens = math.min(Net.BURST, ep.tokens + gained)
+			ep.refilledAt = now
+		end
+	end
+
+	--- Sends what the throttle allows now; schedules itself again while anything is left. Returns how many went.
+	function ep.Pump()
+		Refill()
+		local went = 0
+		while #ep.queue > 0 and ep.tokens >= 1 do
+			local item = table.remove(ep.queue, 1)
+			ep.tokens = ep.tokens - 1
+			local ok = ep.send(Net.PREFIX, item.text, item.channel, item.target)
+			if ok then
+				ep.stats.sentChunks = ep.stats.sentChunks + 1
+				ep.stats.sentBytes = ep.stats.sentBytes + #item.text
+				went = went + 1
+			else
+				Drop("send-failed")
+			end
+		end
+		if #ep.queue > 0 and ep.schedule and not ep.pumping then
+			ep.pumping = true
+			ep.schedule(1 / Net.REFILL, function()
+				ep.pumping = false
+				ep.Pump()
+			end)
+		end
+		return went
+	end
+
+	--- Queues one payload (a table) of `kind` to `channel` (and `target` for a whisper). Returns true and the number
+	--- of chunks, or false and why.
+	function ep.Send(kind, payload, channel, target)
+		if not Net.CHANNELS[channel] or (channel == "WHISPER") ~= (type(target) == "string" and target ~= "") then
+			return Drop("malformed")
+		end
+		if type(kind) ~= "string" or not kind:match("^%u$") then return Drop("malformed") end
+		local bytes = GK.Share.Encode(payload)
+		if not bytes then return Drop("malformed") end
+		local body = GK.Share.Checksum(bytes) .. bytes
+		local id = Base36(ep.nextId)
+		ep.nextId = (ep.nextId % 1679615) + 1
+		-- the header's size depends on n, so cut with the room the largest header of this payload needs
+		local n = 1
+		local room
+		repeat
+			local header = #kind + #id + 1 + #tostring(n) + 1 + #tostring(n) + 1
+			room = Net.CHUNK - header
+			local need = math.max(1, math.ceil(#body / room))
+			if need == n then break end
+			n = need
+		until false
+		if n > Net.MAX_CHUNKS then return Drop("too-large") end
+		for seq = 1, n do
+			local piece = body:sub((seq - 1) * room + 1, seq * room)
+			ep.queue[#ep.queue + 1] = {
+				text = kind .. id .. "." .. seq .. "." .. n .. "|" .. piece, channel = channel, target = target,
+			}
+		end
+		ep.stats.sent = ep.stats.sent + 1
+		if n > 1 then ep.stats.chunked = ep.stats.chunked + 1 end
+		if #ep.queue > ep.stats.queuePeak then ep.stats.queuePeak = #ep.queue end
+		ep.Pump()
+		return true, n
+	end
+
+	--- Forgets unfinished payloads and remembered ids older than the timeout. Returns how many payloads timed out.
+	function ep.Expire()
+		local now, gone = ep.clock(), 0
+		for senderKey, list in pairs(ep.assemblies) do
+			for id, a in pairs(list) do
+				if now - a.at > Net.ASSEMBLY_TIMEOUT then
+					list[id] = nil
+					gone = gone + 1
+					Drop("timeout")
+				end
+			end
+			if next(list) == nil then ep.assemblies[senderKey] = nil end
+		end
+		for key, at in pairs(ep.done) do
+			if now - at > Net.ASSEMBLY_TIMEOUT then ep.done[key] = nil end
+		end
+		return gone
+	end
+
+	local function Peer(member, senderKey, sender, version)
+		local p = ep.stats.peers[senderKey]
+		if not p then
+			p = { name = sender }
+			ep.stats.peers[senderKey] = p
+		end
+		p.lastSeen = ep.clock()
+		p.rankIndex = member.rankIndex
+		if version then p.version = version end
+		return p
+	end
+	ep.Peer = Peer
+
+	--- One addon message as the client hands it over (CHAT_MSG_ADDON). Returns true when it completed a payload
+	--- that a subscriber took, or false and why it went no further.
+	function ep.Receive(prefix, text, channel, sender)
+		if prefix ~= Net.PREFIX then return false, "wrong-prefix" end   -- another addon's: not ours to count
+		local senderKey = Net.NameKey(sender)
+		if not senderKey then return Drop("malformed") end
+		if senderKey == ep.meKey then return Drop("self") end   -- the guild channel echoes our own back
+		ep.stats.receivedChunks = ep.stats.receivedChunks + 1
+		ep.stats.receivedBytes = ep.stats.receivedBytes + (type(text) == "string" and #text or 0)
+		local member = ep.member(sender)
+		if not member then return Drop("non-guild") end
+		if type(text) ~= "string" or #text > Net.MESSAGE_LIMIT then return Drop("malformed") end
+		local kind, id, seq, n, piece = text:match("^(%u)(%w+)%.(%d+)%.(%d+)|(.*)$")
+		seq, n = tonumber(seq), tonumber(n)
+		if not kind or not seq or not n or n < 1 or n > Net.MAX_CHUNKS or seq < 1 or seq > n then
+			return Drop("malformed")
+		end
+		if not ep.handlers[kind] then return Drop("unknown-kind") end
+		if ep.done[senderKey .. "#" .. id] then return Drop("duplicate") end
+		ep.Expire()
+		local list = ep.assemblies[senderKey]
+		if not list then
+			list = {}
+			ep.assemblies[senderKey] = list
+		end
+		local a = list[id]
+		if not a then
+			local open = 0
+			for _ in pairs(list) do open = open + 1 end
+			if open >= Net.MAX_ASSEMBLIES then return Drop("malformed") end
+			a = { n = n, kind = kind, parts = {}, got = 0, at = ep.clock() }
+			list[id] = a
+		elseif a.n ~= n or a.kind ~= kind then
+			return Drop("malformed")
+		end
+		if a.parts[seq] then return Drop("duplicate") end
+		a.parts[seq] = piece
+		a.got = a.got + 1
+		-- the wait is for the next chunk, not the whole payload: a long one drained by a throttled sender arrives
+		-- over many seconds and must not be dropped while its chunks are still coming
+		a.at = ep.clock()
+		if a.got < a.n then return false, "partial" end
+		list[id] = nil
+		if next(list) == nil then ep.assemblies[senderKey] = nil end
+		ep.done[senderKey .. "#" .. id] = ep.clock()
+		local body = table.concat(a.parts)
+		local check, bytes = body:sub(1, 8), body:sub(9)
+		if #check ~= 8 or GK.Share.Checksum(bytes) ~= check then return Drop("bad-checksum") end
+		local payload = GK.Share.Decode(bytes)
+		if type(payload) ~= "table" then return Drop("malformed") end
+		ep.stats.received = ep.stats.received + 1
+		if a.n > 1 then ep.stats.reassembled = ep.stats.reassembled + 1 end
+		Peer(member, senderKey, sender, type(payload.ver) == "string" and payload.ver or nil)
+		local ok, accepted, why = pcall(ep.handlers[kind], payload, sender, channel, member)
+		if not ok then return Drop("malformed") end
+		if accepted == false then
+			if why then Drop(why) end
+			return false, why
+		end
+		return true
+	end
+
+	return ep
+end
+
+-- ---------------------------------------------------------------------------
+-- The live endpoint
+-- ---------------------------------------------------------------------------
+
+local live, liveChannel
+local rosterIndex, rosterAt, rosterDirty = nil, nil, true
+local subscribers = 0
+local registered = false
+local onMessage, onRoster
+
+--- My guild's roster as `{ [nameKey] = { name, rankIndex, rankName } }`, rebuilt at most every ROSTER_TTL seconds
+--- and after the roster changes.
+function Net.RosterIndex()
+	local now = GK.API.GetTime() or 0
+	if rosterIndex and not rosterDirty and rosterAt and now - rosterAt < Net.ROSTER_TTL then return rosterIndex end
+	local index = {}
+	if GK.API.IsInGuild() then
+		local total = GK.API.GetNumGuildMembers() or 0
+		for i = 1, total do
+			local name, rankName, rankIndex = GK.API.GetGuildRosterInfo(i)
+			local key = Net.NameKey(name)
+			if key then index[key] = { name = name, rankIndex = tonumber(rankIndex) or 99, rankName = rankName } end
+		end
+	end
+	rosterIndex, rosterAt, rosterDirty = index, now, false
+	return index
+end
+
+--- The roster record of a sender when they are in my guild now, or nil.
+function Net.Member(sender)
+	local key = Net.NameKey(sender)
+	return key and Net.RosterIndex()[key] or nil
+end
+
+--- The live endpoint, made on first use, or nil when this client has no addon messages.
+function Net.Live()
+	if live then return live end
+	liveChannel = liveChannel or GK.AddonChannel()
+	if not liveChannel then return nil end
+	live = Net.NewEndpoint({
+		me = GK.Share and GK.Share.Me and GK.Share.Me() or GK.API.UnitName("player") or "?",
+		send = liveChannel.send,
+		clock = function() return GK.API.GetTime() or 0 end,
+		member = Net.Member,
+		schedule = GK.After,
+		random = math.random,
+	})
+	return live
+end
+
+--- Whether this client can sync at all.
+function Net.Available()
+	return Net.Live() ~= nil
+end
+
+--- Subscribes a feature to `kind` on the live endpoint, registering the prefix and the event the first time.
+--- Returns false when this client has no addon messages.
+function Net.Subscribe(kind, fn)
+	local ep = Net.Live()
+	if not ep then return false end
+	if not ep.Subscribe(kind, fn) then return false end
+	subscribers = subscribers + 1
+	if not registered then
+		registered = true
+		liveChannel.register(Net.PREFIX)
+		onMessage = function(prefix, text, channel, sender) ep.Receive(prefix, text, channel, sender) end
+		onRoster = function() rosterDirty = true end
+		GK.On("CHAT_MSG_ADDON", onMessage)
+		GK.On("GUILD_ROSTER_UPDATE", onRoster)
+	end
+	return true
+end
+
+--- Takes a subscription back; the event goes with the last one.
+function Net.Unsubscribe(kind)
+	if not live or not live.handlers[kind] then return end
+	live.Unsubscribe(kind)
+	subscribers = math.max(0, subscribers - 1)
+	if subscribers == 0 and registered then
+		registered = false
+		GK.Off("CHAT_MSG_ADDON", onMessage)
+		GK.Off("GUILD_ROSTER_UPDATE", onRoster)
+	end
+end
+
+--- Sends on the live endpoint. Returns false when this client has no addon messages.
+function Net.Send(kind, payload, channel, target)
+	local ep = Net.Live()
+	if not ep then return false, "unavailable" end
+	return ep.Send(kind, payload, channel, target)
+end
+
+--- The live endpoint's counters (a copy of the totals and the drop reasons, the peers as they are), or nil.
+function Net.Stats()
+	if not live then return nil end
+	return live.stats, #live.queue, registered
+end

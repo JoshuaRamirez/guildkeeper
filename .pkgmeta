@@ -1,0 +1,9 @@
+# BigWigs packager settings for the GuildKeeper CurseForge project (the version is the release tag's, @project-version@
+# in the .toc): the core every GuildKeeper plugin needs, holding every feature's code, written into this repository by
+# Forever/Publish/export.sh from the checked release zip. Its libraries (LibStub, LibBlades) are embedded in it.
+package-as: GuildKeeper
+
+ignore:
+  - .github
+
+enable-nolib-creation: no

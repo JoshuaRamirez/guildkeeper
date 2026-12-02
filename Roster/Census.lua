@@ -1,0 +1,720 @@
+select(2, ...).Loaded[#select(2, ...).Loaded + 1] = "Roster/Census.lua" -- stamp
+-- Census.lua
+-- Layer: roster. Who is in the guild, and since when.
+--
+-- THE PREMISE OF THIS WHOLE MODULE IS THAT THE JOIN DATE IS NOT IN THE DATA.
+--
+-- `GetGuildRosterInfo` returns seventeen values -- name, rank, level, zone,
+-- both notes, online state, class, achievement points, GUID and the rest --
+-- and not one of them is a join date. Nothing else in the API surface carries
+-- one either. Guides/AddonDevelopment.md §2 has the full return list.
+--
+-- So tenure is RECONSTRUCTED, from four sources of very different quality, and
+-- the whole reason this file is careful is that a reconstruction presented as
+-- a fact will eventually get somebody removed from a guild they had been in
+-- for years. Every record therefore carries the grade of its own date:
+--
+--   KNOWN     GuildKeeper invited them and watched them appear. Exact, to the
+--             second, because both halves happened in front of us.
+--   LOGGED    a "join" event in the guild event log. Real, and coarse: the
+--             server reports elapsed time as a year/month/day/hour tuple
+--             (Roster/EventLog.lua), so old joins are accurate to a month.
+--   OBSERVED  they were absent from one roster read and present in the next.
+--             Bracketed by the two reads, which is tight within a session and
+--             loose across a logout.
+--   SINCE     they were already there the first time this addon looked. This
+--             is NOT a join date. It is a FLOOR -- "in the guild at least this
+--             long" -- and it is the grade almost every member of an
+--             established guild will carry on the day the feature is switched
+--             on.
+--
+-- What makes the floor safe to act on is that every rule in Roster/Policy.lua
+-- uses tenure as a MINIMUM: promote after 30 days, do not kick inside a 14-day
+-- grace. A floor of "at least 200 days" satisfies both, whatever the truth is
+-- above it. An upper-bound rule -- "kick trials who never showed up" -- gets no
+-- answer at all from a floor, and Policy refuses to guess rather than
+-- silently treating "at least 200" as "exactly 200".
+
+local ADDON, GK = ...
+local L = GK.L
+
+local Census = GK.NewModule("Census")
+
+-- How well the join date is known, best first. Ordered so that a later source
+-- may overwrite an earlier one only when it is strictly better -- an event-log
+-- date must not overwrite the exact one we recorded ourselves.
+local KNOWN, LOGGED, OBSERVED, SINCE = "known", "logged", "observed", "since"
+
+Census.KNOWN, Census.LOGGED, Census.OBSERVED, Census.SINCE = KNOWN, LOGGED, OBSERVED, SINCE
+
+local RANK = { [KNOWN] = 4, [LOGGED] = 3, [OBSERVED] = 2, [SINCE] = 1 }
+
+Census.GRADE_RANK = RANK
+
+--- Whether a date graded `incoming` should replace one graded `existing`.
+---
+--- Strictly better, never equal. Two OBSERVED sightings of the same person are
+--- the same evidence twice, and letting the second win would move the join
+--- date forward every session -- tenure would count DOWN.
+function Census.Supersedes(incoming, existing)
+	if not existing then return true end
+	return (RANK[incoming] or 0) > (RANK[existing] or 0)
+end
+
+-- The same nominal reduction Blizzard's own display uses, and the same one
+-- Retail/Addons/GuildPrune settled on. Months are 30 days and years are 365,
+-- so a member offline for years carries an error measured in days.
+-- Guides/AddonDevelopment.md §2 records that there is no finer source.
+local HOUR = 3600
+local DAY = 24 * HOUR
+
+--- Reduces the client's year/month/day/hour tuple to seconds.
+---
+--- Summed rather than read coarsest-first. Blizzard's `TimeUtil.GetRecentTimeDate`
+--- displays only the largest non-zero unit and discards the rest, which is a
+--- display choice; whether the discarded fields are meaningful is G-19. Summing
+--- is correct if the tuple is cumulative and over-counts by at most the next
+--- unit down if it is not -- and over-counting inactivity is the direction that
+--- gets somebody kicked, which is why the gap is written down rather than
+--- assumed away.
+function Census.ElapsedSeconds(years, months, days, hours)
+	return (years or 0) * 365 * DAY
+	     + (months or 0) * 30 * DAY
+	     + (days or 0) * DAY
+	     + (hours or 0) * HOUR
+end
+
+-- ---------------------------------------------------------------------------
+-- Storage
+-- ---------------------------------------------------------------------------
+
+--- The member table for a guild, created on first use.
+---
+--- Hung off the same per-guild bucket the ledger uses, so §9.1's partitioning
+--- holds for free: rank index 3 means different things in different guilds, and
+--- a census shared between them would mis-target every rule built on one.
+function Census.Members(guildKey)
+	local bucket = GK.Ledger.Bucket(guildKey or GK.Ledger.GuildKey())
+	if not bucket then return nil end
+	bucket.members = bucket.members or {}
+	return bucket.members
+end
+
+--- One member's record, or nil.
+function Census.Get(fullName, guildKey)
+	local members = Census.Members(guildKey)
+	return members and members[fullName] or nil
+end
+
+-- ---------------------------------------------------------------------------
+-- Recording
+-- ---------------------------------------------------------------------------
+
+-- Join dates offered for somebody the census has not seen yet. Session-only:
+-- a date for a player who never appears on a roster is a date for somebody who
+-- is not in the guild, and persisting it would accumulate forever.
+local pending = {}
+
+--- Files a join date, if it is better than the one already held.
+---
+--- Returns true when the record moved. Callers use that to decide whether to
+--- say anything: backfilling forty dates from the event log at login should not
+--- produce forty chat lines, but a single correction of a floor to a real date
+--- is worth knowing about.
+function Census.NoteJoin(fullName, at, grade, guildKey)
+	local members = Census.Members(guildKey)
+	if not members or not fullName or not at then return false end
+
+	local record = members[fullName]
+	if not record then
+		-- THE DATE CAN ARRIVE BEFORE THE MEMBER DOES, and the best date always
+		-- does. Tracking/Observer.lua notices a conversion on the same
+		-- GUILD_ROSTER_UPDATE that Census.Sweep is about to read, and it is
+		-- registered first, so the exact join time is offered while the census
+		-- still has no row to put it on.
+		--
+		-- Dropping it would mean the ONE join this addon witnesses end to end
+		-- is the one it dates worst -- the sweep would file a `since` floor a
+		-- moment later and that floor would then outrank every subsequent
+		-- correction. So it is held, and Upsert claims it when the row appears.
+		pending[fullName] = { at = at, grade = grade }
+		return false
+	end
+
+	if not Census.Supersedes(grade, record.tenureFrom) then return false end
+
+	-- Blizzard's GetGuildEventInfo truncates elapsed times under 1 hour to
+	-- (0,0,0,0), so EventLog.Harvest computes `at = now` > `record.firstSeen`.
+	-- Clamp coarse LOGGED timestamps to firstSeen; leave exact KNOWN dates alone.
+	if grade == LOGGED and record.firstSeen and record.firstSeen > 0 and at > record.firstSeen then
+		at = record.firstSeen
+	end
+
+	record.joinedAt = at
+	record.tenureFrom = grade
+	return true
+end
+
+--- Files a rank-change date, if it is better than the one already held.
+function Census.NoteRank(fullName, at, grade, guildKey)
+	local members = Census.Members(guildKey)
+	if not members or not fullName or not at then return false end
+
+	local record = members[fullName]
+	if not record then return false end
+	if not Census.Supersedes(grade, record.rankFrom) then return false end
+
+	record.rankSince = at
+	record.rankFrom = grade
+	return true
+end
+
+--- Upserts one roster row.
+---
+--- `index` is a roster index, valid only for the duration of one read: the
+--- server reorders the roster freely and an index held across an update
+--- addresses a different player. Nothing is persisted from it but the values
+--- read here and now.
+local function Upsert(members, index, now, firstEver)
+	local name, rankName, rankIndex, level, _, zone, publicNote, officerNote,
+	      isOnline, _, classFile, achievementPoints, _, isMobile, _, repStanding,
+	      guid = GK.API.GetGuildRosterInfo(index)
+
+	-- A secret name (Patch 12.0) is dropped before it is tested: the row counts as not yet read (incomplete), so it
+	-- can mark neither a join nor a departure.
+	if not name or GK.API.IsSecret(name) or name == "" then return nil end
+
+	local record = members[name]
+	local created = false
+	if not record then
+		created = true
+		local short, realm = GK.SplitFullName(name)
+		record = {
+			name = short,
+			realm = realm,
+			fullName = name,
+			-- Now, either way -- but the GRADE differs, and the difference is
+			-- the whole distinction between a floor and a date.
+			--
+			-- On the FIRST sweep of a guild, everybody found was already there
+			-- and the addon has no idea for how long, so `now` is a floor:
+			-- "in the guild at least since today", which is true and gets
+			-- truer. On any LATER sweep, this member was absent from a roster
+			-- the addon actually read and is present now, so `now` really is
+			-- close to when they joined -- bracketed by the two reads, which is
+			-- tight within a session and loose across a logout.
+			--
+			-- `now` rather than nil in both cases. A nil join date would have
+			-- to render as "unknown", and unknown is worse information than a
+			-- floor: it cannot be compared, cannot be sorted, and cannot
+			-- satisfy a minimum-tenure rule even when the member obviously
+			-- qualifies a year later.
+			joinedAt = now,
+			tenureFrom = firstEver and SINCE or OBSERVED,
+			firstSeen = now,
+			-- Time at the CURRENT RANK, graded exactly like the join date and
+			-- for exactly the same reason. A promotion ladder is written in
+			-- terms of it -- "a trial becomes a member after 30 days AT that
+			-- rank" -- and the client reports a rank but never says since when.
+			--
+			-- Seeded to the join date rather than to `now`, because a member
+			-- found on the first sweep has held this rank for at most as long
+			-- as they have been in the guild, and that is a better floor than
+			-- "since today". It is still a floor.
+			rankSince = now,
+			rankFrom = firstEver and SINCE or OBSERVED,
+		}
+		members[name] = record
+
+		local held = pending[name]
+		if held and Census.Supersedes(held.grade, record.tenureFrom) then
+			local at = held.at
+			if held.grade == LOGGED and record.firstSeen and record.firstSeen > 0 and at > record.firstSeen then
+				at = record.firstSeen
+			end
+			record.joinedAt = at
+			record.tenureFrom = held.grade
+		end
+		pending[name] = nil
+	end
+
+	record.guid = guid or record.guid
+
+	-- A RANK THAT MOVED IS A DATED EVENT, and this is the only place the addon
+	-- can see one happen. Recorded as KNOWN: both the before and the after were
+	-- read from the roster by this addon, which is the strongest grade there
+	-- is -- stronger than the event log's coarse tuple, and it supersedes it.
+	local previous = record.rankIndex
+	local current = rankIndex or 0
+	if previous ~= nil and previous ~= current then
+		record.rankSince = now
+		record.rankFrom = KNOWN
+		record.rankWas = previous
+	end
+
+	record.rankIndex = current
+	record.rankName = rankName or ""
+	record.level = level or record.level or 0
+	record.classFile = classFile or record.classFile
+	record.zone = zone
+	record.publicNote = publicNote or ""
+	record.officerNote = officerNote or ""
+	record.isOnline = isOnline and true or false
+
+	-- ONLINE VIA THE PHONE IS NOT ONLINE. The companion app shows a member as
+	-- present while they are demonstrably not playing, and an activity rule
+	-- that counts it will hold back a promotion for somebody who logged in
+	-- properly and spare somebody who did not. Recorded separately rather than
+	-- folded into isOnline, because both facts are wanted: the roster should
+	-- still show them as reachable.
+	record.isMobile = isMobile and true or false
+	record.repStanding = repStanding or record.repStanding
+	record.achievementPoints = achievementPoints or record.achievementPoints
+
+	-- A member who is present again has not left, whatever we recorded before.
+	-- Rejoining is common enough -- a kick reversed, an alt moved back -- that
+	-- leaving the departure flag set would keep them out of every policy pass
+	-- forever.
+	if record.left then
+		record.left = nil
+		record.leftAt = nil
+	end
+
+	if record.isOnline then
+		record.lastOnline = now
+		record.offlineSeconds = 0
+	else
+		local years, months, days, hours = GK.API.GetGuildRosterLastOnline(index)
+		local elapsed = Census.ElapsedSeconds(years, months, days, hours)
+		record.offlineSeconds = elapsed
+		record.lastOnline = now - elapsed
+	end
+
+	record.seenAt = now
+	return record, created
+end
+
+-- ---------------------------------------------------------------------------
+-- The sweep
+-- ---------------------------------------------------------------------------
+
+--- Reads the whole roster into the census.
+---
+--- Returns the number of rows read, the number of members new to the census,
+--- and the number marked as departed. Returns nil when the roster could not be
+--- trusted, which the caller must not treat as an empty guild.
+function Census.Sweep(guildKey)
+	local members = Census.Members(guildKey)
+	if not members then return nil end
+
+	local total = GK.API.GetNumGuildMembers() or 0
+
+	-- AN EMPTY ROSTER IS NOT AN EMPTY GUILD. GUILD_ROSTER_UPDATE fires at login
+	-- before the data has arrived and reports zero members; accepting that here
+	-- would mark every member as having left, and the next real update would
+	-- mark them all as having rejoined -- destroying every join date in the
+	-- census on the way through. Tracking/Observer.lua learned this the same
+	-- way and guards the same case.
+	if total <= 0 then return nil end
+
+	local now = GK.Now()
+	local present = {}
+	local incomplete = 0
+	local before = 0
+	for _ in pairs(members) do before = before + 1 end
+
+	-- An EMPTY census is the only evidence that this is the first look. There
+	-- is no separate "have we swept before" flag on purpose: a flag and a table
+	-- are two facts that can disagree, and the disagreement would show up as a
+	-- guild whose founders are all graded `observed` -- dated to the moment the
+	-- addon was installed, and indistinguishable from a real join.
+	local firstEver = before == 0
+	local joins = {}      -- the records this read added, for the bus below
+
+	for i = 1, total do
+		local record, created = Upsert(members, i, now, firstEver)
+		if record then
+			present[record.fullName] = true
+			-- On the first look everybody found was already there: that is a floor, not a join.
+			if created and not firstEver then joins[#joins + 1] = record end
+		else
+			-- A nil row below the reported total means the roster is still in
+			-- flight. Counted rather than ignored, because a partial read must
+			-- not be allowed to mark the missing rows as departures.
+			incomplete = incomplete + 1
+		end
+	end
+
+	local after = 0
+	for _ in pairs(members) do after = after + 1 end
+	local added = after - before
+
+	local departed = 0
+	if incomplete == 0 then
+		for fullName, record in pairs(members) do
+			if not present[fullName] and not record.left then
+				record.left = true
+				record.leftAt = now
+				departed = departed + 1
+			end
+		end
+	end
+
+	Census.NumberJoins(guildKey)
+
+	-- A JOIN IS TOLD ON THE BUS (suite plan 1.3.4): the census is the one that sees every person the
+	-- first time a roster read shows them, with or without Recruiting. Said after the numbering, so a
+	-- listener finds the record whole, and ONE FRAME LATER (3.0.0): Recruiting's Observer reads the same
+	-- GUILD_ROSTER_UPDATE and dates a join it witnessed (NoteJoin), and since recruiting is its own folder
+	-- (BoL_Recruiter) its handler runs after this one. Told at once, an invited person would be told as
+	-- `observed` and made `known` a moment later; told on the next frame, every reader of this roster
+	-- update has run, and the bus carries the date and grade the record ends with.
+	if #joins > 0 then
+		GK.After(0, function()
+			for i = 1, #joins do
+				local record = joins[i]
+				GK.Bus.Publish("joined", record.fullName, record.joinedAt, record.tenureFrom)
+			end
+		end)
+	end
+
+	return total - incomplete, added, departed, incomplete
+end
+
+-- ---------------------------------------------------------------------------
+-- Join numbers (2.5.17)
+-- ---------------------------------------------------------------------------
+
+-- The guild lead, 2026-11-20: "can my invites say the number of the guildie
+-- when they join?". Every person the census has ever held gets a number, once,
+-- in the order the roster first showed them: the founders found on the first
+-- sweep, then each join. Someone who leaves keeps theirs, and comes back with
+-- it, so a rejoin is not counted twice. The count lives on the guild's bucket
+-- beside `members`, never inside it, because everything that walks `members`
+-- expects a member record.
+
+--- True when `n` is a positive finite integer (>= 1). Shared by NumberJoins,
+--- JoinNumber, and JoinNumberHealth so malformed, non-numeric, or non-finite
+--- values are treated consistently as unnumbered.
+local function ValidJoinNumber(n)
+	return type(n) == "number" and n >= 1 and n < math.huge and n == math.floor(n)
+end
+
+--- Non-negative finite integer count, or 0 for nil/malformed/non-finite inputs.
+local function ValidJoinCount(raw)
+	return (type(raw) == "number" and raw >= 0 and raw < math.huge) and math.floor(raw) or 0
+end
+
+local function PositiveTime(t)
+	return (type(t) == "number" and t > 0) and t or nil
+end
+
+--- Gives a number to every record without one, oldest join date first, and
+--- returns the count so far. The first call on a census that has none numbers
+--- everyone it holds; after that each sweep numbers only the new people.
+---
+--- Historical assigned joinNumbers stay permanently frozen and bucket.joinCount
+--- stays strictly monotonic. Sorting unnumbered records by `joinedAt` first
+--- fixes pre-backfilled, pending, and unnumbered sets, and NoteJoin's `<1h`
+--- clamp prevents EventLog future-dating going forward; live post-offline login
+--- bursts (where Census.Sweep runs at t+4s before EventLog.Request at t+9s)
+--- remain a separate future timing design.
+function Census.NumberJoins(guildKey)
+	local bucket = GK.Ledger.Bucket(guildKey or GK.Ledger.GuildKey())
+	if not bucket or not bucket.members then return nil end
+	local fresh = {}
+	local highest = 0
+	for _, record in pairs(bucket.members) do
+		if type(record) == "table" then
+			if ValidJoinNumber(record.joinNumber) then
+				if record.joinNumber > highest then highest = record.joinNumber end
+			else
+				fresh[#fresh + 1] = record
+			end
+		end
+	end
+	local count = math.max(ValidJoinCount(bucket.joinCount), highest)
+	table.sort(fresh, function(a, b)
+		local ja = PositiveTime(a.joinedAt) or PositiveTime(a.firstSeen) or 0
+		local jb = PositiveTime(b.joinedAt) or PositiveTime(b.firstSeen) or 0
+		if ja ~= jb then return ja < jb end
+		local fa = PositiveTime(a.firstSeen) or 0
+		local fb = PositiveTime(b.firstSeen) or 0
+		if fa ~= fb then return fa < fb end
+		return (a.fullName or "") < (b.fullName or "")
+	end)
+	for i = 1, #fresh do
+		count = count + 1
+		fresh[i].joinNumber = count
+	end
+	bucket.joinCount = count
+	return count
+end
+
+--- Which person to join this member was (1 for the first), or nil when the
+--- census has not seen them. `name` may carry a realm or not.
+function Census.JoinNumber(name, guildKey)
+	if not name then return nil end
+	local record = Census.Get(name, guildKey) or Census.Find(name, guildKey)
+	return (record and ValidJoinNumber(record.joinNumber)) and record.joinNumber or nil
+end
+
+--- The number the next person to join will get.
+function Census.NextJoinNumber(guildKey)
+	local count = Census.NumberJoins(guildKey)
+	return count and count + 1 or nil
+end
+
+--- Pure read-only O(N) join-number health summary for a guild.
+---
+--- Reads `GK.db.guilds[key]` directly without creating buckets or tables and
+--- without assigning joinNumbers or mutating joinCount. Walks ALL recorded
+--- members (both current and departed). `grades` sums all-time members
+--- (current + departed), distinct from current-only `Census.GradeCounts`.
+function Census.JoinNumberHealth(guildKey)
+	local grades = { known = 0, logged = 0, observed = 0, since = 0 }
+	local key = guildKey or (GK.Ledger and GK.Ledger.GuildKey and GK.Ledger.GuildKey())
+	local guilds = GK.db and GK.db.guilds
+	---@type table?
+	local bucket = (type(guilds) == "table" and key) and guilds[key] or nil
+	if type(bucket) ~= "table" or type(bucket.members) ~= "table" then
+		return {
+			total = 0,
+			numbered = 0,
+			unnumbered = 0,
+			joinCount = 0,
+			gaps = 0,
+			duplicates = 0,
+			nextNumber = nil,
+			grades = grades,
+		}
+	end
+	local members = bucket.members
+
+	local total, numbered, unnumbered, unique, maxN = 0, 0, 0, 0, 0
+	local seen = {}
+	for _, record in pairs(members) do
+		if type(record) == "table" then
+			total = total + 1
+			local grade = record.tenureFrom or SINCE
+			if grades[grade] == nil then grade = SINCE end
+			grades[grade] = grades[grade] + 1
+
+			local n = record.joinNumber
+			if ValidJoinNumber(n) then
+				numbered = numbered + 1
+				if not seen[n] then
+					seen[n] = true
+					unique = unique + 1
+				end
+				if n > maxN then maxN = n end
+			else
+				unnumbered = unnumbered + 1
+			end
+		end
+	end
+
+	local joinCount = ValidJoinCount(bucket.joinCount)
+	local ceiling = math.max(joinCount, maxN)
+	local duplicates = numbered - unique
+	local gaps = ceiling - unique
+	local nextNumber = total > 0 and (ceiling + unnumbered + 1) or nil
+
+	return {
+		total = total,
+		numbered = numbered,
+		unnumbered = unnumbered,
+		joinCount = joinCount,
+		gaps = gaps,
+		duplicates = duplicates,
+		nextNumber = nextNumber,
+		grades = grades,
+	}
+end
+
+-- ---------------------------------------------------------------------------
+-- Join places (2.9.2)
+-- ---------------------------------------------------------------------------
+
+-- The guild lead, 2026-11-23, yes to: "show each member's join number in the game, in a tooltip, like
+-- '#123, joined 11 Nov', kept up to date as people join and leave". NOT the join number above: that one
+-- counts everyone who ever joined and never changes. This is a PLACE among the people in the guild now,
+-- in join order (Census.Current's order: join date, then name), so it moves up when someone ahead
+-- leaves and a newcomer is always last. Worked out on each ask, never stored, so it cannot go stale.
+
+--- Every current member's place in join order: fullName -> place (1 for the longest in the guild),
+--- and how many current members there are.
+function Census.JoinPlaces(guildKey)
+	local current = Census.Current(guildKey)
+	local places = {}
+	for i = 1, #current do places[current[i].fullName] = i end
+	return places, #current
+end
+
+--- A current member's place in join order and their record, or nil when they are not a current
+--- member. `name` may carry a realm or not.
+function Census.JoinPlace(name, guildKey)
+	local record = Census.Find(name, guildKey)
+	if not record then return nil end
+	local place = Census.JoinPlaces(guildKey)[record.fullName]
+	if not place then return nil end
+	return place, record
+end
+
+-- ---------------------------------------------------------------------------
+-- Reading
+-- ---------------------------------------------------------------------------
+
+--- How many members carry each grade of join date.
+---
+--- Reported in the diagnostics because it is the honest health metric for this
+--- whole feature: a guild where every record is `since` has no join dates at
+--- all, only a start line, and any promotion rule read off it is really a rule
+--- about how long GuildKeeper has been installed.
+function Census.GradeCounts(guildKey)
+	local counts = { known = 0, logged = 0, observed = 0, since = 0 }
+	local members = Census.Current(guildKey)
+	for i = 1, #members do
+		local grade = members[i].tenureFrom or Census.SINCE
+		counts[grade] = (counts[grade] or 0) + 1
+	end
+	return counts, #members
+end
+
+--- Every current member, as an array sorted by tenure, longest first.
+---
+--- Departed members are excluded but NOT deleted: a record of who left and
+--- when is the only way to tell a guild that is growing from one that is
+--- churning, and it costs a few dozen bytes each.
+function Census.Current(guildKey)
+	local members = Census.Members(guildKey)
+	if not members then return {} end
+
+	local out = {}
+	for _, record in pairs(members) do
+		if not record.left then out[#out + 1] = record end
+	end
+
+	table.sort(out, function(a, b)
+		if a.joinedAt ~= b.joinedAt then return (a.joinedAt or 0) < (b.joinedAt or 0) end
+		return (a.fullName or "") < (b.fullName or "")
+	end)
+	return out
+end
+
+--- Every member recorded as having left the guild, most recent departure first.
+---
+--- UI-DESIGN.md §4.5: `Census.Sweep` sets `record.left = true` and `record.leftAt`,
+--- and never deletes departed rows. Surfacing them lets the Standings page
+--- show who left and when without a separate departure log.
+function Census.Departed(guildKey)
+	local members = Census.Members(guildKey)
+	if not members then return {} end
+
+	local out = {}
+	for _, record in pairs(members) do
+		if record.left then out[#out + 1] = record end
+	end
+
+	table.sort(out, function(a, b)
+		if a.leftAt ~= b.leftAt then return (a.leftAt or 0) > (b.leftAt or 0) end
+		return (a.fullName or "") < (b.fullName or "")
+	end)
+	return out
+end
+
+--- Member count per rank index for current (non-departed) members.
+function Census.RankCounts(guildKey)
+	local counts = {}
+	local total = 0
+	for _, record in ipairs(Census.Current(guildKey)) do
+		local idx = record.rankIndex or 0
+		counts[idx] = (counts[idx] or 0) + 1
+		total = total + 1
+	end
+	return counts, total
+end
+
+--- A current member by short or full name, or nil.
+---
+--- The census is keyed by full name; an operator types the short one. A
+--- connected-realm member shares a short name with nobody on the roster in
+--- practice, and if two ever did, the first in join order is returned and the
+--- operator sees which -- the name is echoed in every reply.
+function Census.Find(name, guildKey)
+	if type(name) ~= "string" or name == "" then return nil end
+	local record = Census.Get(name, guildKey)
+	if record and not record.left then return record end
+	local short = GK.SplitFullName(name)
+	if not short then return nil end
+	short = short:lower()
+	local members = Census.Current(guildKey)
+	for i = 1, #members do
+		if (members[i].name or ""):lower() == short then return members[i] end
+	end
+	return nil
+end
+
+--- Days in the guild, and whether that number is a floor rather than a date.
+---
+--- TWO RETURNS, ALWAYS. A caller that wants only the number still has to
+--- receive the qualifier, because the one-return version of this function is
+--- exactly how a floor gets rendered as a fact. `Roster/Policy.lua` refuses
+--- upper-bound comparisons on the strength of the second value.
+function Census.TenureDays(record, now)
+	if not record or not record.joinedAt then return nil, true end
+	local days = ((now or GK.Now()) - record.joinedAt) / DAY
+	if days < 0 then days = 0 end
+	return days, record.tenureFrom == SINCE
+end
+
+--- Days at the current rank, and whether that number is a floor.
+---
+--- Two returns for the same reason TenureDays has two: a promotion ladder that
+--- cannot tell a measurement from a lower bound will promote on the strength of
+--- a date the addon invented on the day it was installed.
+function Census.RankDays(record, now)
+	if not record or not record.rankSince then return nil, true end
+	local days = ((now or GK.Now()) - record.rankSince) / DAY
+	if days < 0 then days = 0 end
+	return days, record.rankFrom == SINCE
+end
+
+--- Days since they were last seen online. Zero for someone online now.
+function Census.OfflineDays(record, now)
+	if not record then return nil end
+	if record.isOnline then return 0 end
+	-- The offline time is as of the read that saw it (seenAt). Judged later
+	-- -- at login, before the first roster of the session -- the time since
+	-- that read is offline time too (2.5.16; before, it was dropped).
+	if record.offlineSeconds then
+		local since = (record.seenAt and now) and math.max(0, now - record.seenAt) or 0
+		return (record.offlineSeconds + since) / DAY
+	end
+	if record.lastOnline then return ((now or GK.Now()) - record.lastOnline) / DAY end
+	return nil
+end
+
+Census.DAY = DAY
+Census.HOUR = HOUR
+
+-- ---------------------------------------------------------------------------
+-- Lifecycle
+-- ---------------------------------------------------------------------------
+
+function Census:OnEnable()
+	-- The roster arrives on the same event Observer watches. Two listeners on
+	-- one event is exactly what GK.On exists for, and the order matters:
+	-- Observer credits GuildKeeper with conversions and greets new members, and
+	-- it registered first, so it still sees the join before the census has
+	-- absorbed it.
+	GK.On("GUILD_ROSTER_UPDATE", function() Census.Sweep() end)
+
+	-- One request at login. C_GuildInfo.GuildRoster is silently ignored inside
+	-- ten seconds of the previous call (Guides/AddonDevelopment.md §2), so this
+	-- is a request rather than a guarantee -- the event above is what actually
+	-- drives the read.
+	GK.After(4, function()
+		if GK.API.IsInGuild() then GK.API.GuildRoster() end
+	end)
+end
