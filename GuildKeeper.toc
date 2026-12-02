@@ -1,0 +1,144 @@
+## Interface: 16001
+## Title: GuildKeeper
+## Group: GuildKeeper
+## Notes: GuildKeeper for World of Warcraft: Forever: the guild's roster facts, the watch list, the settings window and setup strings from your guild lead. Add GuildKeeper Recruiter, Welcomer, Kicker, Promoter or Chat to switch those on.
+## Notes-deDE: GuildKeeper für World of Warcraft: Forever: Mitgliederdaten, Beobachtungsliste, Einstellungsfenster und Einrichtungstexte deiner Gildenleitung. GuildKeeper Recruiter, Welcomer, Kicker, Promoter oder Chat schalten diese Teile ein.
+## Notes-frFR: GuildKeeper pour World of Warcraft : Forever : les données des membres, la liste de surveillance, la fenêtre de réglages et les textes de configuration de votre chef de guilde. Ajoutez GuildKeeper Recruiter, Welcomer, Kicker, Promoter ou Chat pour les activer.
+## Notes-esES: GuildKeeper para World of Warcraft: Forever: los datos de los miembros, la lista de vigilancia, la ventana de ajustes y los textos de configuración de tu líder. Añade GuildKeeper Recruiter, Welcomer, Kicker, Promoter o Chat para activarlos.
+## Notes-ruRU: GuildKeeper для World of Warcraft: Forever: данные о составе, список наблюдения, окно настроек и строки настройки от главы гильдии. GuildKeeper Recruiter, Welcomer, Kicker, Promoter или Chat включают эти части.
+## Author: Blades of Law
+## Version: @project-version@
+## X-Curse-Project-ID: REPLACE_WITH_CURSEFORGE_PROJECT_ID
+## OptionalDeps: MelloUI
+## SavedVariables: GuildKeeperDB, GuildCrierDB
+## X-GuildKeeper-Core: 1
+## X-GuildKeeper-Global: GuildKeeper
+## X-GuildKeeper-API: ChatRecorder
+## X-GuildKeeper-SavedVariable: GuildKeeperDB
+## X-SlashAliases: DEMOTER, GOLD
+## X-Bindings: ROSTER
+## IconTexture: Interface\AddOns\GuildKeeper\Media\BoLLogo
+
+# GuildKeeper is the one copy of every feature's code: recruiting, welcoming, the roster rules and standings,
+# kicking, promoting, demoting and the chat recorder. Each feature is DORMANT until an addon that names this one as a
+# dependency switches it on (GuildKeeper.Activate, Core/Core.lua): GuildKeeper_Recruiter, _Welcomer, _Kicker,
+# _Promoter, _Chat, and the guild lead's own GuildKeeper_GM, which switches on all but chat. Design:
+# docs/design/2026-11-28-guildkeeper-fat-core-thin-shells.md.
+# The saved data is GuildKeeperDB, the table every GuildKeeper before this one loaded (SavedVariables/GuildKeeper.lua).
+# It loads when GuildKeeper_GM has loaded (its guild's lines change the defaults), else at PLAYER_LOGIN (Core/Init.lua).
+
+# Embedded libraries -- LibStub, then the Blades of Law standard library. Copies of Libs/ at the
+# repository root, kept byte-identical (Tools/cs/LibSync); LibStub keeps one instance per session.
+Libs/LibStub/LibStub.lua
+Libs/LibBlades-1.0/LibBlades-1.0.lua
+
+# Infrastructure -- nothing above this layer touches saved data or the UI.
+Locales/Locales.lua
+Locales/enUS.lua
+Locales/deDE.lua
+Locales/frFR.lua
+Locales/esES.lua
+Locales/ruRU.lua
+Core/Core.lua
+Core/Manifest.lua
+Core/Bus.lua
+Core/Members.lua
+Core/Text.lua
+Core/Compat.lua
+Core/Schema.lua
+Core/Share.lua
+Core/Helper.lua
+# The timed kick exceptions and the sync between guildmates' GuildKeepers (3.1.0-build.6): the store and the transport are
+# core and register nothing; the sync is the roster's (capability "roster") and wakes only with it.
+Core/Exceptions.lua
+Core/Net.lua
+Core/ExceptionSync.lua
+
+# Data -- persistent state and configuration rules. The two seeds are MechaBot's (gitignored, real people).
+Data/Config.lua
+Data/Ledger.lua
+Data/WatchList.lua
+Data/WatchListSeed.lua
+Data/DiscordClaimsSeed.lua
+
+# Roster facts -- who has been in the guild for how long, and the rank macros.
+Roster/Census.lua
+Roster/EventLog.lua
+Roster/Macro.lua
+
+# UI -- the core's pages and hosts; each feature adds its pages, words and minimap entries when it is on.
+UI/Style.lua
+UI/Widgets.lua
+UI/RowSelect.lua
+UI/ListView.lua
+UI/WatchListFrame.lua
+UI/Settings.lua
+UI/Minimap.lua
+UI/SlashCommands.lua
+UI/ShareFrame.lua
+
+# Recruiting (capability "recruiting", switched on by GuildKeeper_Recruiter or GuildKeeper_GM). Templates, Actions and
+# TemplatesFrame are capability "messages" (2026-11-30): the pools, sending in order and the Messages pages, which
+# recruiting and welcoming both bring.
+Scheduler/Groups.lua
+Scheduler/Learning.lua
+Scheduler/Scheduler.lua
+Sources/Who.lua
+Sources/ChatWatch.lua
+Sources/GuildFinder.lua
+Sources/Manual.lua
+Pipeline/Permissions.lua
+Pipeline/Templates.lua
+Pipeline/Queue.lua
+Pipeline/InviteFlow.lua
+Pipeline/Actions.lua
+Pipeline/RecruiterSetup.lua
+Tracking/Stats.lua
+Tracking/Observer.lua
+UI/Controller.lua
+UI/StatsView.lua
+UI/QueueStates.lua
+UI/QueueFrame.lua
+UI/WhisperWindow.lua
+UI/Ticker.lua
+UI/MelloSkin.lua
+UI/StatsFrame.lua
+UI/TemplatesFrame.lua
+UI/BandsFrame.lua
+UI/Pulse.lua
+UI/RecruitingSettings.lua
+UI/RecruitingCommands.lua
+
+# Welcoming (capability "welcoming", switched on by GuildKeeper_Welcomer or GuildKeeper_GM, 2026-11-30): greeting the
+# people who join. Design: Forever/Docs/GuildKeeper-Welcomer-Thin-Client-Design-2026-11-30.md.
+Pipeline/Welcome.lua
+Pipeline/WelcomerSetup.lua
+UI/WelcomingSettings.lua
+
+# The roster (capability "roster", brought by "kick", "promote" and "demote"): the rules, standings, and the
+# Remove, Promote and Demote pages, each page its own capability; the Roster bar and the Exceptions tab (3.1.0-build.6).
+Roster/Rules.lua
+Roster/RuleGrammar.lua
+Roster/Policy.lua
+Roster/Roster.lua
+Roster/Demote.lua
+Roster/RosterSetup.lua
+UI/RulesFrame.lua
+UI/RosterWindow.lua
+UI/RosterBar.lua
+UI/StandingsFrame.lua
+UI/DemoteFrame.lua
+UI/ExceptionsFrame.lua
+UI/RosterSettings.lua
+UI/RosterCommands.lua
+
+# The chat recorder (capability "chat", switched on by GuildKeeper_Chat, which owns GuildKeeperChatDB).
+Chat/Recorder.lua
+Chat/API.lua
+UI/ChatFrame.lua
+
+# Diagnostics -- what is on, who switched it on, how long it took and what it registered.
+Core/Diagnostics.lua
+
+# Bootstrap -- runs once every module above has registered itself.
+Core/Init.lua

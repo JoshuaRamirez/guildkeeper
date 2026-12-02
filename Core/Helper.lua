@@ -1,0 +1,306 @@
+select(2, ...).Loaded[#select(2, ...).Loaded + 1] = "Core/Helper.lua" -- stamp
+-- Helper.lua
+-- Layer: infrastructure. A guild helper's GuildKeeper, and the guild lead's side of their work (3.0.0).
+--
+-- The guild lead, 2026-11-27: "someone in the guild is asking to help out with recruiting and kicking.
+-- I need mini versions of the addons that we can give in piecemeal to people with various
+-- responsibilities." A helper installs the core and one part and pastes the setup string he gives them
+-- (Core/Share.lua). From then on their GuildKeeper is in HELPER MODE:
+--
+--   * it starts from nothing of his: his saved file (4.7 MB, years of contacts) never leaves his machine,
+--     and the helper's census and ledger are built from their own live roster and their own work;
+--   * the Remove, Promote and Demote pages work from HIS lists, carried in the setup: he decides, they
+--     press, and only people on his list for that page can be ticked (Roster asks Helper.Only);
+--   * names on his kick-exceptions list are never removed by them either (Helper.KickExceptions);
+--   * what they do is recorded, one line per act -- whispered, invited, joined, declined; removed,
+--     promoted, demoted -- and exported as a results string (Helper.ExportResults).
+--
+-- HIS SIDE. He pastes a helper's results string into his own GuildKeeper (Helper.TakeResults): every
+-- whisper and invite goes into his ledger as a contact, so neither he nor another helper contacts the
+-- same person twice, and each removal is shared on the bus (Roster takes the name off his kick list). A
+-- results string read twice changes nothing the second time: every act carries the helper's own running
+-- number and his GuildKeeper keeps the highest it has taken from each helper.
+--
+-- Helper mode is switched on by the first setup a fresh GuildKeeper takes, or by hand (/gkeeper helper on)
+-- on one that has history of its own; /gkeeper helper off ends it and keeps everything recorded.
+
+local _, GK = ...
+local L = GK.L
+
+local Helper = GK.NewModule("Helper")
+local db
+
+Helper.LOG_CAP = 3000        -- a helper's acts kept for export; the oldest go first
+Helper.RESULTS_CAP = 500     -- roster acts kept per helper on his side, for /gkeeper helpers
+
+--- The acts a results string carries, and the ledger outcome each one is in his ledger.
+Helper.ACTS = {
+	whispered = true, invited = "invited", joined = "joined", declined = "declined", refused = "refused",
+	removed = true, promoted = true, demoted = true,
+}
+
+local function State()
+	return db and type(db.helper) == "table" and db.helper or nil
+end
+
+--- Whether this GuildKeeper is a helper's.
+function Helper.Active()
+	local s = State()
+	return s ~= nil and s.on == true
+end
+
+--- Switches helper mode on (keeping anything already recorded). Returns the state.
+function Helper.On()
+	if not db then return nil end
+	if type(db.helper) ~= "table" then
+		db.helper = { log = {}, seq = 0, roles = {}, lists = {}, exceptions = {}, startedAt = GK.Now() }
+	end
+	db.helper.on = true
+	if GK.Roster and GK.Roster.InvalidateReadyCounts then GK.Roster.InvalidateReadyCounts() end
+	GK.Bus.Changed()
+	return db.helper
+end
+
+--- Ends helper mode. What was recorded stays, so the last results can still be exported.
+function Helper.Off()
+	local s = State()
+	if s then s.on = false end
+	if GK.Roster and GK.Roster.InvalidateReadyCounts then GK.Roster.InvalidateReadyCounts() end
+	GK.Bus.Changed()
+end
+
+--- A setup is being taken in: helper mode on, and the role, who it came from and when, kept.
+function Helper.Begin(kind, payload)
+	local s = Helper.On()
+	if not s then return end
+	s.roles[kind] = { from = payload.from, at = payload.at, importedAt = GK.Now() }
+	-- when the setup being taken in was MADE (3.1.0-build.6): its exceptions are as of then, not of the paste
+	s.setupMadeAt = tonumber(payload.at) or GK.Now()
+	s.lead = payload.from or s.lead
+	s.guild = payload.guild or s.guild
+end
+
+--- Keeps his lists for a page (Roster's setup): `lists` = { kick = {...}, promote = {...}, demote = {...} },
+--- each a list of { name, to } records; `exceptions` = names never to remove. With `merge` (the kicker and
+--- promoter setups, 2026-11-28) only the lists the setup carries are replaced, so a helper who takes a kicker
+--- setup and then a promoter one keeps both; the exceptions are replaced only when the setup carries them.
+function Helper.SetLists(lists, exceptions, merge, exceptionsUntil)
+	local s = Helper.On()
+	if not s then return end
+	if not (merge and type(s.lists) == "table") then s.lists = {} end
+	for action, list in pairs(type(lists) == "table" and lists or {}) do
+		if type(action) == "string" and type(list) == "table" then
+			local copy = {}
+			for _, rec in ipairs(list) do
+				if type(rec) == "table" and type(rec.name) == "string" and rec.name ~= "" then
+					copy[#copy + 1] = { name = rec.name, to = type(rec.to) == "string" and rec.to or nil }
+				end
+			end
+			s.lists[action] = copy
+		end
+	end
+	if merge and type(exceptions) ~= "table" then
+		if GK.Roster and GK.Roster.InvalidateReadyCounts then GK.Roster.InvalidateReadyCounts() end
+		return
+	end
+	s.exceptions = {}
+	for _, name in ipairs(type(exceptions) == "table" and exceptions or {}) do
+		if type(name) == "string" and name ~= "" then s.exceptions[#s.exceptions + 1] = name end
+	end
+	if GK.Policy and GK.Policy.InvalidateExceptions then GK.Policy.InvalidateExceptions() end
+	-- when a timed exception ends (3.1.0-build.6): name -> epoch seconds; a setup from before 3.1.0-build.6 has none (all permanent)
+	s.exceptionsUntil = nil
+	-- when this setup's exceptions were MADE by the guild lead: a removal synced after that overrides its line, an
+	-- older one never does (so an old setup pasted again cannot bring back an exception removed since)
+	s.exceptionsAt = tonumber(s.setupMadeAt) or GK.Now()
+	if type(exceptionsUntil) == "table" then
+		s.exceptionsUntil = {}
+		for name, at in pairs(exceptionsUntil) do
+			if type(name) == "string" and type(at) == "number" and at > 0 then s.exceptionsUntil[name] = at end
+		end
+	end
+	if GK.Roster and GK.Roster.InvalidateReadyCounts then GK.Roster.InvalidateReadyCounts() end
+end
+
+--- The comparable form of a name: no realm, no case, spaces collapsed.
+local function Key(name)
+	if type(name) ~= "string" then return nil end
+	local bare = (name:match("^([^-]+)") or name):gsub("^%s+", ""):gsub("%s+$", ""):gsub("%s+", " "):lower()
+	return bare ~= "" and bare or nil
+end
+Helper.Key = Key
+
+--- His list for a page as given (records { name, to }), or nil when this is not a helper's GuildKeeper
+--- or no list for that page was given.
+function Helper.List(action)
+	local s = State()
+	if not (s and s.on == true) then return nil end
+	return s.lists and s.lists[action] or nil
+end
+
+--- The set of names on his list for `action`, by Helper.Key, or nil when the page is not limited (not a
+--- helper, or no roster setup taken). An empty list limits the page to nobody.
+function Helper.Only(action)
+	local s = State()
+	-- limited by the roster setup (all three pages), or by the kicker setup (Remove) or the promoter one
+	-- (Promote, Demote) that carries this page's list
+	local roles = s and s.on == true and s.roles
+	local limited = roles and (roles.roster or (action == "kick" and roles.kicker)
+		or ((action == "promote" or action == "demote") and roles.promoter))
+	if not (s and limited) then return nil end
+	local set = {}
+	for _, rec in ipairs(s.lists and s.lists[action] or {}) do
+		local k = Key(rec.name)
+		if k then set[k] = rec end
+	end
+	return set
+end
+
+--- His kick exceptions, shaped as the kick-exceptions file's rows ({ name, added, why }), for Policy.
+function Helper.KickExceptions()
+	local out = {}
+	local s = State()
+	if not (s and s.on) then return out end
+	local untilAt = type(s.exceptionsUntil) == "table" and s.exceptionsUntil or {}
+	-- a setup taken in before 3.1.0-build.6 has no exceptionsAt: the newest setup it records that CARRIES exceptions
+	-- (the roster or kicker one; a recruiter or promoter setup has none) stands for it
+	local madeAt = tonumber(s.exceptionsAt)
+	if not madeAt then
+		madeAt = 0
+		local roles = type(s.roles) == "table" and s.roles or {}
+		for _, kind in ipairs({ "roster", "kicker" }) do
+			local role = roles[kind]
+			local at = type(role) == "table" and (tonumber(role.at) or tonumber(role.importedAt)) or 0
+			if at > madeAt then madeAt = at end
+		end
+	end
+	for _, name in ipairs(s.exceptions or {}) do
+		-- { name, added, why, ends (0 = for good), where from }: the file's row shape, two fields longer
+		out[#out + 1] = { name, false, L["HELPER_EXCEPTION_WHY"], untilAt[name] or 0, "setup", madeAt }
+	end
+	return out
+end
+
+-- ---------------------------------------------------------------------------
+-- What a helper did
+-- ---------------------------------------------------------------------------
+
+--- Records one act of this helper: `act` one of Helper.ACTS, `name` the character, `extra` (optional)
+--- { realm, rank }. Nothing when this is not a helper's GuildKeeper.
+function Helper.Note(act, name, extra)
+	local s = State()
+	if not (s and s.on == true) or not Helper.ACTS[act] or type(name) ~= "string" or name == "" then return false end
+	s.seq = (tonumber(s.seq) or 0) + 1
+	s.log = type(s.log) == "table" and s.log or {}
+	extra = type(extra) == "table" and extra or {}
+	s.log[#s.log + 1] = { seq = s.seq, act = act, name = name, realm = extra.realm, rank = extra.rank, at = GK.Now() }
+	while #s.log > Helper.LOG_CAP do table.remove(s.log, 1) end
+	return true
+end
+
+--- This helper's acts, oldest first.
+function Helper.Log()
+	local s = State()
+	return s and s.log or {}
+end
+
+--- Counts of this helper's acts by kind.
+function Helper.Counts(log)
+	local counts = {}
+	for _, rec in ipairs(log or Helper.Log()) do counts[rec.act] = (counts[rec.act] or 0) + 1 end
+	return counts
+end
+
+--- One line of counts: "12 whispered, 3 invited, 1 joined, 2 removed".
+function Helper.CountsText(counts)
+	local parts = {}
+	for _, act in ipairs({ "whispered", "invited", "joined", "declined", "refused", "removed", "promoted", "demoted" }) do
+		if counts[act] then parts[#parts + 1] = format(L["HELPER_COUNT_" .. act:upper()], counts[act]) end
+	end
+	if #parts == 0 then return L["HELPER_NOTHING_YET"] end
+	return table.concat(parts, ", ")
+end
+
+--- This helper's results as a string for the guild lead, or nil and why.
+function Helper.ExportResults()
+	if not Helper.Active() and #(Helper.Log()) == 0 then return nil, L["HELPER_NOT_HELPER"] end
+	local guild = GK.Ledger.GuildKey()
+	if not guild then return nil, L["SHARE_NO_GUILD"] end
+	local log = {}
+	for i, rec in ipairs(Helper.Log()) do
+		log[i] = { seq = rec.seq, act = rec.act, name = rec.name, realm = rec.realm, rank = rec.rank, at = rec.at }
+	end
+	return GK.Share.Pack("results", {
+		format = GK.Share.FORMAT, guild = guild, from = GK.Share.Me(), at = GK.Now(), addon = GK.version, log = log,
+	})
+end
+
+-- ---------------------------------------------------------------------------
+-- His side: a helper's results taken in
+-- ---------------------------------------------------------------------------
+
+local function Taken()
+	db.helperResults = type(db.helperResults) == "table" and db.helperResults or {}
+	return db.helperResults
+end
+
+--- What his GuildKeeper has taken from each helper: { [helper] = { seen, at, counts, roster } }.
+function Helper.Helpers()
+	return db and type(db.helperResults) == "table" and db.helperResults or {}
+end
+
+--- Takes a helper's results in (Share.Import calls this for a results string). Returns true and the
+--- lines saying what was taken, or false and the reason.
+function Helper.TakeResults(payload)
+	if Helper.Active() then return false, { L["HELPER_RESULTS_ON_HELPER"] } end
+	local from = type(payload.from) == "string" and payload.from or nil
+	if not from then return false, { L["SHARE_DAMAGED"] } end
+	if Key(from) == Key(GK.Share.Me()) then return false, { L["HELPER_RESULTS_OWN"] } end
+	local mine = Taken()[from] or { seen = 0, counts = {}, roster = {} }
+	Taken()[from] = mine
+	local seen = tonumber(mine.seen) or 0
+	local fresh, highest = {}, seen
+	for _, rec in ipairs(type(payload.log) == "table" and payload.log or {}) do
+		local seq = type(rec) == "table" and tonumber(rec.seq)
+		if seq and seq > seen and Helper.ACTS[rec.act] and type(rec.name) == "string" and rec.name ~= "" then
+			fresh[#fresh + 1] = rec
+			if seq > highest then highest = seq end
+		end
+	end
+	table.sort(fresh, function(a, b) return a.seq < b.seq end)
+	local counts = {}
+	for _, rec in ipairs(fresh) do
+		local at = tonumber(rec.at) or GK.Now()
+		local outcome = Helper.ACTS[rec.act]
+		if rec.act == "removed" or rec.act == "promoted" or rec.act == "demoted" then
+			mine.roster = type(mine.roster) == "table" and mine.roster or {}
+			mine.roster[#mine.roster + 1] = { act = rec.act, name = rec.name, rank = rec.rank, at = at }
+			while #mine.roster > Helper.RESULTS_CAP do table.remove(mine.roster, 1) end
+			-- Roster takes a removed person off his kick list; the core names no part
+			GK.Bus.Publish("helped", rec.act, rec.name, from)
+		else
+			-- into his ledger: a contact first (an invite or a reply implies one), then the outcome
+			local key = GK.Ledger.ResolveKey(nil, rec.name, rec.realm)
+			local entry = key and GK.Ledger.Get(key)
+			if rec.act == "whispered" or not entry then
+				GK.Ledger.RecordContact({ name = rec.name, realm = rec.realm, source = "helper" }, nil, at)
+				key = GK.Ledger.ResolveKey(nil, rec.name, rec.realm)
+				entry = key and GK.Ledger.Get(key)
+			end
+			if entry then entry.via = from end
+			if key and type(outcome) == "string" then GK.Ledger.RecordOutcome(key, outcome, at) end
+		end
+		counts[rec.act] = (counts[rec.act] or 0) + 1
+		mine.counts = type(mine.counts) == "table" and mine.counts or {}
+		mine.counts[rec.act] = (mine.counts[rec.act] or 0) + 1
+	end
+	mine.seen = highest
+	mine.at = GK.Now()
+	GK.Bus.Changed()
+	if #fresh == 0 then return true, { format(L["HELPER_RESULTS_NOTHING_NEW"], from) } end
+	return true, { format(L["HELPER_RESULTS_TAKEN"], from, Helper.CountsText(counts)) }
+end
+
+function Helper:OnInit(saved)
+	db = saved
+end

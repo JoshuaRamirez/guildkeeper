@@ -1,0 +1,148 @@
+# Changelog
+
+All notable changes to GuildKeeper and its plugins (GuildKeeper Recruiter, Kicker, Promoter and Chat) are recorded here.
+Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
+versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+The version is the CurseForge release tag's, never written by hand. Builds before a release carry a build number
+(3.1.0-build.1 is a candidate for 3.1.0).
+
+## [Unreleased]
+
+### Added
+
+- **Options grouped by addon, and a Blades of Law About page**: in `Options > AddOns`, each plugin now has an entry of
+  its own under its own name, holding the pages of what it switches on, and `GuildKeeper` keeps only its own pages and
+  the ones its plugins share. With every plugin loaded: **GuildKeeper** (About, Roster, Interface, Roster Rules, Watch
+  List, Helpers), **GuildKeeper Recruiter** (Recruiting, Searching, Tracking, Whispers, Info Message, Flyer, Results),
+  **GuildKeeper Welcomer** (Welcomes), **GuildKeeper Chat** (Chat Recorder), and the guild lead's **GuildKeeper GM**
+  (Guild MOTD, Gold Ledger, Discord Claims). A plugin that is not loaded has no entry, and Kicker and Promoter, whose
+  pages are the shared roster's, have none either. Every way in (the minimap menu, `/gk` commands, the bars' buttons)
+  still opens the same page. GuildKeeper's own entry is now its About page: the Blades of Law crest
+  (`Media/BoLLogo.tga`), who made it, the version and which plugins are and are not loaded, and the guild's Discord
+  invite in a box with a **Select / Copy** button (the game lets no addon write to the clipboard, so it selects the
+  link and you press Cmd+C or Ctrl+C). The invite comes from GuildKeeper GM, so the published folders carry none and
+  their About page shows the crest and credits only. Each plugin's entry opens on a short page of its own. The public
+  folders' `.toc` author is now Blades of Law; GuildKeeper's icon in the AddOns list is the crest. The crest is a new file: a full
+  restart of the game, not `/reload`, is needed for it to be found.
+- **GuildKeeper Welcomer, a plugin of its own for welcoming (`3.1.0-build.7`)**: greeting the people who join (the
+  whisper to each, the short guild-chat line for a few who join together, the rules and Discord after it, and the
+  Welcomes page) is switched on by the new `GuildKeeper_Welcomer` folder instead of coming with Recruiter. Untick it and
+  GuildKeeper greets nobody and shows no Welcomes page; recruiting carries on as before. With Recruiter it greets the
+  people GuildKeeper recruited, exactly as before; on its own it greets everyone who joins, once each, and never
+  someone on the watch list, someone who joined while you were offline, someone the roster shows offline, or more than
+  five new people inside a minute (that is the roster catching up). When several officers run it, their GuildKeepers
+  agree over the guild addon channel so each new member is greeted by one of them. A new "Welcomer" setup string
+  carries the guild's welcome lines to a helper. With Recruiter but no Welcomer, the first recruit to join in a session
+  says that greeting is the Welcomer's now. Your welcome lines and
+  settings are kept where they were. GuildKeeper_GM switches it on with the rest. `/gk welcome` opens the page, the
+  minimap menu has "Welcome messages", and `/gk diag` counts what was greeted, skipped and why. A new folder needs a full
+  restart of the game, not `/reload`, to be found.
+
+- **Two bars: a Recruiting bar and a Roster bar (`3.1.0-build.6`)**: the recruiting bar (`GuildKeeperTicker`) holds recruiting only, and keeps where you drag it. The roster has its own movable bar (`GuildKeeperRosterBar`) with **one button that does the promoting, demoting and kicking**, one person a click: before the click it says exactly what the click will do (`Promote Alice · Acolyte (1 of 3)`, `Kick Bob · 32d (2 of 4)`, or `Roster clear`), and after it the button waits until the roster shows the change. Promotions come first, then demotions, then removals; the people you ticked on a page come before the ones the rules propose. `R` opens the Roster window. A Recruiter-only install has no Roster bar, a Kicker- or Promoter-only install no recruiting bar, and GuildKeeper alone neither. The floating Roster button and the roster pill on the recruiting bar are gone (the bar keeps the button's setting, `Options > GuildKeeper > Roster > Roster bar`).
+- **Timed kick exceptions**: add someone to the kick exceptions for 7, 14, 30, 60 or 90 days, any number of days, or for good, with a reason, from the Roster window's new **Exceptions** tab or `/gk exempt <name> <days|perm> [reason]`; extend it, take it off (`/gk unexempt <name>`), and see who is protected and for how long (`/gk exceptions`). It ends by itself. The hand-written `Data/KickExceptions.lua` still works beside it. Only a rank that can remove members can change them.
+- **Guildmates share the exceptions**: GuildKeepers in the same guild keep the exceptions in step over the guild channel, the party or raid, and whispers (addon prefix `GKNet1`), with a catch-up round when someone logs in. Only records from the Guild Master and Officers are taken (`roster.trustRank`); anyone outside the guild is ignored; reasons go only to trusted ranks; and messages are throttled so a big catch-up never lags anyone. `/gk diag` shows the sync's traffic, drops, peers and timings, and the slowest operations.
+- **Recruiting queue: a colour for every state, from one system.** Green is yes, red is no, blue is invited, and every
+  other state has its own tint from those: a yes that then asked something (yellow-green), a question waiting for you
+  (amber), Info sent and waiting on them (teal), you answered (dim amber), invite declined (rose), invite did not land
+  (grey-blue), already in a guild (slate), joined and waiting for the welcome (violet), a watch-list near match
+  (orange, the strongest), not whispered yet (the plain stripe). The row the Reply Bar is on gets a gold frame and the
+  next to invite a green bar at its edge, drawn over the state's tint instead of replacing it, so selecting a row no
+  longer hides what it is. Every state also has its badge, and the row's tooltip opens with the state's name in its
+  colour. One classifier and one palette (`UI/QueueStates.lua`); the analysis is
+  `docs/design/2026-11-30-recruiter-queue-color-taxonomy.md`.
+- **Info is never sent to anyone twice.** Every Info (and every Flyer) is remembered in the saved ledger, per guild.
+  If someone it went to whispers back later, after a skip or a reload, their Info is greyed on the row and on the Reply
+  Bar, with when it went ("Info already sent 14 min ago"). Reply and Inv are untouched. `/gkeeper info <name>`, typed on
+  purpose, still sends it again.
+- **"Info+Skip" tick on the queue's strip** (off by default): with it on, Info on a row also skips that row, while the
+  Info keeps going out. The strip is now two lines: whispering and inviting on the first, what a click does (Msg,
+  Watch, Info+Skip) on the second.
+- **`/gk diag`** has three queue lines: rows by state; replies read this session (yes, no, unclear, thank-yous,
+  automatic, small talk, slowest); Info sent and remembered, presses refused, rows greyed, Info+Skip uses, Flyers,
+  re-invite presses and re-invites seen, and the slowest row and refresh.
+
+- **First-class floating Roster window (`3.1.0-build.5`)**: Promote, Demote, Remove, and Standings now live in a dedicated movable, combat-safe floating window (`GuildKeeperRosterFrame`) with capability-gated tabs, live ready counts, and smart default tab selection instead of living under Blizzard's Options sidebar (which now holds Roster settings and Roster Rules only).
+- **Searching > "Search a full level by race and zone"** (`scan.splitFullLevels`, on by default; also
+  `/gk set scan.splitFullLevels off`). When a single level comes back with the full 50 results, GuildKeeper asks it
+  again one race at a time, and a race still full one zone at a time. Switch it off and a full level is asked once
+  and the search moves on. Switching it off while a level is being split stops at once: no further race or zone
+  search is sent, the level counts as searched, and its numbers on the Results page are not skewed. `/gk diag` says
+  whether it is on.
+- **1-click Roster entry points**: open the Roster window directly via `/gk roster` (and `/gk promote`, `/gk demote`, `/gk remove`, `/gk standings`), a live-count Roster button on the Recruiting ticker, a draggable floating Roster button (`Options > GuildKeeper > Roster > Roster button`, Auto/On/Off), the Minimap right-click menu and live tooltip (plus Minimap left-click when Recruiting is off), the `Open Roster` button in Roster settings, or the `GuildKeeper > Toggle Roster Window` keybinding — all strictly dormant when no roster plugin is installed.
+
+### Changed
+
+- **Inv stays on an invited row.** Press it again if the invite did not go through: on Forever the `/ginvite` box comes
+  up again, and when the invite is seen the wait starts over and the try is counted ("Invited 0:42 ago (2 so far)").
+- **Yes and no, read again from the guild lead's own replies (2026-11-26 to 30).** 44 polite declines that sat as
+  questions ("thanks, but I'm ok for now", "spoken for", "just an alt", "not ready yet") are now read as no; 11 yeses
+  that came after an apology or a sound ("sorry, was afk, sure invite me", "oh wow umm sure", "I'd be interested in that") are now
+  read as yes; "I'm ok, thanks" is no longer read as yes, and "I'm not in a guild right now" no longer as no. Nothing unclear is
+  read as yes: a reply with a question, a condition or a no-word in it stays a question. A thank-you later in a
+  conversation no longer opens the row again as waiting for you.
+- **The minimap button's right-click menu is in two sections**: **Windows** (the bar, the candidate queue, the
+  Roster window) and, under a divider, **Options** (Messages, Results, Searching, All options), so it is clear which
+  entries open a floating window and which open a page of Options > AddOns > GuildKeeper. `/gk diag` counts both.
+
+### Fixed
+
+- **No error when the game hides a chat line or a roster name (Patch 12.0 secret values)**: in an instance, the game can
+  hand addons a guild-chat line or a whisper echo they may not read. The welcome's "someone already greeted them" watch
+  and the follow-up's echo watch compared such a line and raised an error; they now skip it. A roster name the game hides
+  is treated as not read yet, so it can never count as someone joining or leaving.
+- **The minimap menu no longer lists Roster twice.** The Standings entry opened the same Roster window, on the
+  same tab, as the Roster entry, so it is gone. Promote, Demote and Remove now appear under Roster only while
+  someone is ready for them, with how many (for example "Promote (2)").
+- **Roster Standings layout, scrolling, and controls**:
+  - Group headers, empty notices, departed rows, and reused member rows now stay left-aligned instead of re-centering when styled.
+  - Expanding a member near the bottom of the list now scrolls minimally so the inline detail drawer is immediately visible.
+  - Widened Name, Rank, and auto-stretched Reason columns; search now matches the visible `Next (...)` promotion text on "No action" rows; departed rows and tooltips show `Left YYYY-MM-DD` and hide unknown `Level 0`; removed the extra leading indent on detail line 1; guarded "View rule" when the Rules page is absent; and allowed the armed macro summary to wrap cleanly above the column headers when multiple macros are loaded.
+- **Promote, Demote, and Remove tables**: widened Join date columns and column spacing so `~YYYY-MM-DD` dates never lose the day digit at 125% Text Size.
+- **Welcomes & Census join numbers**:
+  - Previewing a welcome or follow-up template containing `{number}` is now strictly read-only and never assigns join numbers or mutates SavedVariables; empty guild buckets omit the health header cleanly instead of showing `next 1st`.
+  - Hardened `Census.NumberJoins` against malformed, non-numeric, non-finite, or zero-timestamp records so it matches `JoinNumberHealth` without crashing, and grouped all numeric counts in `/gk diag`.
+- **Localization**: corrected the Spanish (`esES`) `TPL_CENSUS_HEALTH_TIP` wording, synced `STANDINGS_ARM_HELP` with the actual Arm/Disarm button labels across German, Spanish, French, and Russian, and refined Russian floor wording and multi-action macro grammar.
+- **Welcomes > Settings: "Skip if greeted" now greys out when "Wait before posting" is off**, and sits under it.
+  With no wait the guild chat line goes at once, so nobody's greeting could be heard first and the switch did
+  nothing. Its tooltip now also says that a skipped joiner is still counted and keeps their number, so guild chat
+  will seem to skip that number.
+
+## [3.1.0] - not yet released
+
+### Changed
+
+- **One addon, GuildKeeper, with plugins.** GuildKeeper holds the code of every feature, and each feature is off
+  until a plugin switches it on: **GuildKeeper Recruiter** (recruiting), **GuildKeeper Kicker** (the Remove page),
+  **GuildKeeper Promoter** (the Promote and Demote pages) and **GuildKeeper Chat** (the chat recorder). They are
+  grouped under GuildKeeper in the AddOns list, and their pages are under the one GuildKeeper entry in
+  Options > AddOns. Kicker and Promoter both bring the Roster Rules and Standings pages, once.
+- **BoL Core and BoL Recruiter are now GuildKeeper and GuildKeeper Recruiter.** The commands are `/gkeeper` and
+  `/gk`; `/bol` still works. A setup string from your guild lead imports as before.
+
+### Added
+
+- **GuildKeeper Chat** replaces ChatRecorder: every chat line is kept in its own saved file and can be searched on
+  the Chat Recorder page. New: **Keep guild and officer chat only**, and a **Guild only** box on the search. An
+  existing ChatRecorder history is brought over once, the first time both are installed.
+- **Helper setups per plugin**: a Kicker setup (the kick list) and a Promoter setup (the promote and demote lists),
+  beside the Recruiter setup and the combined Roster setup.
+- **/gk diag** says which features are on, which addon switched each on, how long they took to start and what they
+  registered, and what the chat recorder holds.
+
+### Removed
+
+- The BoL Core and BoL Recruiter folders. Their saved settings from the 0.1.0 test builds are not carried over:
+  paste your guild lead's setup string again.
+
+### Fixed
+
+- **The Chat Recorder page is laid out under its title.** Its intro ran up over the Options window's own title bar
+  and search box, and the first two switches sat on the big "Chat Recorder" title. Every row now starts under the
+  intro, however many lines the intro takes in your language, the switches no longer overlap each other, and the
+  history list ends a little above the bottom edge. The simulator check now walks this page in all five languages
+  and fails any page with something above its title's divider.
+
+## [0.1.0] - 2026-11-27 (test builds only, as BoL Core and BoL Recruiter)
+
+The first test builds for guild officers, as two addons: BoL Core (the shared core) and BoL Recruiter (recruiting).

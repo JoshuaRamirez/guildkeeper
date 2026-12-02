@@ -1,0 +1,7 @@
+<Bindings>
+	<Binding name="GUILDKEEPER_ROSTER" header="GUILDKEEPER" category="ADDONS">
+		if GuildKeeper and GuildKeeper.IsActive and GuildKeeper.IsActive("roster") and GuildKeeper.RosterWindow then
+			GuildKeeper.RosterWindow.Toggle()
+		end
+	</Binding>
+</Bindings>
