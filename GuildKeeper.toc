@@ -8,7 +8,7 @@
 ## Notes-ruRU: GuildKeeper для World of Warcraft: Forever: данные о составе, список наблюдения, окно настроек и строки настройки от главы гильдии. GuildKeeper Recruiter, Welcomer, Kicker, Promoter или Chat включают эти части.
 ## Author: Blades of Law
 ## Version: @project-version@
-## X-Curse-Project-ID: REPLACE_WITH_CURSEFORGE_PROJECT_ID
+## X-Curse-Project-ID: 1836230
 ## OptionalDeps: MelloUI
 ## SavedVariables: GuildKeeperDB, GuildCrierDB
 ## X-GuildKeeper-Core: 1
