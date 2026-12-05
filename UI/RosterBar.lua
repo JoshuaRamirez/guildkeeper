@@ -8,10 +8,10 @@ select(2, ...).Loaded[#select(2, ...).Loaded + 1] = "UI/RosterBar.lua" -- stamp
 -- sat on the recruiting bar; it keeps that button's saved settings (ui.rosterButton: "auto" | "on" | "off", and
 -- ui.rosterButtonPos), so a bar he switched off stays off.
 --
---   [ Promote Alice -> Acolyte (1 of 3)            ][R]
+--   [ Kick Bob · 32d (1 of 4)                      ][R]
 --     armed: Kick 10 loaded, 4 more                       <- only while a macro run is armed (/gk arm)
 --
--- THE ONE BUTTON. /gpromote, /gdemote and /gremove are secure commands (Roster/Macro.lua): addon code cannot run
+-- THE ONE BUTTON. /gremove, /gpromote and /gdemote are secure commands (Roster/Macro.lua): addon code cannot run
 -- them, a player's click on a secure button can. So the button is the pages' kind (UI/DemoteFrame.lua): a
 -- SecureActionButtonTemplate running a one-line macro for ONE person, set out of combat. Before the click it says
 -- who and what; the click acts once; the button then locks until the roster shows the change (or the wait runs out)
@@ -19,10 +19,10 @@ select(2, ...).Loaded[#select(2, ...).Loaded + 1] = "UI/RosterBar.lua" -- stamp
 -- here is pressed there too, and the same checks hold: rank rights, never yourself or anyone above you, never
 -- anyone on the kick exceptions (Policy.KickException, timed ones included), a helper only the guild lead's list.
 --
--- THE ORDER, fixed: promotions, then demotions, then removals -- what can be undone before what cannot. Within
--- each: the people ticked on that page first (his own picks), then whom the rules propose, then (removals) his kick
--- list. In combat the secure state driver hides the button, so a press can never run a command the label no longer
--- shows; it comes back when combat ends.
+-- THE ORDER, fixed: removals, then promotions, then demotions (kicking before promoting, per the guild lead
+-- 2026-12-03). Within each: the people ticked on that page first (his own picks), then whom the rules propose, then
+-- (removals) his kick list. In combat the secure state driver hides the button, so a press can never run a command the
+-- label no longer shows; it comes back when combat ends.
 
 local _, GK = ...
 local L = GK.L
@@ -54,9 +54,9 @@ local BACKDROP_SPEC = {
 
 --- The three actions in the button's order, each with its capability and the page list it works.
 local ORDER = {
+	{ action = "kick",    capability = "kick",    list = function() return GK.Demote.remove end,  verb = "ROSTERBAR_KICK" },
 	{ action = "promote", capability = "promote", list = function() return GK.Demote.promote end, verb = "ROSTERBAR_PROMOTE" },
 	{ action = "demote",  capability = "demote",  list = function() return GK.Demote.list end,    verb = "ROSTERBAR_DEMOTE" },
-	{ action = "kick",    capability = "kick",    list = function() return GK.Demote.remove end,  verb = "ROSTERBAR_KICK" },
 }
 RosterBar.ORDER = ORDER
 
@@ -110,7 +110,7 @@ local function ToRank(act, rec)
 	return type(name) == "string" and name ~= "" and name or nil
 end
 
---- The words for one candidate: "Promote Alice -> Acolyte (1 of 3)", "Kick Bob · 32d (2 of 4)".
+--- The words for one candidate: "Kick Bob · 32d (2 of 4)", "Promote Alice -> Acolyte (1 of 3)".
 local function Label(spec, rec, index, total)
 	local who = rec.name
 	if spec.action == "kick" then
@@ -169,7 +169,7 @@ end
 --- The armed macro runs (/gk arm), as one line, or nil. They lived on the recruiting bar until 3.1.0-build.6.
 function RosterBar.RunLine()
 	local parts = {}
-	for _, act in ipairs({ "promote", "demote", "kick" }) do
+	for _, act in ipairs({ "kick", "promote", "demote" }) do
 		local run = GK.Macro.Run(act)
 		if run then
 			parts[#parts + 1] = format(L["TICKER_ROSTER"], L["ACTION_" .. act:upper()],

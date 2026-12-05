@@ -1,6 +1,6 @@
 select(2, ...).Loaded[#select(2, ...).Loaded + 1] = "UI/RosterWindow.lua" -- stamp
 -- RosterWindow.lua
--- Layer: UI. First-class floating Roster window hosting Promote, Demote, Remove, and Standings.
+-- Layer: UI. First-class floating Roster window hosting Remove, Promote, Demote, Standings, and Exceptions.
 --
 -- Fixed 720x620 BasicFrameTemplateWithInset frame (708x558 inner Inset body) at HIGH strata with
 -- SetToplevel(true), lazy construction on first open, capability-gated top tabs with live ready
@@ -23,9 +23,9 @@ local ANCHOR_POINTS = {
 }
 
 local TABS = {
+	{ key = "remove",    capability = "kick",    module = "RemoveFrame",    label = "OPT_SECTION_REMOVE",    countKey = "kick",    tint = "remove" },
 	{ key = "promote",   capability = "promote", module = "PromoteFrame",   label = "OPT_SECTION_PROMOTE",   countKey = "promote", tint = "promote" },
 	{ key = "demote",    capability = "demote",  module = "DemoteFrame",    label = "OPT_SECTION_DEMOTE",    countKey = "demote",  tint = "demote" },
-	{ key = "remove",    capability = "kick",    module = "RemoveFrame",    label = "OPT_SECTION_REMOVE",    countKey = "kick",    tint = "remove" },
 	{ key = "standings", capability = "roster",  module = "StandingsFrame", label = "OPT_SECTION_STANDINGS", countKey = nil,       tint = "gold" },
 	-- the timed kick exceptions (3.1.0-build.6, UI/ExceptionsFrame.lua)
 	{ key = "exceptions", capability = "kick",   module = "ExceptionsFrame", label = "OPT_SECTION_EXCEPTIONS", countKey = nil,     tint = "gold" },
@@ -129,8 +129,8 @@ end
 local function PickDefaultTab()
 	local counts = GK.Roster and GK.Roster.ReadyCounts and GK.Roster.ReadyCounts()
 		or { promote = 0, demote = 0, kick = 0 }
-	if GK.IsActive("promote") and (counts.promote or 0) > 0 then return "promote" end
 	if GK.IsActive("kick") and (counts.kick or 0) > 0 then return "remove" end
+	if GK.IsActive("promote") and (counts.promote or 0) > 0 then return "promote" end
 	if GK.IsActive("demote") and (counts.demote or 0) > 0 then return "demote" end
 	if GK.IsActive("roster") then return "standings" end
 	for i = 1, #TABS do

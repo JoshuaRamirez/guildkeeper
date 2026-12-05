@@ -380,6 +380,10 @@ local function RowModel(c)
 	local isInboundReply = (c.source == "reply" or c.isQuestion == true)
 	local preview = (c.source ~= "welcome" and not isInboundReply) and GK.Actions.Preview(c) or nil
 	local infoOk, infoBlockedAt = InfoState(c)
+	-- Removed from, or lately left, the guild (2026-12-04, Data/Departures.lua). A welcome is someone in
+	-- the guild again, so only marked, never held back.
+	local departMark = GK.Departures and GK.Departures.Mark(c.name) or ""
+	if departMark == L["DEPART_MARK_KICKED"] and c.source ~= "welcome" then infoOk = false end
 	local model = {
 		key        = c.key,
 		name       = c.name or "?",
@@ -409,7 +413,9 @@ local function RowModel(c)
 		-- And while the invite is out too (3.1.0; 2.7.0 took it away then): the guild lead, 2026-11-30, "i want
 		-- the invite button to stay available in case i need to invite them again for whatever reason like it
 		-- didn't go through". A press on an invited row re-arms the wait (Pipeline/InviteFlow.lua Rearm).
-		canInvite  = GK.InvitesOffered() and c.source ~= "welcome" or false,
+		-- And not for someone removed from the guild (2026-12-04, Data/Departures.lua): the row stays,
+		-- marked [KICKED], with nothing to press that would ask them back.
+		canInvite  = GK.InvitesOffered() and c.source ~= "welcome" and departMark ~= L["DEPART_MARK_KICKED"] or false,
 		-- The guild description, for anyone who might ask what the guild is
 		-- like. Not to a new member being welcomed: they already know. Not
 		-- again while the parts of the last one are still going out to them,
@@ -422,6 +428,8 @@ local function RowModel(c)
 		-- this far. Watch adds the row's person to the list.
 		watchMark  = GK.WatchList and GK.WatchList.Mark(c.name, c.realm, c.guid) or "",
 		canWatch   = GK.WatchList ~= nil and c.source ~= "welcome",
+		-- "[KICKED]" or "[LEFT]" (2026-12-04): quietly, on the row only.
+		departMark = departMark,
 		candidate  = c,
 	}
 	return StateFields(model, c, mark)
@@ -541,6 +549,14 @@ function QueueFrame.InviteRow(key)
 	local candidate = FindCandidate(key)
 	if not candidate then return false, L["QUEUE_EMPTY"] end
 	GK.Controller.NoteActivity()
+
+	-- Removed from the guild (2026-12-04, Data/Departures.lua): refused in words, the way back named.
+	-- (called on its own line: "X and f()" keeps only f's first value, and the record is the second)
+	local why, rec
+	if GK.Departures then why, rec = GK.Departures.Blocks(candidate.name, nil, nil, "invite") end
+	if why == "kicked" and rec then
+		return false, format(L["DEPART_REFUSED"], rec.name, rec.at and date("%Y-%m-%d", rec.at) or "?", rec.name)
+	end
 
 	if candidate.source == "guildfinder" and candidate.clubFinderGUID and candidate.playerGUID then
 		local ok, reason = GK.GuildFinder.Accept(candidate)
@@ -679,6 +695,14 @@ end
 function QueueFrame.SendInfo(key, name, realm, force)
 	local candidate = FindCandidate(key, name, realm)
 	if not candidate then return false, L["QUEUE_EMPTY"], false end
+	-- Removed from the guild (2026-12-04, Data/Departures.lua): the guild's information is a recruiting whisper, so
+	-- it is refused for them however it is asked for (the row's Info is greyed; /gkeeper info typed too).
+	if candidate.source ~= "welcome" and GK.Departures then
+		local why, rec = GK.Departures.Blocks(candidate.name, nil, nil, "info")
+		if why == "kicked" and rec then
+			return false, format(L["DEPART_REFUSED"], rec.name, rec.at and date("%Y-%m-%d", rec.at) or "?", rec.name), true
+		end
+	end
 	-- Never twice (3.1.0): the button is greyed, and a press that gets here anyway is refused with when it went.
 	-- `force` is `/gkeeper info <name>`, typed on purpose, which sends it again.
 	-- Still going out is said as itself first (Actions.SendInfo), so it is checked there, before this.
@@ -1180,6 +1204,8 @@ function QueueFrame.PromptInvite(key, quiet)
 		GK.WatchList.Notice("send", fullName, nil, candidate.guid)
 		return false
 	end
+	-- Removed from the guild (2026-12-04): no invite command either, and no alarm -- the row says why.
+	if GK.Departures and GK.Departures.Blocks(fullName, nil, nil, "prompt") == "kicked" then return false end
 	promptSeq = promptSeq + 1
 	local seq = promptSeq
 	barMode = "invite"
@@ -1357,6 +1383,7 @@ local function FormatRowLabel(item)
 	local label = format("%s %s", item.badge, item.name)
 	if item.isNext then label = L["QUEUE_NEXT_TAG"] .. " " .. label end
 	if item.watchMark and item.watchMark ~= "" then label = item.watchMark .. " " .. label end
+	if item.departMark and item.departMark ~= "" then label = item.departMark .. " " .. label end
 	if item.level and item.level > 0 then
 		if item.className and item.className ~= "" then
 			label = format("%s (%d %s)", label, item.level, tostring(item.className))

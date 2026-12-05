@@ -1,0 +1,1143 @@
+select(2, ...).Loaded[#select(2, ...).Loaded + 1] = "Core/Courier.lua" -- stamp
+-- Courier.lua
+-- Layer: infrastructure. The courier sync (3.2.0): every addon's shared data and pushed settings, kept the same on
+-- every guildmate's GuildKeeper over Core/Net.lua, carried by whoever is online to whoever comes online later.
+-- Design: docs/design/2026-12-04-wow-core-p2p-courier-sync.md. The guild lead, 2026-12-04: "make all the sync go
+-- through core", "i want all the syncable stuff synced".
+--
+-- TOPICS. A topic is one dataset ("gk.watch", "polls.history", "deals.prices") or the settings ("settings"). The
+-- addon that owns a dataset registers it (Core/SyncCatalog.lua, GuildKeeper.Sync.Register) with two functions:
+-- `snapshot` (what it holds now, key -> value) and `apply` (a guildmate's change to write in). The courier keeps its
+-- own copy of every record with its stamp (the replica), so it can tell a change made here from one it wrote in.
+--
+-- A RECORD. { v = value, h = stamp "t.c.w" (Core/Clock.lua), o = the writer's name, r = the writer's rank index when
+-- it wrote, n = how many guildmates relayed it to me, d = 1 when it is a removal (a tombstone), p = true while it is
+-- PENDING (relayed by someone who cannot vouch for it, below), x = the hash of the value }. The newer stamp wins.
+--
+-- FIVE MESSAGES (Net kinds, one capital letter each; H, S, D and W are the older syncs').
+--   C  HELLO    to the guild: per topic "count:root:floor[:P]", the root hash of the topic's 32 bucket hashes
+--   B  BUCKETS  whispered: my 32 bucket hashes of one topic, when its root differs from mine
+--   K  KEYS     whispered: one page of one bucket: key -> version, the page's key range [lo, hi). Each page stands on
+--               its own, so a topic of any size is compared in bounded pieces (no part count to cap, unlike the
+--               32-part summary of the kick exceptions)
+--   E  DELTA    records: whispered in a catch-up, to the guild for a change made here
+--   V  VERIFY   whispered to a record's writer: "did you write this?" and the writer's yes or no
+--
+-- WHO IS BELIEVED. Net drops anyone outside the guild. Then, per topic, its trust:
+--   open       any guildmate may write (polls, price samples)
+--   trusted    only a writer at or above roster.trustRank (Guild Master and Officers by default)
+--   authority  the settings: anyone may push their own, and a guildmate APPLIES only the best-ranked one above them
+-- A record names its writer, and a courier could lie about it. The game vouches for the sender of every message, not
+-- for what it says, so: a record the writer sends itself is believed; one relayed by a guildmate at the writer's rank
+-- or above, who holds it believed, is believed; anything else is PENDING -- kept and carried, never applied -- until
+-- the writer, asked with a VERIFY when online, says yes (or a vouching guildmate brings the same version).
+--
+-- REMOVALS. A removal is a record too (a tombstone), so a guildmate who was offline learns of it. A tombstone older
+-- than its topic's horizon (60 days by default) is dropped, and the topic's floor moves to its stamp: a record I do
+-- not hold and that was last written before my floor is refused, because it may be the ghost of one removed and
+-- forgotten. A guildmate back after longer than that purges what the others no longer hold (the rejoin).
+--
+-- CARRYING. A GuildKeeper keeps and passes on the topics of addons it does not have (Courier.CARRY_*: bounded), so an
+-- officer's GuildPolls results reach a member who has GuildPolls even when the only one online in between does not.
+
+local _, GK = ...
+
+local Courier = {}
+GK.Courier = Courier
+
+Courier.PROTOCOL = 1
+Courier.BUCKETS = 32
+Courier.MAX_HOPS = 16
+Courier.HORIZON = 60 * 86400
+Courier.ANSWER_GAP = 20          -- seconds before answering the same peer about the same topic again
+Courier.ANSWER_TURN = 300        -- realm seconds the same few answer a guildmate; then the next few take a turn, so a
+                                 -- record only some guildmates hold reaches everyone on a lossy night
+Courier.VERIFY_GAP = 60          -- seconds before asking a writer about the same record again
+Courier.RECORD_MAX = 12000       -- bytes one record's encoded value may take (Net.MAX_CHUNKS caps a payload at ~15 KB)
+Courier.CARRY_TOPICS = 24        -- topics of addons I do not have that I carry
+Courier.CARRY_RECORDS = 4000     -- records per carried topic
+Courier.BROADCAST_MAX = 24       -- a change of more records than this goes by hello and catch-up, not to the guild
+Courier.PAGE_BUDGET = 1100       -- bytes one KEYS page or catch-up DELTA keeps under (~5 chunks): one lost chunk costs
+                                 -- one small payload, not a 20-chunk one
+Courier.RESEND_GAP = 120         -- seconds before the same version goes to the same guildmate again in a catch-up
+Courier.FOLLOW_UP = 60           -- seconds after a catch-up that differed before I whisper that guildmate a hello again
+Courier.FOLLOW_UPS = 4           -- follow-ups to one guildmate about one topic before waiting for the next round
+Courier.SPLIT_AFTER = 2          -- a record asked for this many times by the same guildmate goes in small pages
+Courier.SMALL_PAGE = 200         -- bytes a small page keeps under (one chunk)
+Courier.PEER_FRESH = 1800        -- seconds a guildmate's hello counts toward choosing answerers (and they must be online)
+-- one letter each on the shared GKNet1 prefix; never one another sync uses (ExceptionSync H S D, DepartureSync K J X,
+-- the Welcomer's claims W): Tests/courier.lua holds them apart
+Courier.KINDS = { HELLO = "C", BUCKETS = "B", KEYS = "P", DELTA = "E", VERIFY = "V" }
+Courier.DROPS = { "wrong-guild", "malformed", "ttl", "future", "beyond-horizon", "origin-not-member", "untrusted-rank",
+	"forged", "too-large", "private", "carry-full", "topic-off" }
+
+local Clock = GK.Clock
+
+-- ---------------------------------------------------------------------------
+-- Small helpers
+-- ---------------------------------------------------------------------------
+
+local function Hash(text) return GK.Share.Checksum(text) end
+
+local bucketOf = setmetatable({}, { __mode = "k" })   -- key -> bucket (strings are never collected: cleared by size)
+local bucketCount = 0
+
+--- The bucket (1..BUCKETS) a key falls in: the same on every computer.
+function Courier.Bucket(key)
+	local b = bucketOf[key]
+	if b then return b end
+	-- djb2 over the bytes (exact in doubles): spreads keys that differ in one character, which Adler-32's high half,
+	-- for short keys, does not
+	local h = 5381
+	for i = 1, #key do h = (h * 33 + key:byte(i)) % 4294967296 end
+	b = h % Courier.BUCKETS + 1
+	bucketCount = bucketCount + 1
+	if bucketCount > 50000 then bucketOf, bucketCount = setmetatable({}, { __mode = "k" }), 0 end
+	bucketOf[key] = b
+	return b
+end
+
+--- A value's hash, or nil when it cannot be written as data.
+function Courier.ValueHash(v)
+	local bytes = GK.Share.Encode(v)
+	return bytes and Hash(bytes) or nil, bytes and #bytes or 0
+end
+
+--- A deep copy of a data value (through the encoder: only data survives).
+local function Copy(v)
+	if type(v) ~= "table" then return v end
+	local bytes = GK.Share.Encode(v)
+	return bytes and GK.Share.Decode(bytes) or nil
+end
+
+--- A record's version as a summary carries it: the stamp, then after "|" an "x" for a removal and a "p" while pending
+--- (after a separator: a writer's name may hold an x or a p).
+function Courier.Version(rec)
+	-- then after "=" the value's hash: a copy of a real stamp over another value never reads as the same record
+	return rec.h .. "|" .. (rec.d and "x" or "") .. (rec.p and "p" or "") .. "=" .. (rec.x or "")
+end
+
+--- A version read back: { h, d, p, x }, or nil.
+function Courier.ParseVersion(v)
+	if type(v) ~= "string" then return nil end
+	local h, flags, x = v:match("^([^|]+)|(%a*)=(%w*)$")
+	if not h then return nil end
+	return { h = h, d = flags:find("x", 1, true) and 1 or nil, p = flags:find("p", 1, true) ~= nil or nil,
+		x = x ~= "" and x or nil }
+end
+
+--- Whether a topic id is one the courier keeps: letters, digits, dots, dashes, underscores; at most 40.
+function Courier.ValidId(id)
+	return type(id) == "string" and #id <= 40 and id:match("^[%w%._%-]+$") ~= nil
+end
+
+--- Whether record `a` should replace `b` (the newer stamp; at the same stamp, a believed copy replaces a pending one).
+function Courier.Replaces(a, b)
+	if not b then return true end
+	local cmp = Clock.CompareText(a.h, b.h)
+	if cmp ~= 0 then return cmp > 0 end
+	return (b.p and not a.p) and true or false
+end
+
+local function NewStats()
+	local s = { sent = {}, heard = {}, dropped = {}, topics = {}, peers = {}, relays = 0, maxHops = 0, taken = 0,
+		applied = 0, tombstones = 0, gced = 0, zombies = 0, pending = 0, verified = 0, forged = 0, settingsApplied = 0,
+		settingsRank = 0, settingsBox = 0, pinsKept = 0, scans = 0, stamped = 0, bytesOut = 0 }
+	for _, kind in pairs(Courier.KINDS) do s.sent[kind] = 0; s.heard[kind] = 0 end
+	for _, reason in ipairs(Courier.DROPS) do s.dropped[reason] = 0 end
+	return s
+end
+
+-- ---------------------------------------------------------------------------
+-- One player's courier
+-- ---------------------------------------------------------------------------
+--   o.ep         a Net endpoint (Send, Subscribe, clock, Drop) -- the live one or a simulated player's
+--   o.me         my name
+--   o.guildKey   fn() -> this guild's key
+--   o.member     fn(name) -> { rankIndex, online } when in my guild now, else nil
+--   o.trustRank  fn() -> the highest rank index trusted with "trusted" topics
+--   o.now        fn() -> server seconds (GK.Now)
+--   o.state      the saved table: { topics = {}, clock = {}, prefs = {}, applied = {} } (made when absent)
+--   o.catalog    the registry (Core/SyncCatalog.lua): Topic(id), Topics(), Features(), Feature(id)
+--   o.version    this GuildKeeper's version
+--   o.note       optional fn(op, ms) -> the diagnostics' timings
+--   o.after      optional fn(delay, fn) -> a timer (GK.After live, the world's virtual clock in the simulation)
+
+function Courier.New(o)
+	local state = o.state
+	state.topics = state.topics or {}
+	state.clock = state.clock or {}
+	state.prefs = state.prefs or {}
+	state.applied = state.applied or {}
+	local prefs = state.prefs
+	prefs.data = prefs.data or {}
+	prefs.push = prefs.push or {}
+	prefs.take = prefs.take or {}
+	prefs.pins = prefs.pins or {}
+	if prefs.carry == nil then prefs.carry = true end
+
+	local meKey = GK.Net.NameKey(o.me)
+	local c = {
+		ep = o.ep, me = o.me, meKey = meKey, state = state, prefs = prefs, catalog = o.catalog,
+		clock = Clock.New({ now = o.now, writer = meKey, state = state.clock }),
+		stats = NewStats(), lastAnswer = {}, lastVerify = {}, followUps = {}, resent = {}, peerTopics = {}, digests = {},
+		pendingBy = {},   -- writer's name key -> { [topic .. "\n" .. key] = true }: asked again when they say hello
+	}
+	local stats = c.stats
+	local note = o.note or function(_, _) end
+	local ms = GK.ClockMs or function() return 0 end
+
+	-- -----------------------------------------------------------------------
+	-- Preferences (the Sync screen's checkboxes)
+	-- -----------------------------------------------------------------------
+
+	--- Whether a data topic syncs here (its "Sync" box). On unless switched off.
+	function c.DataOn(id) return prefs.data[id] ~= false end
+	--- Whether I push a settings feature to lower ranks (its "Push" box). Off unless switched on.
+	function c.PushOn(f) return prefs.push[f] == true end
+	--- Whether I take a settings feature from higher ranks (its "Take" box). On unless switched off.
+	function c.TakeOn(f) return prefs.take[f] ~= false end
+	--- Whether one setting is pinned here (never overwritten by a push).
+	function c.Pinned(f, path) return prefs.pins[f] ~= nil and prefs.pins[f][path] == true end
+
+	local function MyRank()
+		local m = o.member(o.me)
+		return m and tonumber(m.rankIndex) or 99
+	end
+	c.MyRank = MyRank
+
+	local function Trusted(rank) return (tonumber(rank) or 99) <= (tonumber(o.trustRank()) or 1) end
+
+	local function Count(tbl, key, n)
+		tbl[key] = (tbl[key] or 0) + (n or 1)
+	end
+
+	local function TopicStats(id)
+		local t = stats.topics[id]
+		if not t then
+			t = { out = 0, inn = 0, bytes = 0, taken = 0, tomb = 0, relays = 0, drops = 0 }
+			stats.topics[id] = t
+		end
+		return t
+	end
+
+	local function Drop(reason, topic)
+		Count(stats.dropped, reason)
+		if topic then TopicStats(topic).drops = TopicStats(topic).drops + 1 end
+		return false, reason
+	end
+	c.Drop = Drop
+
+	-- -----------------------------------------------------------------------
+	-- Topic state and digests
+	-- -----------------------------------------------------------------------
+
+	local function Spec(id) return o.catalog.Topic(id) end
+
+	--- Whether this GuildKeeper applies a topic (has its addon and its box is on), as against only carrying it.
+	local function Local(id)
+		local spec = Spec(id)
+		if not spec then return false end
+		if spec.kind == "settings" then return true end
+		if spec.available then
+			local ok, on = pcall(spec.available)
+			if not (ok and on) then return false end
+		end
+		return c.DataOn(id)
+	end
+	c.Local = Local
+
+	local function CarriedCount()
+		local n = 0
+		for id in pairs(state.topics) do if not Spec(id) then n = n + 1 end end
+		return n
+	end
+
+	--- A topic's saved state, made when absent (a carried one only while there is room and carrying is on).
+	local function Topic(id, create)
+		local st = state.topics[id]
+		if st or not create then return st end
+		if not Courier.ValidId(id) then return nil end
+		if not Spec(id) and (not prefs.carry or CarriedCount() >= Courier.CARRY_TOPICS) then return nil end
+		st = { rep = {}, floor = 0, lastSync = 0 }
+		state.topics[id] = st
+		return st
+	end
+	c.Topic = Topic
+
+	local function Dirty(id, key)
+		local d = c.digests[id]
+		if not d then return end
+		if key then d.buckets[Courier.Bucket(key)] = nil else c.digests[id] = nil end
+		d.root = nil
+	end
+	c.Dirty = Dirty
+
+	--- The 32 bucket hashes, the root hash and the record count of a topic (cached; a write marks its bucket).
+	local function Digest(id)
+		local st = Topic(id)
+		local d = c.digests[id]
+		if not d then
+			d = { buckets = {}, keys = nil }
+			c.digests[id] = d
+		end
+		if d.root then return d end
+		local lists = {}
+		local count = 0
+		local rep = st and st.rep or {}
+		for key in pairs(rep) do
+			local b = Courier.Bucket(key)
+			lists[b] = lists[b] or {}
+			lists[b][#lists[b] + 1] = key
+			count = count + 1
+		end
+		local roots = {}
+		for b = 1, Courier.BUCKETS do
+			if not d.buckets[b] then
+				local keys = lists[b] or {}
+				table.sort(keys)
+				local parts = {}
+				for i, key in ipairs(keys) do parts[i] = key .. "=" .. Courier.Version(rep[key]) end
+				d.buckets[b] = #keys == 0 and "0" or Hash(table.concat(parts, ";"))
+			end
+			roots[b] = d.buckets[b]
+		end
+		d.lists, d.count = lists, count
+		d.root = count == 0 and "0" or Hash(table.concat(roots, ","))
+		return d
+	end
+	c.Digest = Digest
+
+	-- -----------------------------------------------------------------------
+	-- Sending
+	-- -----------------------------------------------------------------------
+
+	local function Envelope(extra)
+		extra.v = Courier.PROTOCOL
+		extra.g = o.guildKey()
+		return extra
+	end
+
+	--- Whether a catch-up to this guildmate is still draining through the throttle: no new one starts until it has
+	--- (each hello would otherwise queue the whole catch-up again behind the last).
+	local FollowUp
+	local function Busy(target)
+		return c.ep.Pending ~= nil and c.ep.Pending(target, GK.Net.PRIORITY.BULK) > 0
+	end
+	c.Busy = Busy
+
+	local function Send(kind, payload, channel, target, prio, topic)
+		local ok, n = c.ep.Send(kind, Envelope(payload), channel, target, prio)
+		if ok then
+			Count(stats.sent, kind)
+			if topic then
+				local t = TopicStats(topic)
+				t.out = t.out + 1
+				t.bytes = t.bytes + (n or 1) * 240
+				stats.bytesOut = stats.bytesOut + (n or 1) * 240
+			end
+		end
+		return ok
+	end
+
+	local function Wire(key, rec)
+		return { k = key, v = (not rec.d) and rec.v or nil, h = rec.h, o = rec.o, r = rec.r, d = rec.d, n = rec.n,
+			p = rec.p or nil }
+	end
+
+	--- Splits a list into groups whose encoded size stays under `budget` (Courier.PAGE_BUDGET by default).
+	local function Groups(items, encode, budget)
+		budget = budget or Courier.PAGE_BUDGET
+		local groups, cur, size = {}, {}, 0
+		for _, item in ipairs(items) do
+			local n = #(GK.Share.Encode(encode(item)) or "") + 8
+			if #cur > 0 and size + n > budget then
+				groups[#groups + 1] = cur
+				cur, size = {}, 0
+			end
+			cur[#cur + 1] = item
+			size = size + n
+		end
+		if #cur > 0 then groups[#groups + 1] = cur end
+		return groups
+	end
+
+	local resent = c.resent   -- peer .. "\n" .. topic .. "\n" .. key -> { h, at }: a catch-up does not repeat itself
+
+	local function SendRecords(id, keys, channel, target, prio)
+		local st = Topic(id)
+		if not st or #keys == 0 then return 0 end
+		if st.stale then
+			-- back after longer than removals are remembered: what I held before I left may be gone for everyone
+			-- else, so it waits until a guildmate with history has been compared with (the rejoin purges the rest)
+			local kept = {}
+			for _, key in ipairs(keys) do
+				local rec = st.rep[key]
+				local stamp = rec and Clock.Decode(rec.h)
+				if rec and (rec.d or not stamp or stamp.t > (st.away or 0)) then kept[#kept + 1] = key end
+			end
+			keys = kept
+			if #keys == 0 then return 0 end
+		end
+		local budget
+		if channel == "WHISPER" and prio == GK.Net.PRIORITY.BULK then
+			local now, kept = c.ep.clock(), {}
+			local peer = GK.Net.NameKey(target) or "?"
+			for _, key in ipairs(keys) do
+				local tag = peer .. "\n" .. id .. "\n" .. key
+				local last = resent[tag]
+				local rec = st.rep[key]
+				if rec and not (last and last.h == Courier.Version(rec) and now - last.at < Courier.RESEND_GAP) then
+					-- asked for again: the last one did not arrive. A page that keeps not arriving is cut small, so a
+					-- lossy line lets one-chunk pages through where a five-chunk page almost never would.
+					local tries = (last and last.h == Courier.Version(rec)) and (last.n or 1) + 1 or 1
+					resent[tag] = { h = Courier.Version(rec), at = now, n = tries }
+					if tries >= Courier.SPLIT_AFTER then budget = Courier.SMALL_PAGE end
+					kept[#kept + 1] = key
+				end
+			end
+			keys = kept
+			if #keys == 0 then return 0 end
+		end
+		local sent = 0
+		for _, group in ipairs(Groups(keys, function(key) return Wire(key, st.rep[key]) end, budget)) do
+			local r = {}
+			for i, key in ipairs(group) do r[i] = Wire(key, st.rep[key]) end
+			if Send(Courier.KINDS.DELTA, { tp = id, r = r }, channel, target, prio, id) then sent = sent + 1 end
+		end
+		return sent
+	end
+
+	--- Whether a private topic may go to this guildmate (trusted ranks only).
+	local function Private(id)
+		local spec = Spec(id)
+		if spec then return spec.private == true end
+		local st = state.topics[id]
+		return st ~= nil and st.private == true
+	end
+	c.Private = Private
+
+	local function MayHear(id, member)
+		if not Private(id) then return true end
+		return member ~= nil and Trusted(member.rankIndex)
+	end
+
+	-- -----------------------------------------------------------------------
+	-- HELLO
+	-- -----------------------------------------------------------------------
+
+	--- My topics as a HELLO lists them: id -> "count:root:floor" (":P" for a private one).
+	function c.HelloTopics()
+		local t = {}
+		local trusted = Trusted(MyRank())
+		for id in pairs(state.topics) do
+			local private = Private(id)
+			if not private or trusted then
+				local d = Digest(id)
+				t[id] = d.count .. ":" .. d.root .. ":" .. (state.topics[id].floor or 0) .. (private and ":P" or "")
+			end
+		end
+		return t
+	end
+
+	--- A HELLO to `channel` (the guild by default; a whisper to `target` asks that guildmate alone, about `only`).
+	--- Returns whether it was queued.
+	function c.Hello(channel, target, only)
+		if not o.guildKey() then return false end
+		local started = ms()
+		c.Collect()
+		local topics = c.HelloTopics()
+		if only then topics = { [only] = topics[only] } end
+		if not target then
+			-- a new round: each guildmate may be followed up again, and the session's bookkeeping forgets what is old
+			c.followUps = {}
+			local now = c.ep.clock()
+			for k, t in pairs(c.lastAnswer) do if now - t > Courier.ANSWER_GAP then c.lastAnswer[k] = nil end end
+			for k, t in pairs(c.lastVerify) do if now - t > Courier.VERIFY_GAP then c.lastVerify[k] = nil end end
+			for k, e in pairs(c.resent) do if now - e.at > 3600 then c.resent[k] = nil end end   -- tries kept an hour
+		end
+		local ok = Send(Courier.KINDS.HELLO, { t = topics, ver = o.version, w = target and 1 or nil }, channel or "GUILD",
+			target, GK.Net.PRIORITY.HELLO)
+		note("courier.hello", ms() - started)
+		return ok
+	end
+
+	local function SendBuckets(id, target)
+		local d = Digest(id)
+		local b = {}
+		for i = 1, Courier.BUCKETS do b[i] = d.buckets[i] end
+		return Send(Courier.KINDS.BUCKETS, { tp = id, b = b, f = state.topics[id].floor or 0 }, "WHISPER", target,
+			GK.Net.PRIORITY.BULK, id)
+	end
+
+	--- A peer's floor heard: when it is past my last convergence, I was away longer than its tombstones live, and
+	--- this round purges what it no longer holds from before it (the rejoin).
+	local function NoteFloor(st, floor)
+		floor = tonumber(floor) or 0
+		-- st.away: when this computer last heard the guild about the topic, before this session
+		if floor > (st.away or 0) and (st.away or 0) > 0 and floor > (st.rejoin or 0) then st.rejoin = floor end
+		-- a guildmate with history whose removals all still stand (none collected since I left): nothing of mine is
+		-- a ghost, and what I held may go out again
+		if st.stale and floor > 0 and floor <= (st.away or 0) then st.stale = nil end
+	end
+
+	local function MayAnswer(key)
+		local last = c.lastAnswer[key]
+		if last and c.ep.clock() - last < Courier.ANSWER_GAP then return false end
+		c.lastAnswer[key] = c.ep.clock()
+		return true
+	end
+
+	--- Whether I am one of the few who answer this guildmate about this topic: the same few on every computer (the
+	--- lowest hashes of "turn|newcomer|answerer" among the guildmates whose hellos listed the topic, me included), so a
+	--- guild full of GuildKeepers does not whisper a newcomer once each. The turn is realm time / ANSWER_TURN, the
+	--- same on every computer, so over a night every guildmate takes a turn.
+	local function Rank(text)
+		local h = 5381
+		for i = 1, #text do h = (h * 33 + text:byte(i)) % 4294967296 end
+		-- Knuth's multiplicative step (exact in doubles, in two 16-bit halves): names one letter apart land far
+		-- apart, and the turn moves them, so the same guildmates are not always the lowest
+		local k = 2654435761
+		return ((h % 65536) * k + (math.floor(h / 65536) * k % 65536) * 65536) % 4294967296
+	end
+	local function Answerer(peerKey, id)
+		local turn = math.floor(o.now() / Courier.ANSWER_TURN) .. "|" .. peerKey .. "|"
+		local mine = Rank(turn .. meKey)
+		local lower = 0
+		for key, p in pairs(stats.peers) do
+			local m = key ~= peerKey and key ~= meKey and p.topics and p.topics[id]
+				and o.now() - (p.lastSeen or 0) < Courier.PEER_FRESH and o.member(p.name or key)
+			if m and m.online ~= false and Rank(turn .. key) < mine then
+				lower = lower + 1
+			end
+		end
+		return lower < (o.answerers or 3)
+	end
+	c.Answerer = Answerer
+
+	local function OnHello(payload, sender, member)
+		if type(payload.t) ~= "table" then return Drop("malformed") end
+		local peerKey = GK.Net.NameKey(sender)
+		local peer = stats.peers[peerKey] or {}
+		stats.peers[peerKey] = peer
+		peer.name, peer.lastSeen, peer.rank, peer.ver = sender, o.now(), member.rankIndex, payload.ver
+		peer.topics = {}
+		-- the writer of records I hold pending is online now: ask them
+		for item in pairs(c.pendingBy[peerKey] or {}) do
+			local id, key = item:match("^(.-)\n(.*)$")
+			local st = id and state.topics[id]
+			local rec = st and st.rep[key]
+			if rec and rec.p and GK.Net.NameKey(rec.o) == peerKey then
+				c.AskWriter(id, key, rec, { name = sender, online = true })
+			else
+				c.pendingBy[peerKey][item] = nil
+			end
+		end
+		for id, text in pairs(payload.t) do
+			if type(id) == "string" and type(text) == "string" then
+				peer.topics[id] = true
+				local _, root, floor, private = text:match("^(%d+):(%w+):(%d+)(:?P?)$")
+				if root and (private == "" or Trusted(MyRank())) then
+					local st = Topic(id, true)
+					if st and private ~= "" and not Spec(id) then st.private = true end
+					if st then
+						-- back after longer than their tombstones live: purge what they no longer hold (the rejoin)
+						NoteFloor(st, floor)
+						st.heard = o.now()
+						if Digest(id).root == root then
+							st.lastSync, st.rejoin, st.stale = o.now(), nil, nil
+						elseif (payload.w == 1 or Answerer(peerKey, id)) and MayHear(id, member) and not Busy(sender)
+							and MayAnswer(peerKey .. "#" .. id) then
+							SendBuckets(id, sender)
+						end
+					end
+				end
+			end
+		end
+		return true
+	end
+
+	-- -----------------------------------------------------------------------
+	-- BUCKETS and KEYS
+	-- -----------------------------------------------------------------------
+
+	--- Sends one bucket of a topic as KEYS pages, each covering [lo, hi) of the sorted keys.
+	local function SendKeys(id, b, target, rep)
+		local d = Digest(id)
+		local st = Topic(id)
+		if not st then return end
+		local keys = d.lists[b] or {}
+		table.sort(keys)
+		local groups = Groups(keys, function(key) return { [key] = Courier.Version(st.rep[key]) } end)
+		if #groups == 0 then groups = { {} } end
+		for i, group in ipairs(groups) do
+			local m = {}
+			for _, key in ipairs(group) do m[key] = Courier.Version(st.rep[key]) end
+			local lo = i > 1 and group[1] or nil
+			local hi = groups[i + 1] and groups[i + 1][1] or nil
+			Send(Courier.KINDS.KEYS, { tp = id, b = b, m = m, lo = lo, hi = hi, rep = rep or nil, f = st.floor or 0,
+				full = Spec(id) and 1 or nil },
+				"WHISPER", target,
+				GK.Net.PRIORITY.BULK, id)
+		end
+		return #groups
+	end
+
+	--- A catch-up that found differences asks again a minute later, by whisper, until the roots match or the
+	--- follow-ups run out: on a lossy night one lost page costs a minute, not a round.
+	function FollowUp(id, sender, theirs)
+		local tag = GK.Net.NameKey(sender) .. "#" .. id
+		local d = Digest(id)
+		local differ = false
+		for b = 1, Courier.BUCKETS do
+			if theirs[b] ~= d.buckets[b] then differ = true break end
+		end
+		if not differ then
+			c.followUps[tag] = nil
+			return
+		end
+		local n = (c.followUps[tag] or 0) + 1
+		local after = o.after or c.ep.schedule
+		if n > Courier.FOLLOW_UPS or not after then return end
+		c.followUps[tag] = n
+		after(Courier.FOLLOW_UP, function()
+			if c.ep.online and c.ep.online(sender) == false then return end
+			c.Hello("WHISPER", sender, id)
+		end)
+	end
+
+	local function OnBuckets(payload, sender, member)
+		local id = payload.tp
+		if type(id) ~= "string" or type(payload.b) ~= "table" then return Drop("malformed") end
+		if not MayHear(id, member) then return Drop("private", id) end
+		local st = Topic(id, true)
+		if not st then return Drop("carry-full", id) end
+		NoteFloor(st, payload.f)
+		if Busy(sender) then return true end
+		local d = Digest(id)
+		FollowUp(id, sender, payload.b)
+		for b = 1, Courier.BUCKETS do
+			if payload.b[b] ~= d.buckets[b] then
+				if payload.b[b] == "0" and not st.rejoin then
+					-- they hold nothing here: the records themselves, without a key list first
+					local keys = d.lists[b] or {}
+					table.sort(keys)
+					SendRecords(id, keys, "WHISPER", sender, GK.Net.PRIORITY.BULK)
+				else
+					SendKeys(id, b, sender)
+				end
+			end
+		end
+		return true
+	end
+
+	local function InRange(key, lo, hi)
+		return (lo == nil or key >= lo) and (hi == nil or key < hi)
+	end
+
+	--- A purge of the rejoin: a record I hold that the others forgot, written before their floor.
+	local function Purge(id, st, key)
+		local rec = st.rep[key]
+		st.rep[key] = nil
+		Dirty(id, key)
+		stats.zombies = stats.zombies + 1
+		local spec = Spec(id)
+		if spec and spec.kind ~= "settings" and Local(id) and not rec.p and spec.apply then
+			pcall(spec.apply, key, nil, { origin = rec.o, purge = true })
+		end
+	end
+
+	local function CompareKeys(id, st, payload)
+		local theirs = payload.m
+		local newer, theyHaveNewer = {}, false
+		local d = Digest(id)
+		for _, key in ipairs(d.lists[payload.b] or {}) do
+			if InRange(key, payload.lo, payload.hi) then
+				local rec = st.rep[key]
+				local v = theirs[key]
+				local stamp = Clock.Decode(rec.h)
+				-- a ghost: they hold the topic themselves (not only carry it, capped), lack this, and it was written before
+				-- both their floor and my last convergence (so they had it once, removed it and forgot the removal)
+				if v == nil and st.rejoin and payload.full == 1 and stamp and stamp.t < st.rejoin
+					and stamp.t <= (st.away or 0) and not rec.d then
+					Purge(id, st, key)
+				elseif type(v) ~= "string" then
+					newer[#newer + 1] = key
+				else
+					local their = Courier.ParseVersion(v)
+					if not their or Courier.Replaces(rec, their) then newer[#newer + 1] = key
+					elseif Courier.Replaces(their, rec) then theyHaveNewer = true end
+				end
+			end
+		end
+		for key in pairs(theirs) do
+			if type(key) == "string" and not st.rep[key] and Courier.Bucket(key) == payload.b then theyHaveNewer = true end
+		end
+		return newer, theyHaveNewer
+	end
+
+	local function OnKeys(payload, sender, member)
+		local id = payload.tp
+		local b = tonumber(payload.b)
+		if type(id) ~= "string" or type(payload.m) ~= "table" or not b or b < 1 or b > Courier.BUCKETS then
+			return Drop("malformed")
+		end
+		if not MayHear(id, member) then return Drop("private", id) end
+		local st = Topic(id, true)
+		if not st then return Drop("carry-full", id) end
+		local started = ms()
+		payload.b = b
+		NoteFloor(st, payload.f)
+		local newer, theyHaveNewer = CompareKeys(id, st, payload)
+		SendRecords(id, newer, "WHISPER", sender, GK.Net.PRIORITY.BULK)
+		if theyHaveNewer and not payload.rep then SendKeys(id, b, sender, true) end
+		-- a page that matched: converged with this peer on it (unless a rejoin is under way)
+		if #newer == 0 and not theyHaveNewer and not st.rejoin then st.lastSync = o.now() end
+		note("courier.summary", ms() - started)
+		return true
+	end
+
+	-- -----------------------------------------------------------------------
+	-- DELTA: taking a record
+	-- -----------------------------------------------------------------------
+
+	--- Whether a guildmate's record is believed: the writer sent it, or a sender at the writer's rank or above who
+	--- holds it believed relayed it. Open topics are always believed (anyone may write them anyway).
+	--- An owned open topic (spec.owner) and a settings push are not anyone's to write: those follow the rank rule. A
+	--- settings push is believed from a relay ranked strictly above its writer only (an equal could forge it).
+	local function Believed(spec, w, sender, senderMember, originMember)
+		if spec and spec.trust == "open" and not spec.owner then return true end
+		-- held pending where it comes from: not believed here either, whoever sends it (even its named writer, who
+		-- may hold a forgery of itself pending)
+		if w.p then return false end
+		if GK.Net.NameKey(sender) == GK.Net.NameKey(w.o) then return true end
+		if originMember == nil then return false end
+		local relay, writer = tonumber(senderMember.rankIndex) or 99, tonumber(originMember.rankIndex) or 99
+		local trust = spec and spec.trust or (w.k:find("@", 1, true) and "authority" or "carry")
+		if trust == "authority" then return relay < writer end
+		return relay <= writer
+	end
+
+	--- The checks every incoming record passes before it is kept. Returns the writer's roster record (or nil for an
+	--- open topic's departed writer) or false and why.
+	local function Admit(spec, st, w)
+		if (tonumber(w.n) or 0) >= Courier.MAX_HOPS then return false, "ttl" end
+		local stamp = Clock.Decode(w.h)
+		if not stamp then return false, "malformed" end
+		if not c.clock.Observe(stamp) then return false, "future" end
+		if not st.rep[w.k] and stamp.t < (st.floor or 0) then return false, "beyond-horizon" end
+		local originMember = o.member(w.o)
+		-- a topic I only carry: its owners judge its rank rule; a carrier only keeps the writer a guildmate
+		local trust = spec and spec.trust or (w.k:find("@", 1, true) and "authority" or "carry")
+		if trust ~= "open" and not originMember then return false, "origin-not-member" end
+		if trust == "trusted" and not Trusted(originMember.rankIndex) then return false, "untrusted-rank" end
+		if trust == "authority" and w.k:match("@(.+)$") ~= GK.Net.NameKey(w.o) then return false, "forged" end
+		-- an owned key (a poll's "author|time"): only its owner writes it
+		if spec and spec.owner then
+			local ok, owner = pcall(spec.owner, w.k)
+			if not ok or GK.Net.NameKey(owner) ~= GK.Net.NameKey(w.o) then return false, "forged" end
+		end
+		if not w.d and (#(GK.Share.Encode(w.v) or "") > Courier.RECORD_MAX) then return false, "too-large" end
+		return originMember or true
+	end
+
+	local function Valid(w)
+		return type(w) == "table" and type(w.k) == "string" and #w.k <= 120 and type(w.h) == "string"
+			and type(w.o) == "string" and (w.d ~= nil or w.v ~= nil)
+	end
+
+	--- Writes a believed record of a data topic into its addon. A refusal leaves it unapplied (`u`), so the next scan
+	--- does not mistake the addon's own value for a removal.
+	local function ApplyData(id, spec, key, rec)
+		if not (spec and spec.kind ~= "settings" and Local(id) and spec.apply) or rec.p then
+			rec.u = true
+			return
+		end
+		local ok, took = pcall(spec.apply, key, (not rec.d) and Copy(rec.v) or nil,
+			{ origin = rec.o, rank = rec.r, stamp = rec.h, hops = rec.n })
+		if ok and took ~= false then
+			rec.a, rec.u = true, nil
+			stats.applied = stats.applied + 1
+		else
+			rec.u = true
+		end
+	end
+
+	local function NotePending(id, key, rec)
+		local who = GK.Net.NameKey(rec.o)
+		if not who then return end
+		c.pendingBy[who] = c.pendingBy[who] or {}
+		c.pendingBy[who][id .. "\n" .. key] = true
+	end
+	c.NotePending = NotePending
+
+	local function AskWriter(id, key, rec, originMember)
+		if not (originMember and originMember.online) or GK.Net.NameKey(rec.o) == meKey then return end
+		local ask = id .. "#" .. key .. "#" .. rec.h
+		local last = c.lastVerify[ask]
+		if last and c.ep.clock() - last < Courier.VERIFY_GAP then return end
+		c.lastVerify[ask] = c.ep.clock()
+		Send(Courier.KINDS.VERIFY, { tp = id, k = key, h = rec.h, x = rec.x, q = 1 }, "WHISPER",
+			originMember.name or rec.o,
+			GK.Net.PRIORITY.NOW, id)
+	end
+	c.AskWriter = AskWriter
+
+	--- One incoming record. Returns "taken", "older", "same" or nil and why it was refused.
+	local function Take(id, spec, st, w, sender, senderMember)
+		if not Valid(w) then return nil, "malformed" end
+		local originMember, why = Admit(spec, st, w)
+		if not originMember then return nil, why end
+		if originMember == true then originMember = nil end
+		local fromWriter = GK.Net.NameKey(sender) == GK.Net.NameKey(w.o)
+		local rec = { v = (not w.d) and w.v or nil, h = w.h, o = w.o, r = originMember and originMember.rankIndex or tonumber(w.r),
+			d = w.d and 1 or nil, n = fromWriter and 0 or (tonumber(w.n) or 0) + 1 }
+		rec.p = not Believed(spec, w, sender, senderMember, originMember) or nil
+		local mine = st.rep[w.k]
+		if not Courier.Replaces(rec, mine) then
+			return Courier.Replaces(mine, rec) and "older" or "same"
+		end
+		if not spec and not mine then
+			local n = 0
+			for _ in pairs(st.rep) do n = n + 1 end
+			if n >= Courier.CARRY_RECORDS then return nil, "carry-full" end
+		end
+		if not rec.d then rec.x = Courier.ValueHash(rec.v) end
+		st.rep[w.k] = rec
+		Dirty(id, w.k)
+		if not fromWriter then
+			stats.relays = stats.relays + 1
+			TopicStats(id).relays = TopicStats(id).relays + 1
+		end
+		if rec.n > stats.maxHops then stats.maxHops = rec.n end
+		if rec.d then TopicStats(id).tomb = TopicStats(id).tomb + 1 end
+		if rec.p then
+			stats.pending = stats.pending + 1
+			NotePending(id, w.k, rec)
+			AskWriter(id, w.k, rec, originMember)
+		elseif mine and mine.p then
+			stats.verified = stats.verified + 1
+		end
+		ApplyData(id, spec, w.k, rec)
+		return "taken"
+	end
+
+	local function OnDelta(payload, sender, member)
+		local id = payload.tp
+		if type(id) ~= "string" or type(payload.r) ~= "table" then return Drop("malformed") end
+		if not MayHear(id, member) then return Drop("private", id) end
+		local st = Topic(id, true)
+		if not st then return Drop("carry-full", id) end
+		local spec = Spec(id)
+		local started = ms()
+		local taken = 0
+		for _, w in ipairs(payload.r) do
+			local result, why = Take(id, spec, st, w, sender, member)
+			if result == "taken" then taken = taken + 1 elseif why then Drop(why, id) end
+		end
+		stats.taken = stats.taken + taken
+		if taken > 0 then st.heard = o.now() end
+		TopicStats(id).taken = TopicStats(id).taken + taken
+		if taken > 0 then
+			-- settings at once; a data topic's next scan (soon, o.taken) adopts what was written in
+			if spec and spec.kind == "settings" then c.ResolveSettings() elseif spec and o.taken then o.taken(id) end
+		end
+		note("courier.delta", ms() - started)
+		return true
+	end
+
+	-- -----------------------------------------------------------------------
+	-- VERIFY
+	-- -----------------------------------------------------------------------
+
+	local function OnVerify(payload, sender, member)
+		local id, key, h, x = payload.tp, payload.k, payload.h, payload.x
+		if type(id) ~= "string" or type(key) ~= "string" or type(h) ~= "string" then return Drop("malformed") end
+		if x ~= nil and type(x) ~= "string" then return Drop("malformed") end
+		local st = Topic(id)
+		local rec = st and st.rep[key]
+		local started = ms()
+		if payload.q then
+			-- asked: I am the writer. Only someone who may see the topic is answered at all; yes when I wrote exactly
+			-- this stamp AND this value; otherwise no, and my own newer version follows.
+			if not MayHear(id, member) then return Drop("private", id) end
+			local mineToo = rec and rec.h == h and rec.x == x and GK.Net.NameKey(rec.o) == meKey and not rec.p
+			Send(Courier.KINDS.VERIFY, { tp = id, k = key, h = h, x = x, a = mineToo and 1 or 0 }, "WHISPER", sender,
+				GK.Net.PRIORITY.NOW, id)
+			if not mineToo and rec and not rec.p and GK.Net.NameKey(rec.o) == meKey then
+				SendRecords(id, { key }, "WHISPER", sender, GK.Net.PRIORITY.NOW)
+			end
+		elseif st and rec and rec.p and rec.h == h and rec.x == x and GK.Net.NameKey(sender) == GK.Net.NameKey(rec.o) then
+			-- answered, by the writer itself (the game vouches for who sent it)
+			if payload.a == 1 then
+				rec.p = nil
+				Dirty(id, key)
+				stats.verified = stats.verified + 1
+				local spec = Spec(id)
+				ApplyData(id, spec, key, rec)
+				if spec and spec.kind == "settings" then c.ResolveSettings() end
+			else
+				st.rep[key] = nil
+				Dirty(id, key)
+				stats.forged = stats.forged + 1
+				Drop("forged", id)
+			end
+		end
+		note("courier.verify", ms() - started)
+		return true
+	end
+
+	-- -----------------------------------------------------------------------
+	-- Scanning: what changed here
+	-- -----------------------------------------------------------------------
+
+	local function Stamp(st, key, v, x)
+		local stamp = c.clock.Tick()
+		local rec = { v = v, h = Clock.Encode(stamp), o = o.me, r = MyRank(), n = 0, x = x }
+		if v == nil then rec.d, rec.v, rec.x = 1, nil, nil end
+		st.rep[key] = rec
+		stats.stamped = stats.stamped + 1
+		return rec
+	end
+
+	--- Compares an addon's snapshot with the replica: a new or changed value is stamped as mine, a value gone is a
+	--- removal. Returns the keys stamped.
+	local function Diff(id, spec, st, snap)
+		local changed = {}
+		for key, v in pairs(snap) do
+			if type(key) == "string" and #key <= 120 then
+				local x, size = Courier.ValueHash(v)
+				local rec = st.rep[key]
+				if not x or size > Courier.RECORD_MAX then
+					Drop("too-large", id)
+				elseif rec and (rec.a or rec.u) and not rec.d and rec.x ~= x then
+					-- the addon holds something else than the record I wrote in (or it refused it): mine only when its
+					-- own rule says mine is strictly better (a better join date, more price samples), so two copies
+					-- never overwrite each other back and forth
+					if spec.better and spec.better(v, rec.v) then
+						Stamp(st, key, Copy(v), x)
+						changed[#changed + 1] = key
+					else
+						rec.a, rec.u = nil, nil
+						rec.x = x
+					end
+				elseif rec and (rec.a or rec.u) then
+					rec.a, rec.u = nil, nil
+				elseif not rec or rec.d or rec.x ~= x then
+					Stamp(st, key, Copy(v), x)
+					changed[#changed + 1] = key
+				end
+			end
+		end
+		for key, rec in pairs(st.rep) do
+			if snap[key] == nil and rec.a and not rec.d then
+				rec.a, rec.u = nil, true   -- written in, but the addon does not hold it: not a removal of mine
+			elseif snap[key] == nil and not rec.d and not rec.p and not rec.u then
+				Stamp(st, key, nil)
+				changed[#changed + 1] = key
+			elseif snap[key] == nil and rec.d then
+				rec.a = nil
+			end
+		end
+		return changed
+	end
+
+	--- Scans one data topic (or every one, `id` nil) and sends what changed. Returns how many records were stamped.
+	function c.Scan(id)
+		if id == nil then
+			local total = 0
+			for _, spec in ipairs(o.catalog.Topics()) do
+				if spec.kind ~= "settings" then total = total + c.Scan(spec.id) end
+			end
+			return total + c.ScanSettings()
+		end
+		local spec = Spec(id)
+		if not (spec and spec.snapshot and Local(id)) then return 0 end
+		-- the topic is held (and said in my hello) even where I may not write it: guildmates' records come in
+		if not (spec.private and not Trusted(MyRank())) then Topic(id, true) end
+		if spec.trust == "trusted" and not Trusted(MyRank()) then return 0 end
+		local started = ms()
+		local ok, snap = pcall(spec.snapshot)
+		if not ok or type(snap) ~= "table" then return 0 end
+		local st = Topic(id, true)
+		local changed = Diff(id, spec, st, snap)
+		stats.scans = stats.scans + 1
+		if #changed > 0 then
+			Dirty(id)
+			if #changed <= Courier.BROADCAST_MAX and not spec.private then
+				SendRecords(id, changed, "GUILD", nil, GK.Net.PRIORITY.NOW)
+			end
+		end
+		note("courier.scan", ms() - started)
+		return #changed
+	end
+
+	-- -----------------------------------------------------------------------
+	-- Settings: pushed down the ranks
+	-- -----------------------------------------------------------------------
+
+	--- My push records: one per settings feature whose Push box is on (key "<feature>@<me>"); a box switched off
+	--- withdraws mine (a removal). Returns how many were stamped.
+	function c.ScanSettings()
+		local spec = Spec("settings")
+		if not spec then return 0 end
+		local st = Topic("settings", true)
+		if not st then return 0 end
+		local changed = {}
+		for _, f in ipairs(o.catalog.Features()) do
+			local key = f.id .. "@" .. meKey
+			local rec = st.rep[key]
+			if c.PushOn(f.id) then
+				local ok, leaves = pcall(f.collect)
+				local x, size = nil, 0
+				if ok and type(leaves) == "table" then x, size = Courier.ValueHash(leaves) end
+				if x and size > Courier.RECORD_MAX then
+					-- every guildmate would refuse it: counted here, never sent
+					Drop("too-large", "settings")
+					x = nil
+				end
+				if x and (not rec or rec.d or rec.x ~= x) then
+					Stamp(st, key, Copy(leaves), x)
+					changed[#changed + 1] = key
+				end
+			elseif rec and not rec.d then
+				Stamp(st, key, nil)
+				changed[#changed + 1] = key
+			end
+		end
+		if #changed > 0 then
+			Dirty("settings")
+			SendRecords("settings", changed, "GUILD", nil, GK.Net.PRIORITY.NOW)
+		end
+		return #changed
+	end
+
+	--- The push a feature takes here: the best-ranked believed push from a writer ranked above me (lower rank index),
+	--- the newest among equals. Nil when none applies, and why.
+	function c.Winner(fid)
+		local st = Topic("settings")
+		if not st then return nil, "none" end
+		local mine = MyRank()
+		local best, bestRank, why = nil, nil, "none"
+		local prefix = fid .. "@"
+		for key, rec in pairs(st.rep) do
+			if key:sub(1, #prefix) == prefix and not rec.d and not rec.p and type(rec.v) == "table" then
+				local m = o.member(rec.o)
+				local rank = m and tonumber(m.rankIndex)
+				if rank and rank < mine then
+					if not best or rank < bestRank or (rank == bestRank and Clock.CompareText(rec.h, best.h) > 0) then
+						best, bestRank = rec, rank
+					end
+				elseif rank then
+					why = "rank"
+				end
+			end
+		end
+		return best, best and "ok" or why
+	end
+
+	--- Applies every feature's winning push whose Take box is on and that changed since it was last applied.
+	function c.ResolveSettings()
+		local started = ms()
+		local applied = 0
+		for _, f in ipairs(o.catalog.Features()) do
+			local win, why = c.Winner(f.id)
+			if win and not c.TakeOn(f.id) then
+				stats.settingsBox = stats.settingsBox + 1
+			elseif win and state.applied[f.id] ~= win.h then
+				for path, value in pairs(win.v) do
+					if c.Pinned(f.id, path) then
+						stats.pinsKept = stats.pinsKept + 1
+					else
+						pcall(f.apply, path, Copy(value))
+					end
+				end
+				state.applied[f.id] = win.h
+				state.appliedFrom = state.appliedFrom or {}
+				state.appliedFrom[f.id] = win.o
+				applied = applied + 1
+			elseif not win and why == "rank" then
+				stats.settingsRank = stats.settingsRank + 1
+			end
+		end
+		stats.settingsApplied = stats.settingsApplied + applied
+		if applied > 0 then note("courier.settings_push", ms() - started) end
+		return applied
+	end
+
+	-- -----------------------------------------------------------------------
+	-- Collecting old removals
+	-- -----------------------------------------------------------------------
+
+	--- Drops tombstones older than their topic's horizon and moves the topic's floor to the newest one dropped.
+	function c.Collect()
+		local now = o.now()
+		local dropped = 0
+		for id, st in pairs(state.topics) do
+			local spec = Spec(id)
+			local horizon = spec and spec.horizon or Courier.HORIZON
+			for key, rec in pairs(st.rep) do
+				local stamp = rec.d and Clock.Decode(rec.h)
+				if stamp and now - stamp.t > horizon then
+					st.rep[key] = nil
+					st.floor = math.max(st.floor or 0, stamp.t)
+					Dirty(id, key)
+					dropped = dropped + 1
+				end
+			end
+		end
+		stats.gced = stats.gced + dropped
+		return dropped
+	end
+
+	--- A topic's records are taken back into its addon after its Sync box comes on (the guild's copy wins), then
+	--- what is here only is stamped.
+	function c.Reapply(id)
+		local st = Topic(id)
+		local spec = Spec(id)
+		if not (st and spec) then return 0 end
+		local n = 0
+		for key, rec in pairs(st.rep) do
+			if rec.u and not rec.p then
+				ApplyData(id, spec, key, rec)
+				n = n + 1
+			end
+		end
+		c.Scan(id)
+		return n
+	end
+
+	-- -----------------------------------------------------------------------
+	-- The subscriptions
+	-- -----------------------------------------------------------------------
+
+	for id, st in pairs(state.topics) do
+		for key, rec in pairs(st.rep or {}) do if rec.p then NotePending(id, key, rec) end end
+		local spec = Spec(id)
+		local horizon = spec and spec.horizon or Courier.HORIZON
+		-- the last time the guild was heard about it (a hello, a record taken, a convergence), saved: this session's
+		-- "away since"; past the horizon, what I held may hold ghosts
+		st.away = math.max(st.lastSync or 0, st.heard or 0)
+		if st.away > 0 and o.now() - st.away > horizon then st.stale = true end
+	end
+
+	local handlers = {
+		[Courier.KINDS.HELLO] = OnHello, [Courier.KINDS.BUCKETS] = OnBuckets, [Courier.KINDS.KEYS] = OnKeys,
+		[Courier.KINDS.DELTA] = OnDelta, [Courier.KINDS.VERIFY] = OnVerify,
+	}
+	for kind, fn in pairs(handlers) do
+		c.ep.Subscribe(kind, function(payload, sender, _, member)
+			if type(payload) ~= "table" or payload.g == nil or payload.g ~= o.guildKey() then
+				return Drop("wrong-guild")
+			end
+			if tonumber(payload.v) ~= Courier.PROTOCOL then return Drop("malformed") end
+			Count(stats.heard, kind)
+			if type(payload.tp) == "string" then TopicStats(payload.tp).inn = TopicStats(payload.tp).inn + 1 end
+			local ok, why = fn(payload, sender, member)
+			if ok == false then return true end   -- counted here already; the transport need not count it again
+			return ok, why
+		end)
+	end
+
+	return c
+end

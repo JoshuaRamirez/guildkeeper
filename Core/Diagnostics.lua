@@ -89,6 +89,152 @@ function Diagnostics.SyncLines()
 	return lines
 end
 
+--- Why the courier sync is not running, in words (the Sync page and /gk diag say it).
+function Diagnostics.CourierWhyOff()
+	if not (GK.Net and GK.Net.Live and GK.Net.Live()) then return L["SYNC_WHY_NO_MESSAGES"] end
+	local guildKey = GK.Ledger and GK.Ledger.GuildKey and GK.Ledger.GuildKey()
+	if not guildKey then return L["SYNC_WHY_NO_GUILD"] end
+	return L["SYNC_WHY_STARTING"]
+end
+
+--- The courier's timed operations, in the order /gk diag lists them.
+Diagnostics.COURIER_TIMINGS = { "courier.scan", "courier.delta", "courier.summary", "courier.hello", "courier.verify",
+	"courier.settings_push", "net.throttle_wait" }
+
+local function N(v) return tonumber(v) or 0 end
+
+--- A list joined, or "-" when empty.
+local function Joined(list, sep)
+	return #list > 0 and table.concat(list, sep or ", ") or "-"
+end
+
+--- "id records" per registered dataset, "(off)" after one whose Sync box is off.
+local function CourierTopics(Sync)
+	local out = {}
+	for _, spec in ipairs(Sync.catalog.Topics()) do
+		if spec.kind == "data" then
+			out[#out + 1] = format("%s %d%s", spec.id, Sync.Count(spec.id), Sync.DataOn(spec.id) and "" or " (off)")
+		end
+	end
+	return out
+end
+
+--- Sent and heard per kind, in the order hello, buckets, keys, delta, verify.
+local function CourierKinds(c)
+	local K = GK.Courier.KINDS
+	local out = {}
+	for _, kind in ipairs({ K.HELLO, K.BUCKETS, K.KEYS, K.DELTA, K.VERIFY }) do
+		out[#out + 1] = N(c.sent[kind])
+		out[#out + 1] = N(c.heard[kind])
+	end
+	return out
+end
+
+--- "reason n" for every drop reason seen.
+local function CourierDrops(c)
+	local out = {}
+	for _, reason in ipairs(GK.Courier.DROPS) do
+		local n = N(c.dropped[reason])
+		if n > 0 then out[#out + 1] = reason .. " " .. n end
+	end
+	return out
+end
+
+--- "topic bytes" per topic that sent any, by id.
+local function CourierBytes(c)
+	local ids, out = {}, {}
+	for id in pairs(c.topics or {}) do ids[#ids + 1] = id end
+	table.sort(ids)
+	for _, id in ipairs(ids) do
+		local bytes = N(c.topics[id].bytes)
+		if bytes > 0 then out[#out + 1] = format("%s %d", id, bytes) end
+	end
+	return out
+end
+
+--- One line per guildmate heard, latest first, at most eight.
+local function CourierPeers(c, lines)
+	local peers = {}
+	for _, p in pairs(c.peers or {}) do peers[#peers + 1] = p end
+	table.sort(peers, function(a, b) return N(a.lastSeen) > N(b.lastSeen) end)
+	local now = GK.Now and GK.Now() or 0
+	for i = 1, math.min(8, #peers) do
+		local p = peers[i]
+		local n = 0
+		for _ in pairs(p.topics or {}) do n = n + 1 end
+		lines[#lines + 1] = format(L["DIAG_COURIER_PEER"], tostring(p.name), tostring(p.ver or "?"),
+			tonumber(p.rank) or -1, n, math.floor(math.max(0, now - (p.lastSeen or now))))
+	end
+end
+
+--- "op max/average ms xcount" per courier operation timed this session.
+local function CourierTimings()
+	local out = {}
+	for _, op in ipairs(Diagnostics.COURIER_TIMINGS) do
+		local t = Diagnostics.Timing(op)
+		if t then out[#out + 1] = format("%s %.1f/%.1f ms x%d", op, t.max, t.total / math.max(1, t.count), t.count) end
+	end
+	return out
+end
+
+--- The courier sync's lines for /gk diag (3.2.0): whether it runs, my rank, the topics and their records, messages by
+--- kind, relays, removals, trust, settings, drops, the throttle, bytes, peers, clocks and timings. One line when it is
+--- not running, saying why.
+function Diagnostics.CourierLines()
+	local Sync = GK.Sync
+	local status = Sync and Sync.Status and Sync.Status()
+	if not status then return { format(L["DIAG_COURIER_OFF"], Diagnostics.CourierWhyOff()) } end
+	local c, net, skew = status.courier, status.net or {}, status.skew or {}
+	local lines = {
+		format(L["DIAG_COURIER"], tonumber(status.myRank) or -1, N(status.carried),
+			Sync.CarryOn() and L["DIAG_ON"] or L["DIAG_OFF"], N(status.queued)),
+		format(L["DIAG_COURIER_TOPICS"], Joined(CourierTopics(Sync))),
+		format(L["DIAG_COURIER_KINDS"], unpack(CourierKinds(c))),
+		format(L["DIAG_COURIER_RECORDS"], N(c.stamped), N(c.taken), N(c.applied), N(c.relays), N(c.maxHops),
+			N(c.tombstones), N(c.gced), N(c.zombies)),
+		format(L["DIAG_COURIER_TRUST"], N(c.pending), N(c.verified), N(c.forged)),
+		format(L["DIAG_COURIER_SETTINGS"], N(c.settingsApplied), N(c.settingsRank), N(c.settingsBox), N(c.pinsKept)),
+		format(L["DIAG_COURIER_DROPS"], Joined(CourierDrops(c))),
+		format(L["DIAG_COURIER_THROTTLE"], N(net.waited), N(net.waitMs), N(net.waitPeakMs)),
+		format(L["DIAG_COURIER_BYTES"], N(c.bytesOut), Joined(CourierBytes(c))),
+	}
+	CourierPeers(c, lines)
+	lines[#lines + 1] = format(L["DIAG_COURIER_SKEW"], N(skew.heard), N(skew.ahead), math.floor(N(skew.maxAhead)),
+		N(skew.refused))
+	lines[#lines + 1] = format(L["DIAG_COURIER_TIMINGS"], Joined(CourierTimings(), "; "))
+	return lines
+end
+
+--- The lines about removed and departed people (2026-12-04, Data/Departures.lua): what is kept and blocking, what was
+--- filed from where, what was kept out where, and the removals' sync. Nil before the saved data is read.
+function Diagnostics.DepartureLines()
+	local D = GK.Departures
+	if not (D and D.Status and GK.Ledger and GK.Ledger.GuildKey()) then return nil end
+	local s = D.Status()
+	local st = s.stats
+	local lines = {}
+	local kickFor = s.kickDays == 0 and L["EXEMPT_PERMANENT"] or format(L["OPT_DAYS"], s.kickDays)
+	if not s.kickBlock then kickFor = L["DIAG_OFF"] end
+	local quitFor = s.quitDays == 0 and L["OPT_COOLDOWN_OFF"] or format(L["OPT_DAYS"], s.quitDays)
+	lines[#lines + 1] = format(L["DIAG_DEPARTURES"], s.kicks, s.blockingKicks, s.clearedKicks, s.quits,
+		s.coolingQuits, kickFor, quitFor)
+	local src = st.bySource
+	lines[#lines + 1] = format(L["DIAG_DEPARTURES_CAPTURE"], st.captured.kick, st.captured.quit, src.log, src.settle,
+		src.manual, st.shareTaken, st.netTaken, st.harvests, st.lastHarvestEvents)
+	local paths = {}
+	for path, n in pairs(st.byPath) do paths[#paths + 1] = path .. " " .. n end
+	table.sort(paths)
+	lines[#lines + 1] = format(L["DIAG_DEPARTURES_BLOCKS"], st.blocked.kick, st.blocked.quit,
+		#paths > 0 and table.concat(paths, ", ") or "-", st.cleared, st.guarded)
+	local sync = GK.DepartureSync and GK.DepartureSync.Status and GK.DepartureSync.Status()
+	if sync then
+		local x = sync.sync
+		lines[#lines + 1] = format(L["DIAG_DEPARTURES_SYNC"], sync.records, sync.blocking, sync.hash or "-",
+			x.hellosSent, x.hellosHeard, x.rounds, x.merged, x.older, x.slowestRoundMs)
+	end
+	return lines
+end
+
 --- One table of everything an install registered, from the hosts' own counts. The install tests compare it with
 --- the design's surface table (section 3); /gk diag prints it.
 function Diagnostics.Surfaces()
@@ -162,11 +308,13 @@ function Diagnostics.Lines()
 	return lines
 end
 
---- The lines after the features' (3.1.0-build.6): the guild sync, the Roster bar and the slowest operations timed
---- this session. Empty on an install that runs none of them.
+--- The lines after the features' (3.1.0-build.6): the guild sync, the courier sync (3.2.0: always at least one line,
+--- saying whether it runs), the Roster bar and the slowest operations timed this session.
 function Diagnostics.MoreLines()
 	local lines = {}
 	for _, line in ipairs(Diagnostics.SyncLines() or {}) do lines[#lines + 1] = line end
+	for _, line in ipairs(Diagnostics.CourierLines()) do lines[#lines + 1] = line end
+	for _, line in ipairs(Diagnostics.DepartureLines() or {}) do lines[#lines + 1] = line end
 	local bar = GK.IsActive("roster") and GK.RosterBar and GK.RosterBar.Status and GK.RosterBar.Status() or nil
 	if bar then
 		lines[#lines + 1] = format(L["DIAG_ROSTER_BAR"], bar.shown and L["DIAG_ON"] or L["DIAG_OFF"],
@@ -199,7 +347,21 @@ function Diagnostics.QueueLines()
 			r.automatic or 0, r.smallTalk or 0, r.slowestMs or 0),
 		format(L["DIAG_QUEUE_ACTIONS"], d.infoRecorded, d.infoUndelivered, d.infoRefused, d.infoGreyed, d.infoSkips, d.flyerRecorded,
 			inv.rearmed, inv.resent, d.slowestModelMs, d.slowestRefreshMs),
+		Diagnostics.SavedQueueLine(),
 	}
+end
+
+--- The saved queue's line (2026-12-02): the setting, what the first roster put back and what it
+--- left out and why, and the last save this session (a save runs at logout, so it reads "-" until a
+--- /gk diag after one, which only a test can make).
+function Diagnostics.SavedQueueLine()
+	local s = GK.Queue and GK.Queue.saved or {}
+	local hours = tonumber(GK.Config.Get("pipeline.persistQueueHours")) or 24
+	local setting = GK.Config.Get("pipeline.persistQueue") == false and L["DIAG_OFF"]
+		or (hours == 0 and L["OPT_PERSIST_FOREVER"] or hours == 1 and L["OPT_ONE_HOUR"] or format(L["OPT_HOURS"], hours))
+	local save = (s.at or 0) > 0 and format(L["DIAG_SAVED_QUEUE_SAVE"], s.rows or 0, s.bytes or 0, s.ms or 0) or "-"
+	return format(L["DIAG_SAVED_QUEUE"], setting, s.tried and L["DIAG_ON"] or L["DIAG_OFF"], s.restored or 0,
+		s.expired or 0, s.watch or 0, s.contacted or 0, s.replied or 0, s.member or 0, s.damaged or 0, save)
 end
 
 function Diagnostics:OnInit()

@@ -220,6 +220,17 @@ Schema.DEFAULTS = {
 		-- people who reply" (UI/Settings.lua).
 		restoreReplies    = true,
 		restoreReplyHours = 48,
+
+		-- The rest of the queue survives a /reload and a new login too
+		-- (2026-12-02, Pipeline/Queue.lua, "The saved queue"). The guild lead:
+		-- "Persist the working queue across /reload & logins ... with an
+		-- optional toggle and optional TTL". On, because he asked for it.
+		-- 24 hours: a /reload, a logout for the night and the next day's
+		-- session all keep it, and a week-old /who hit (likely offline,
+		-- likely guilded by now) does not come back. 0 keeps a row until he
+		-- acts on it or skips it.
+		persistQueue      = true,
+		persistQueueHours = 24,
 	},
 
 	-- Scan. Default is to find everyone.
@@ -302,6 +313,14 @@ Schema.DEFAULTS = {
 		recontactDays     = 30,
 		recontactEnabled  = true,
 		presenceAware     = true,
+		-- People removed from the guild and people who left it (2026-12-04, Data/Departures.lua). The guild
+		-- lead, 2026-12-04: "take all recommendations": a removed person is never approached again by
+		-- Recruiting (kickBlockDays 0 is for good; a number lets the block end), and someone who left is not
+		-- approached for quitCooldownDays (0 is off). Add-only: new keys with defaults, filled by repair, so the
+		-- schema version is unchanged and the release before still loads the file.
+		kickBlock         = true,
+		kickBlockDays     = 0,
+		quitCooldownDays  = 90,
 	},
 
 	-- Tracking. REQUIREMENTS §8.
@@ -439,6 +458,19 @@ Schema.DEFAULTS = {
 	-- Per-guild data lives under its own key so §9.1's partitioning is
 	-- structural rather than a convention that has to be remembered.
 	guilds = {},
+
+	-- The recruiting queue as it was at the last logout (2026-12-02). Add-only, like
+	-- meta above: a new key with a default, so the schema version is unchanged and the
+	-- release before still loads the file (it keeps unknown keys). Its shape is checked at
+	-- every load (Schema.RepairSavedQueues):
+	-- savedQueues[guildKey][characterKey] = { savedAt, rows = { ... }, preferred }.
+	-- Not in the guild's bucket: the bucket is the guild's shared record, and a
+	-- queue is one character's working set (Pipeline/Queue.lua, "The saved queue").
+	savedQueues = {},
+
+	-- The courier sync (3.2.0, Core/SyncCatalog.lua). Add-only like savedQueues: { prefs = the Sync screen's boxes,
+	-- guilds = { [guildKey] = { topics, clock, applied } } }, its shape checked where it is read (Sync.Saved).
+	courier = {},
 
 	-- Shared across guilds, per §9.1: templates are a pool with optional
 	-- tagging, and scheduler learning is one realm-wide pool.
@@ -2992,7 +3024,72 @@ Schema.MIGRATIONS = {
 	[36] = function(db)
 		return Reword(db, REWORDED_V37)
 	end,
+
 }
+
+--- Takes out what cannot be a saved queue (2026-12-02): a guild that is not a
+--- table, a character whose save is not a table or has no row list, and a row
+--- that is not a table. Rows that are tables are kept for Queue.Restore, which
+--- reads each one again under today's rules and counts the damaged ones. Never
+--- raises, whatever the file holds.
+--- @return number removed
+function Schema.RepairSavedQueues(db)
+	if type(db) ~= "table" then return 0 end
+	if type(db.savedQueues) ~= "table" then
+		local had = db.savedQueues ~= nil
+		db.savedQueues = {}
+		return had and 1 or 0
+	end
+	local removed = 0
+	local pipeline = type(db.pipeline) == "table" and db.pipeline or {}
+	local hours = tonumber(pipeline.persistQueueHours) or 24
+	local now = time()
+	for guildKey, guild in pairs(db.savedQueues) do
+		if type(guildKey) ~= "string" or type(guild) ~= "table" then
+			db.savedQueues[guildKey] = nil
+			removed = removed + 1
+		else
+			for charKey, saved in pairs(guild) do
+				if type(charKey) ~= "string" or type(saved) ~= "table" or type(saved.rows) ~= "table" then
+					guild[charKey] = nil
+					removed = removed + 1
+				elseif type(saved.savedAt) == "number" and hours > 0 and now - saved.savedAt > hours * 3600 then
+					-- Every row in it is past the window (none is newer than the save): an alt or an
+					-- old guild never logged into again is not kept for ever. Not counted as a loss.
+					guild[charKey] = nil
+				else
+					for i, row in pairs(saved.rows) do
+						if type(row) ~= "table" then
+							saved.rows[i] = nil
+							removed = removed + 1
+						end
+					end
+				end
+			end
+			if next(guild) == nil then db.savedQueues[guildKey] = nil end
+		end
+	end
+	return removed
+end
+
+--- Checks every guild's removal and departure lists (2026-12-04, Data/Departures.lua): `kicked` and `quits` live
+--- in the guild's bucket, which the defaults cannot describe (guilds is keyed by guild), so Reconcile never looks
+--- inside them. A list that is not a table, a record that does not validate or sits under the wrong key, and a
+--- departure with no readable time are taken out and counted; departures too old to block anyone are dropped
+--- uncounted. NO VERSION BUMP: the two lists are new keys made on first write, so there is nothing older to migrate,
+--- and a bump would make the release before refuse the file (CONFIG_FROM_FUTURE) for nothing. Never raises.
+--- @return number removed
+function Schema.RepairDepartures(db)
+	if type(db) ~= "table" or type(db.guilds) ~= "table" then return 0 end
+	local departures = GK.Departures
+	if not (departures and departures.RepairBucket) then return 0 end
+	local removed = 0
+	for _, bucket in pairs(db.guilds) do
+		local ok, n = pcall(departures.RepairBucket, bucket)
+		if ok and type(n) == "number" then removed = removed + n end
+	end
+	return removed
+end
 
 -- ---------------------------------------------------------------------------
 -- Repair
@@ -3104,6 +3201,8 @@ function Schema.Load(saved)
 			repaired.ui.queueRows = math.max(3, math.min(24, math.floor(repaired.ui.queueRows + 0.5)))
 		end
 	end
+	losses = losses + Schema.RepairSavedQueues(repaired)
+	losses = losses + Schema.RepairDepartures(repaired)
 	repaired.schemaVersion = Schema.VERSION
 	repaired.addonVersion = GK.version
 

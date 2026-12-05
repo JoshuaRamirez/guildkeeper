@@ -53,11 +53,21 @@ Core/Helper.lua
 Core/Exceptions.lua
 Core/Net.lua
 Core/ExceptionSync.lua
+# The courier sync (3.2.0): every addon's shared data and pushed settings, over the same transport, carried by whoever
+# is online. Clock is its hybrid logical clock, Courier the protocol, SyncCatalog the registry every addon joins
+# (GuildKeeper.Sync) and the live courier. Design: docs/design/2026-12-04-wow-core-p2p-courier-sync.md.
+Core/Clock.lua
+Core/Courier.lua
+Core/SyncCatalog.lua
+# The guild's removals kept the same on every guildmate's GuildKeeper that recruits or works the roster (2026-12-04).
+Core/DepartureSync.lua
 
 # Data -- persistent state and configuration rules. The two seeds are MechaBot's (gitignored, real people).
 Data/Config.lua
 Data/Ledger.lua
 Data/WatchList.lua
+# Who was removed from the guild and who left it, so Recruiting never asks them back by itself (2026-12-04).
+Data/Departures.lua
 Data/WatchListSeed.lua
 Data/DiscordClaimsSeed.lua
 
@@ -72,10 +82,12 @@ UI/Widgets.lua
 UI/RowSelect.lua
 UI/ListView.lua
 UI/WatchListFrame.lua
+UI/DeparturesFrame.lua
 UI/Settings.lua
 UI/Minimap.lua
 UI/SlashCommands.lua
 UI/ShareFrame.lua
+UI/SyncFrame.lua
 
 # Recruiting (capability "recruiting", switched on by GuildKeeper_Recruiter or GuildKeeper_GM). Templates, Actions and
 # TemplatesFrame are capability "messages" (2026-11-30): the pools, sending in order and the Messages pages, which

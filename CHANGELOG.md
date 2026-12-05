@@ -11,6 +11,36 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
 
 ### Added
 
+- **People removed from the guild are never recruited again, and people who left wait 90 days, quietly**: GuildKeeper
+  now reads removals and departures from the guild's event log (the person removed, never the officer who removed
+  them), and files a removal the moment a press on Remove Members shows in the roster. Recruiting then leaves those
+  people alone everywhere it could reach them: a `/who` or chat hit is not queued, anyone already queued is taken out,
+  the plan offers no whisper and no invite, the queue window's Inv and Info are off for them, and the client's invite
+  and Guild Finder accept are refused with one plain line naming the way back. Someone removed who whispers or applies
+  is still shown, marked **[KICKED]**, with nothing to press that would ask them back; someone who left and answers is
+  let in, marked **[LEFT]** (the cooldown is about approaching, not answering). No chat warning, no sound, and the watch
+  list is untouched: that stays for people to watch out for. Settings under **History**: **Never recruit people removed
+  from the guild** (on), **Keep removed people out for** (Permanent; up to 365 days), **After someone leaves, wait** (90
+  days; 0 is off). A new page, **Removed & Left**, lists everyone with when and by whom, with **Unblock** on each row and
+  **Keep out** for a name typed by hand; `/gk kicked`, `/gk kicked clear First Last` and `/gk kicked add First Last` do
+  the same from chat. The removals travel to every helper: in every setup string (a helper's empty GuildKeeper learns
+  them on import) and over the guild sync, which now also runs on an install that only recruits (its own messages; only
+  the trusted ranks introduce, change or clear a removal, as for the kick exceptions). `/gk diag` has lines for it: what
+  is kept and in force, what was filed from where, what was kept out where, the sync's rounds, and the event-log read's
+  time among the slowest operations. Saved data gains `kicked` and `quits` in each guild's record, add-only (the schema
+  version stays 37), checked and repaired at load. In every locale. Three new files: a full restart of the game, not
+  `/reload`, is needed (task:guildkeeper-kick-exclusion).
+- **The recruiting queue survives a `/reload` and a new login**: the people waiting in the queue (from `/who`, chat,
+  the Guild Finder and the ones you added, `/gk invite` rows included) come back after a `/reload`, a logout or a
+  quit, in the order they were in and with the row you had chosen still chosen. Each character in each guild has its
+  own saved queue: an alt, or the same character in another guild, never gets someone else's. They come back once the
+  guild roster has arrived, read again under today's rules: anyone who has joined, been invited, been whispered since,
+  answered (their reply comes back as the reply, once) or gone onto the watch list is left out. Two new settings under
+  **Recruiting**, beneath "Save waiting replies": **Keep the queue** (on) and **Keep queue rows for** (24 hours from
+  when someone first came into the queue; all the way left keeps them until you act on them or skip them). Turning
+  it off forgets the saved queue at the next login or logout. `/gk diag` has a line for it: what came back, what was
+  left out and why, and the last save. Saved data gains a `savedQueues` table, add-only (the schema version stays 37, so
+  reinstalling the release before still undoes it); a damaged one is repaired at load and never stops the login. In every locale. Needs `/reload`.
 - **Options grouped by addon, and a Blades of Law About page**: in `Options > AddOns`, each plugin now has an entry of
   its own under its own name, holding the pages of what it switches on, and `GuildKeeper` keeps only its own pages and
   the ones its plugins share. With every plugin loaded: **GuildKeeper** (About, Roster, Interface, Roster Rules, Watch

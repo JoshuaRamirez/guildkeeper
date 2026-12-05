@@ -127,6 +127,10 @@ Config.RULES = {
 	-- A week at most: past that a reply is a cold lead (Pipeline/Queue.lua).
 	["pipeline.restoreReplies"]    = { type = "boolean" },
 	["pipeline.restoreReplyHours"] = { type = "number", integer = true, min = 1, max = 168 },
+	-- The rest of the queue kept too (2026-12-02), and for how long: 0 is
+	-- until acted on or skipped, otherwise up to a week (Pipeline/Queue.lua).
+	["pipeline.persistQueue"]      = { type = "boolean" },
+	["pipeline.persistQueueHours"] = { type = "number", integer = true, min = 0, max = 168 },
 
 	-- Ceilings are generous rather than exact. A rule pinned to the current
 	-- cap has to be edited every expansion, and forgetting to is invisible:
@@ -159,6 +163,10 @@ Config.RULES = {
 	["ledger.recontactDays"]    = { type = "number", integer = true, min = 1, max = 3650 },
 	["ledger.recontactEnabled"] = { type = "boolean" },
 	["ledger.presenceAware"]    = { type = "boolean" },
+	-- Removed and departed people (2026-12-04, Data/Departures.lua): 0 days is a block for good / no cooldown.
+	["ledger.kickBlock"]        = { type = "boolean" },
+	["ledger.kickBlockDays"]    = { type = "number", integer = true, min = 0, max = 365 },
+	["ledger.quitCooldownDays"] = { type = "number", integer = true, min = 0, max = 365 },
 
 	["chatWatchEnabled"]  = { type = "boolean" },
 

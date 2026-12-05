@@ -74,22 +74,30 @@ local function Resolve(members, player)
 	return nil
 end
 
---- Reads the log and files every join date it can place.
+--- Reads the log and files every join date it can place, and every removal and departure (2026-12-04).
 ---
 --- Returns the number of events read and the number of census records improved.
 --- Improved, not written: Census.NoteJoin refuses anything that is not strictly
 --- better than what is already held, so re-reading the log on every update is
 --- idempotent and an exact date recorded from our own invite is never
 --- overwritten by the log's coarse one.
+---
+--- REMOVALS AND DEPARTURES (Data/Departures.lua) are filed by NAME, not through
+--- the census: the person is no longer in the roster, which is the whole point,
+--- and a helper whose census is empty must still learn who was removed. A
+--- `remove` names the officer as player1 and the person removed as player2; a
+--- `quit` names the person who left as player1. Reading `remove`'s player1 would
+--- block every officer who ever removed anybody. The third return is how many
+--- removals and departures were newly filed.
 function EventLog.Harvest(guildKey)
-	local members = GK.Census.Members(guildKey)
-	if not members then return 0, 0 end
-
 	local count = GK.API.GetNumGuildEvents() or 0
-	if count <= 0 then return 0, 0 end
+	if count <= 0 then return 0, 0, 0 end
 
+	local started = GK.ClockMs and GK.ClockMs() or 0
+	local members = GK.Census.Members(guildKey)
 	local now = GK.Now()
-	local improved = 0
+	local improved, departed = 0, 0
+	local D = GK.Departures
 
 	-- RANK CHANGES ARE COLLECTED, NOT FILED AS THEY ARRIVE. A member promoted
 	-- three times is three entries in this log, and Census.NoteRank refuses
@@ -99,28 +107,42 @@ function EventLog.Harvest(guildKey)
 	-- here and filed once.
 	local latestRank = {}
 
-	for i = 1, count do
-		local kind, player1, player2, _, years, months, days, hours =
-			GK.API.GetGuildEventInfo(i)
+	-- one batch: the removals filed by one read are one change and one message to the guild (Departures.Batch)
+	local function Read()
+		for i = 1, count do
+			local kind, player1, player2, _, years, months, days, hours =
+				GK.API.GetGuildEventInfo(i)
 
-		local at = now - GK.Census.ElapsedSeconds(years, months, days, hours)
+			local at = now - GK.Census.ElapsedSeconds(years, months, days, hours)
 
-		if kind == JOIN then
-			local key = Resolve(members, player1)
-			if key and GK.Census.NoteJoin(key, at, GK.Census.LOGGED, guildKey) then
-				improved = improved + 1
-			end
+			if kind == JOIN then
+				local key = members and Resolve(members, player1)
+				if key and GK.Census.NoteJoin(key, at, GK.Census.LOGGED, guildKey) then
+					improved = improved + 1
+				end
 
-		elseif kind == PROMOTE or kind == DEMOTE then
-			-- player1 acted on player2. The SUBJECT is player2, and reading it
-			-- as player1 would date every officer's own rank to the last time
-			-- they promoted somebody else.
-			local key = Resolve(members, player2)
-			if key and (not latestRank[key] or at > latestRank[key]) then
-				latestRank[key] = at
+			elseif kind == REMOVE then
+				if D and D.NoteKick(player2, at, player1, "log", guildKey, now) == "added" then
+					departed = departed + 1
+				end
+
+			elseif kind == QUIT then
+				if D and D.NoteQuit(player1, at, "log", guildKey, now) == "added" then
+					departed = departed + 1
+				end
+
+			elseif kind == PROMOTE or kind == DEMOTE then
+				-- player1 acted on player2. The SUBJECT is player2, and reading it
+				-- as player1 would date every officer's own rank to the last time
+				-- they promoted somebody else.
+				local key = members and Resolve(members, player2)
+				if key and (not latestRank[key] or at > latestRank[key]) then
+					latestRank[key] = at
+				end
 			end
 		end
 	end
+	if D and D.Batch then D.Batch(Read) else Read() end
 
 	for key, at in pairs(latestRank) do
 		if GK.Census.NoteRank(key, at, GK.Census.LOGGED, guildKey) then
@@ -129,7 +151,11 @@ function EventLog.Harvest(guildKey)
 	end
 
 	lastHarvest = now
-	return count, improved
+	if D and D.NoteHarvest then D.NoteHarvest(count) end
+	if GK.Diagnostics and GK.Diagnostics.Note and GK.ClockMs then
+		GK.Diagnostics.Note("eventlog.harvest", GK.ClockMs() - started)
+	end
+	return count, improved, departed
 end
 
 --- When the log was last read, or nil. Shown in the diagnostics rather than
@@ -155,9 +181,12 @@ end
 
 function EventLog:OnEnable()
 	GK.On("GUILD_EVENT_LOG_UPDATE", function()
-		local _, improved = EventLog.Harvest()
+		local _, improved, departed = EventLog.Harvest()
 		if improved > 0 then
 			GK.Debug("event log backfilled %d join date(s)", improved)
+		end
+		if (departed or 0) > 0 then
+			GK.Debug("event log filed %d removal(s) and departure(s)", departed)
 		end
 	end)
 

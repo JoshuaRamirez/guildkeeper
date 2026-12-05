@@ -76,7 +76,7 @@ local pending = nil         -- the unsaved rule's table, or nil
 local draft = {}
 local fields = {}   -- widgets by field name, for painting the draft back
 
-local ACTIONS = { "promote", "demote", "kick" }
+local ACTIONS = { "kick", "promote", "demote" }
 local UNITS = { "day", "week", "month", "year" }
 local CLOCKS = { "atRankFor", "inGuildFor", "inactiveFor", "activeWithin" }
 local MAX_RANK_BOXES = 10
@@ -272,7 +272,7 @@ function UI.PermissionLine()
 		demote = GK.API.CanGuildDemote(),
 		kick = GK.API.CanGuildRemove(),
 	}
-	for _, action in ipairs({ "promote", "demote", "kick" }) do
+	for _, action in ipairs(ACTIONS) do
 		parts[#parts + 1] = (can[action] and COLOUR_CAN or COLOUR_CANNOT)
 			.. L["ACTION_" .. action:upper()] .. "|r"
 	end

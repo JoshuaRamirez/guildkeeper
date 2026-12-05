@@ -22,11 +22,22 @@ select(2, ...).Loaded[#select(2, ...).Loaded + 1] = "Core/Net.lua" -- stamp
 -- the sender's roster record to decide with.
 --
 -- DORMANT UNTIL USED. Nothing is registered (no prefix, no event) until a feature subscribes, so an install whose
--- features use no sync -- the core alone, the Recruiter alone -- listens to nothing.
+-- features use no sync -- the core alone -- listens to nothing. (Since 2026-12-04 a recruiting install subscribes
+-- for the guild's removals, Core/DepartureSync.lua, so a helper never asks back someone the guild removed.)
 --
 -- THE THROTTLE. The client lets an addon send a burst of messages and then about one a second; past that it drops
 -- them, and a flood can disconnect the player. Everything goes through one queue drained by a token bucket
 -- (Net.BURST at once, Net.REFILL more each second), so a large catch-up takes longer instead of costing anything.
+-- Since 3.2.0 the queue has three priorities (Net.PRIORITY): a change made now and a verify ask go first, a hello next,
+-- a catch-up last, so a courier's catch-up of thousands of records never holds up anything a player is waiting for.
+-- Every chunk's wait in the queue is timed (Diagnostics "net.throttle_wait").
+--
+-- NOTHING IN ANYONE'S CHAT (the guild lead, 2026-12-04: "i cant clutter peoples stuff up"). Only the hidden addon
+-- channels (GUILD, PARTY, RAID, WHISPER through CHAT_MSG_ADDON): no chat channel is ever joined. A whisper goes only
+-- to a guildmate the roster shows online, checked when it is queued AND again when it leaves the queue (a throttled
+-- catch-up can wait minutes, and the player may log off meanwhile): an addon whisper to an offline player makes the
+-- game print "No player named ..." in the sender's chat. Should one slip through between two roster updates, that
+-- one line is hidden -- only for a name this GuildKeeper whispered in the last WHISPER_ECHO seconds (Net.HideEcho).
 
 local _, GK = ...
 
@@ -43,9 +54,13 @@ Net.MAX_ASSEMBLIES = 8         -- unfinished payloads held per sender
 Net.BURST = 8
 Net.REFILL = 1                 -- messages per second after the burst
 Net.ROSTER_TTL = 10            -- seconds the guild roster index is reused
+Net.WHISPER_ECHO = 10          -- seconds a "No player named" line for a name we whispered is hidden
 Net.CHANNELS = { GUILD = true, PARTY = true, RAID = true, WHISPER = true }
+Net.PRIORITY = { NOW = 1, HELLO = 2, BULK = 3 }   -- 1 leaves first; a send that names none is NOW (the 3.1 behaviour)
 Net.DROP_REASONS = { "non-guild", "wrong-guild", "untrusted-rank", "bad-checksum", "malformed", "duplicate",
-	"timeout", "self", "wrong-prefix", "too-large", "send-failed", "unknown-kind" }
+	"timeout", "self", "wrong-prefix", "too-large", "send-failed", "unknown-kind", "offline",
+	-- an untrusted peer's summary inside the sync's gap (Core/ExceptionSync.lua, 2026-12-04)
+	"too-often" }
 
 -- ---------------------------------------------------------------------------
 -- Names
@@ -80,7 +95,7 @@ local function NewStats()
 	return {
 		sent = 0, sentChunks = 0, sentBytes = 0, chunked = 0,
 		received = 0, receivedChunks = 0, receivedBytes = 0, reassembled = 0,
-		dropped = dropped, queuePeak = 0, peers = {},
+		dropped = dropped, queuePeak = 0, peers = {}, waitMs = 0, waitPeakMs = 0, waited = 0,
 	}
 end
 
@@ -96,6 +111,8 @@ end
 --   opts.member    fn(sender) -> roster record { name, rankIndex } or nil when not in my guild
 --   opts.schedule  fn(delay, fn)                             (C_Timer.After); nil = the caller pumps
 --   opts.random    fn(lo, hi) -> integer                     (the first message id)
+--   opts.online    fn(target) -> false when the roster shows the target offline (nil = not known: sent)
+--   opts.whispered fn(target)                                (a whisper left: Net.HideEcho may hide its echo)
 
 function Net.NewEndpoint(opts)
 	local ep = {
@@ -114,6 +131,8 @@ function Net.NewEndpoint(opts)
 		assemblies = {},   -- senderKey -> { [id] = { n, parts = {}, got, at, kind } }
 		done = {},         -- senderKey .. "#" .. id -> time finished, for duplicates
 		stats = NewStats(),
+		online = opts.online,
+		whispered = opts.whispered,
 	}
 
 	local function Drop(reason)
@@ -148,14 +167,24 @@ function Net.NewEndpoint(opts)
 		local went = 0
 		while #ep.queue > 0 and ep.tokens >= 1 do
 			local item = table.remove(ep.queue, 1)
-			ep.tokens = ep.tokens - 1
-			local ok = ep.send(Net.PREFIX, item.text, item.channel, item.target)
-			if ok then
-				ep.stats.sentChunks = ep.stats.sentChunks + 1
-				ep.stats.sentBytes = ep.stats.sentBytes + #item.text
-				went = went + 1
+			if item.channel == "WHISPER" and ep.online and ep.online(item.target) == false then
+				Drop("offline")    -- logged off while it waited: not sent, no token spent
 			else
-				Drop("send-failed")
+				ep.tokens = ep.tokens - 1
+				local waited = math.max(0, (ep.clock() - (item.at or ep.clock())) * 1000)
+				ep.stats.waited = ep.stats.waited + 1
+				ep.stats.waitMs = ep.stats.waitMs + waited
+				if waited > ep.stats.waitPeakMs then ep.stats.waitPeakMs = waited end
+				if waited > 0 and GK.Diagnostics and GK.Diagnostics.Note then GK.Diagnostics.Note("net.throttle_wait", waited) end
+				local ok = ep.send(Net.PREFIX, item.text, item.channel, item.target)
+				if ok then
+					ep.stats.sentChunks = ep.stats.sentChunks + 1
+					ep.stats.sentBytes = ep.stats.sentBytes + #item.text
+					went = went + 1
+					if item.channel == "WHISPER" and ep.whispered then ep.whispered(item.target) end
+				else
+					Drop("send-failed")
+				end
 			end
 		end
 		if #ep.queue > 0 and ep.schedule and not ep.pumping then
@@ -168,13 +197,22 @@ function Net.NewEndpoint(opts)
 		return went
 	end
 
-	--- Queues one payload (a table) of `kind` to `channel` (and `target` for a whisper). Returns true and the number
-	--- of chunks, or false and why.
-	function ep.Send(kind, payload, channel, target)
+	--- Puts one chunk in the queue behind every chunk of its priority or a higher one (lower number).
+	local function Enqueue(item)
+		local q = ep.queue
+		local at = #q + 1
+		while at > 1 and (q[at - 1].prio or 1) > item.prio do at = at - 1 end
+		table.insert(q, at, item)
+	end
+
+	--- Queues one payload (a table) of `kind` to `channel` (and `target` for a whisper), at `priority` (Net.PRIORITY,
+	--- default NOW). Returns true and the number of chunks, or false and why.
+	function ep.Send(kind, payload, channel, target, priority)
 		if not Net.CHANNELS[channel] or (channel == "WHISPER") ~= (type(target) == "string" and target ~= "") then
 			return Drop("malformed")
 		end
 		if type(kind) ~= "string" or not kind:match("^%u$") then return Drop("malformed") end
+		if channel == "WHISPER" and ep.online and ep.online(target) == false then return Drop("offline") end
 		local bytes = GK.Share.Encode(payload)
 		if not bytes then return Drop("malformed") end
 		local body = GK.Share.Checksum(bytes) .. bytes
@@ -191,17 +229,27 @@ function Net.NewEndpoint(opts)
 			n = need
 		until false
 		if n > Net.MAX_CHUNKS then return Drop("too-large") end
+		local prio = tonumber(priority) or Net.PRIORITY.NOW
+		local queuedAt = ep.clock()
 		for seq = 1, n do
 			local piece = body:sub((seq - 1) * room + 1, seq * room)
-			ep.queue[#ep.queue + 1] = {
-				text = kind .. id .. "." .. seq .. "." .. n .. "|" .. piece, channel = channel, target = target,
-			}
+			Enqueue({ text = kind .. id .. "." .. seq .. "." .. n .. "|" .. piece, channel = channel, target = target,
+				prio = prio, at = queuedAt })
 		end
 		ep.stats.sent = ep.stats.sent + 1
 		if n > 1 then ep.stats.chunked = ep.stats.chunked + 1 end
 		if #ep.queue > ep.stats.queuePeak then ep.stats.queuePeak = #ep.queue end
 		ep.Pump()
 		return true, n
+	end
+
+	--- How many chunks are still queued to `target` (a whisper) at `priority` or below in urgency (any when nil).
+	function ep.Pending(target, priority)
+		local key, n = Net.NameKey(target), 0
+		for _, item in ipairs(ep.queue) do
+			if item.target and Net.NameKey(item.target) == key and (not priority or item.prio >= priority) then n = n + 1 end
+		end
+		return n
 	end
 
 	--- Forgets unfinished payloads and remembered ids older than the timeout. Returns how many payloads timed out.
@@ -320,9 +368,11 @@ function Net.RosterIndex()
 	if GK.API.IsInGuild() then
 		local total = GK.API.GetNumGuildMembers() or 0
 		for i = 1, total do
-			local name, rankName, rankIndex = GK.API.GetGuildRosterInfo(i)
+			local name, rankName, rankIndex, _, _, _, _, _, online = GK.API.GetGuildRosterInfo(i)
 			local key = Net.NameKey(name)
-			if key then index[key] = { name = name, rankIndex = tonumber(rankIndex) or 99, rankName = rankName } end
+			if key then
+				index[key] = { name = name, rankIndex = tonumber(rankIndex) or 99, rankName = rankName, online = online and true or false }
+			end
 		end
 	end
 	rosterIndex, rosterAt, rosterDirty = index, now, false
@@ -333,6 +383,40 @@ end
 function Net.Member(sender)
 	local key = Net.NameKey(sender)
 	return key and Net.RosterIndex()[key] or nil
+end
+
+--- Whether the roster shows a guildmate online: false when it shows them offline, nil when they are not in it.
+function Net.Online(name)
+	local m = Net.Member(name)
+	if not m then return nil end
+	return m.online == true
+end
+
+local echoes = {}   -- nameKey -> time we last whispered them
+
+--- Notes an addon whisper that left, so its "No player named" echo (if any) can be hidden.
+function Net.Whispered(name)
+	local key = Net.NameKey(name)
+	if key then echoes[key] = GK.API.GetTime() or 0 end
+end
+
+--- The chat filter: true (hide) for the game's "No player named X is currently playing." when X is someone this
+--- GuildKeeper whispered in the last WHISPER_ECHO seconds. Every other system line passes untouched.
+function Net.HideEcho(_, _, message)
+	local pattern = Net.echoPattern
+	if not pattern or type(message) ~= "string" then return false end
+	local name = message:match(pattern)
+	local key = name and Net.NameKey(name)
+	local at = key and echoes[key]
+	if at and (GK.API.GetTime() or 0) - at <= Net.WHISPER_ECHO then return true end
+	return false
+end
+
+--- The pattern the echo filter reads, from the client's own localized line (ERR_CHAT_PLAYER_NOT_FOUND_S).
+function Net.EchoPattern(format)
+	if type(format) ~= "string" or not format:find("%s", 1, true) then return nil end
+	local escaped = format:gsub("([%(%)%.%%%+%-%*%?%[%]%^%$])", "%%%1")
+	return "^" .. escaped:gsub("%%%%s", "(.+)", 1) .. "$"
 end
 
 --- The live endpoint, made on first use, or nil when this client has no addon messages.
@@ -347,6 +431,8 @@ function Net.Live()
 		member = Net.Member,
 		schedule = GK.After,
 		random = math.random,
+		online = Net.Online,
+		whispered = Net.Whispered,
 	})
 	return live
 end
@@ -370,6 +456,14 @@ function Net.Subscribe(kind, fn)
 		onRoster = function() rosterDirty = true end
 		GK.On("CHAT_MSG_ADDON", onMessage)
 		GK.On("GUILD_ROSTER_UPDATE", onRoster)
+		-- a guildmate logging off: the roster index is stale until the next roster update, so mark it now
+		GK.OnIfPresent("CHAT_MSG_SYSTEM", onRoster)
+		local addFilter = rawget(_G, "ChatFrame_AddMessageEventFilter")
+		Net.echoPattern = Net.echoPattern or Net.EchoPattern(rawget(_G, "ERR_CHAT_PLAYER_NOT_FOUND_S"))
+		if type(addFilter) == "function" and Net.echoPattern and not Net.filtering then
+			Net.filtering = true
+			pcall(addFilter, "CHAT_MSG_SYSTEM", Net.HideEcho)
+		end
 	end
 	return true
 end
@@ -383,14 +477,15 @@ function Net.Unsubscribe(kind)
 		registered = false
 		GK.Off("CHAT_MSG_ADDON", onMessage)
 		GK.Off("GUILD_ROSTER_UPDATE", onRoster)
+		GK.Off("CHAT_MSG_SYSTEM", onRoster)
 	end
 end
 
 --- Sends on the live endpoint. Returns false when this client has no addon messages.
-function Net.Send(kind, payload, channel, target)
+function Net.Send(kind, payload, channel, target, priority)
 	local ep = Net.Live()
 	if not ep then return false, "unavailable" end
-	return ep.Send(kind, payload, channel, target)
+	return ep.Send(kind, payload, channel, target, priority)
 end
 
 --- The live endpoint's counters (a copy of the totals and the drop reasons, the peers as they are), or nil.

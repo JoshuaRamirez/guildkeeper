@@ -213,6 +213,19 @@ end
 --- the scheduler needs the distinction to compute fresh yield honestly.
 function Ledger.IsEligible(playerKey, now, guildKey)
 	local entry = Ledger.Get(playerKey, guildKey)
+
+	-- Removed from the guild, or left it lately (2026-12-04, Data/Departures.lua): asked BEFORE "no entry
+	-- means yes", because a helper's ledger is empty and knows nobody, and asked by name, because that is
+	-- what the guild's event log gives. A GUID key with no entry has no name to ask with.
+	local departures = GK.Departures
+	if departures then
+		local name = entry and entry.name
+		if not name and type(playerKey) == "string" and not playerKey:find("^Player%-") then name = playerKey end
+		local why = name and departures.Blocks(name, now, guildKey)
+		if why == "kicked" then return false, "kicked" end
+		if why == "quit" then return false, "left" end
+	end
+
 	if not entry then return true end
 
 	if entry.joined then return false, "joined" end

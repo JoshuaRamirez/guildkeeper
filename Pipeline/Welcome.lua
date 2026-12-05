@@ -27,9 +27,9 @@ select(2, ...).Loaded[#select(2, ...).Loaded + 1] = "Pipeline/Welcome.lua" -- st
 --
 -- ITS OWN PLUGIN (2026-11-30). Greeting is the capability "welcoming", switched on by GuildKeeper_Welcomer (and
 -- the guild lead's GuildKeeper_GM); it was part of recruiting until then. With GuildKeeper_Recruiter on too, the
--- Observer hands over the people GuildKeeper recruited, as before. Without it there is no ledger of whom we
--- contacted, so everyone the census sees join is greeted (the bus's "joined", once per person ever). A greeting
--- that waits for a press needs Recruiter's queue. Design:
+-- Observer hands over the people GuildKeeper recruited. Everyone else the census sees join is greeted too (the
+-- bus's "joined", once per person ever), whoever invited them (2026-12-02). A greeting that waits for a press needs
+-- Recruiter's queue. Design:
 -- Forever/Docs/GuildKeeper-Welcomer-Thin-Client-Design-2026-11-30.md.
 
 local _, GK = ...
@@ -602,12 +602,20 @@ function Welcome.Flush()
 end
 
 -- ---------------------------------------------------------------------------
--- Joins without Recruiter (2026-11-30)
+-- Every join, whoever invited them (2026-11-30; 2026-12-02)
 -- ---------------------------------------------------------------------------
 -- The census tells the bus "joined" once for each person it ever sees join (never on its first look at a guild,
--- never for a rejoin, never again after a reload). With recruiting on, the Observer greets the people GuildKeeper
--- recruited and this stays out of it, so nobody is greeted twice. Without it, everyone who joins is greeted, with
--- four guards the recruit path never needed:
+-- never for a rejoin, never again after a reload). Everyone it tells of is greeted, with recruiting on or off.
+--
+-- ONE PATH PER PERSON (2026-12-02). Until then, with recruiting on this path dropped its whole batch and left
+-- greeting to the Observer, which hands over only the people GuildKeeper itself contacted; anyone another officer
+-- invited, or who came in through the guild finder, was greeted by nobody. The guild lead, 2026-12-02: "the welcomes
+-- / whispers should go out to anyone who joins the guild whether or not i invited them". Now each person is TAKEN
+-- by the first path that reaches them (`taken`, keyed like a claim): the Observer's hand-over for a recruit, which
+-- comes first because the census tells "joined" a frame after the roster update both read; this path for everyone
+-- else. The second path to reach someone stands aside ("recruit-path" here, "already" on the Observer's), so nobody
+-- is greeted twice and nobody is skipped because somebody else was. The guards below are this path's, which the
+-- recruit path never needed:
 --
 -- AWAY. The census keeps its members across sessions, so its first read after login tells everyone who joined while
 -- you were away, perhaps days ago. That read is this session's baseline, as the Observer's first roster is: nobody
@@ -635,6 +643,7 @@ local sweeps = 0            -- complete roster reads this session (the first is 
 local arrivals = {}         -- times of the joins taken in, for the burst window
 local claims = {}           -- lowercased full name -> lowercased name of the guildmate greeting them
 local mine = {}             -- lowercased full name -> true: this GuildKeeper claimed them
+local taken = {}            -- lowercased full name -> "recruit" | "census": which path greets them this session
 local netOn = false
 
 local function ClaimKey(fullName)
@@ -667,6 +676,15 @@ end
 
 Welcome.OnClaim = OnClaim   -- what GK.Net calls; named for the suite, which has no addon channel
 
+--- True when Welcome.Note would greet this person at all: greeting is on and they are not on the watch list. A
+--- person this client will not greet is not claimed, so a guildmate's GuildKeeper is not told to stand aside for a
+--- greeting that never comes (the review of 2026-12-02). Note still counts the skip and gives the warning.
+local function WillGreet(candidate)
+	if not GK.Config.Get("pipeline.welcomeEnabled") then return false end
+	local WatchList = GK.WatchList
+	return not (WatchList and WatchList.Listed(candidate.name, candidate.realm, candidate.guid))
+end
+
 --- Claims a person for this GuildKeeper; false when a guildmate already has.
 local function Claim(key)
 	if claims[key] then return false end
@@ -692,12 +710,13 @@ end
 
 local function TakeArrivals()
 	arrivingArmed = false
-	local batch = arriving
-	arriving = {}
-	if GK.IsActive("recruiting") then   -- the Observer's, for the people we recruited
-		Skip("recruit-path", #batch)
-		return
+	local batch = {}
+	for _, fullName in ipairs(arriving) do
+		-- One at a time (2026-12-02): only someone the Observer already handed over is left to it.
+		if taken[ClaimKey(fullName)] == "recruit" then Skip("recruit-path") else batch[#batch + 1] = fullName end
 	end
+	arriving = {}
+	if #batch == 0 then return end
 	local now = GK.API.GetTime() or 0
 	local kept = {}
 	for _, at in ipairs(arrivals) do
@@ -716,9 +735,10 @@ local function TakeArrivals()
 			counts.fromCensus = counts.fromCensus + 1
 			if not candidate.online then
 				Skip("offline")
-			elseif not Claim(candidate.claimKey) then
+			elseif WillGreet(candidate) and not Claim(candidate.claimKey) then
 				Skip("claimed")
 			else
+				taken[candidate.claimKey] = "census"
 				Welcome.Note(candidate)
 			end
 		end
@@ -726,7 +746,7 @@ local function TakeArrivals()
 end
 
 --- The bus's "joined": one person the census has just seen join. Collected for one frame (the joins of one read
---- arrive together); with recruiting on, TakeArrivals leaves them to the Observer. The joins of this session's
+--- arrive together); TakeArrivals leaves to the Observer only the people it has already handed over. The joins of this session's
 --- first read are the ones that happened while you were away.
 function Welcome.OnJoined(fullName)
 	if type(fullName) ~= "string" then return end
@@ -746,9 +766,27 @@ local function OnRoster()
 	if (GK.API.GetNumGuildMembers() or 0) > 0 then sweeps = sweeps + 1 end
 end
 
---- The Observer's hand-over: someone GuildKeeper recruited has joined (recruiting on).
+--- The Observer's hand-over: someone GuildKeeper recruited has joined (recruiting on). Taken for this path, so
+--- the census's "joined" for the same person a frame later stands aside; claimed over the addon channel like the
+--- census path's, so a guildmate's GuildKeeper greeting the same join is one greeter, not two. `rosterName` is the
+--- roster's own string, the key the census path and every guildmate's claim use.
 function Welcome.FromObserver(candidate)
+	if not candidate then return false end
 	counts.fromObserver = counts.fromObserver + 1
+	local key = ClaimKey(candidate.rosterName or candidate.fullName)
+	if key then
+		if taken[key] then
+			Skip("already")
+			return false
+		end
+		-- Taken even when a guildmate has them, so the census path does not count the same person "claimed" twice.
+		taken[key] = "recruit"
+		if WillGreet(candidate) and not Claim(key) then
+			Skip("claimed")
+			return false
+		end
+		candidate.claimKey = key
+	end
 	return Welcome.Note(candidate)
 end
 
@@ -765,7 +803,6 @@ function Welcome.Status()
 			for _ in pairs(claims) do n = n + 1 end
 			return n
 		end)(), coordinated = netOn,
-		source = GK.IsActive("recruiting") and "recruits" or "everyone",
 	}
 end
 
@@ -773,15 +810,15 @@ function Welcome:OnEnable()
 	pending, scheduled, failed = {}, false, false
 	waits, open, lastSaid, recent = {}, nil, nil, {}
 	arriving, arrivingArmed, saidNoQueue = {}, false, false
-	sweeps, arrivals, claims, mine = 0, {}, {}, {}
+	sweeps, arrivals, claims, mine, taken = 0, {}, {}, {}, {}
 	ResetCounts()
 	GK.On("CHAT_MSG_GUILD", HeardInGuild)
 	GK.On("GUILD_ROSTER_UPDATE", OnRoster)   -- after the census's own, which registered first
 	GK.Bus.Unsubscribe("joined", Welcome.OnJoined)   -- once, however many times this phase runs
 	GK.Bus.Subscribe("joined", Welcome.OnJoined)
-	-- The claims matter only on the census path (recruiting off): with Recruiter on, nothing is subscribed, so the
-	-- guild addon channel stays as quiet as it was (Core/Net.lua: dormant until a feature uses it).
-	if not netOn and not GK.IsActive("recruiting") and GK.Net and GK.Net.Subscribe then
+	-- The claims, recruiting on or off (2026-12-02): every officer's census path greets every join, so each
+	-- GuildKeeper claims a person before greeting them (Core/Net.lua: dormant until a feature uses it).
+	if not netOn and GK.Net and GK.Net.Subscribe then
 		netOn = GK.Net.Subscribe(Welcome.CLAIM_KIND, OnClaim) == true
 	end
 end

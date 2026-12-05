@@ -147,6 +147,15 @@ function Finder.Respond(candidate, accept)
 		return false, L["STATE_NO_INVITE_PERMISSION"]
 	end
 
+	-- Removed from the guild (2026-12-04, Data/Departures.lua): refused here, in words, with the row kept, rather than
+	-- reaching the last-word guard on the client's call and being reported as done.
+	if accept and GK.Departures then
+		local why, rec = GK.Departures.Blocks(candidate.fullName or candidate.name, nil, nil, "accept")
+		if why == "kicked" and rec then
+			return false, format(L["DEPART_REFUSED"], rec.name, rec.at and date("%Y-%m-%d", rec.at) or "?", rec.name)
+		end
+	end
+
 	GK.API.RespondToApplicant(
 		candidate.clubFinderGUID,
 		candidate.playerGUID,

@@ -1,0 +1,487 @@
+select(2, ...).Loaded[#select(2, ...).Loaded + 1] = "Core/SyncCatalog.lua" -- stamp
+-- SyncCatalog.lua
+-- Layer: infrastructure. What the courier sync (Core/Courier.lua) carries and how any addon joins it (3.2.0):
+-- GuildKeeper.Sync, the one way an addon's data and settings reach guildmates. Design:
+-- docs/design/2026-12-04-wow-core-p2p-courier-sync.md, sections 5 and 6.
+--
+-- AN ADDON'S DATA. `GuildKeeper.Sync.Register(spec)` from any addon that loads after GuildKeeper (OptionalDeps:
+-- GuildKeeper), at file load or later:
+--   id         "polls.history": letters, digits, dots, dashes; the addon's own prefix
+--   addon      the addon's folder name, for the Sync screen
+--   title      what the Sync screen calls it (a plain string, or a GuildKeeper locale key)
+--   trust      "open" (any guildmate writes) or "trusted" (roster.trustRank and above)
+--   snapshot   fn() -> { [key] = value }: what the addon holds now (values are data: strings, numbers, booleans, tables)
+--   apply      fn(key, value or nil, meta) -> false to refuse: a guildmate's change, written into the addon
+--   better     optional fn(mine, theirs) -> true when the addon's own value should win over a refused or merged one
+--   private    optional: only the trusted ranks receive it, and never by the guild channel
+--   owner      optional fn(key) -> the one guildmate who may write that key (a poll's author): anyone else's write
+--              is refused as forged, and a relay is believed by the rank rule, as for "trusted"
+--   available  optional fn() -> whether the addon's part is on now (when not, the topic is only carried)
+--   horizon    optional seconds a removal is remembered (Courier.HORIZON)
+-- It is synced from then on: the courier scans the snapshot (at login, every ten minutes, after any change the bus
+-- hears and after Sync.Touch(id)), stamps what changed, and writes in what guildmates changed.
+--
+-- AN ADDON'S SETTINGS. `GuildKeeper.Sync.RegisterSettings(feature)`:
+--   id, addon, title, group    as above ("deals.thresholds")
+--   collect    fn() -> { [path] = value }: the feature's settings as they are here
+--   apply      fn(path, value) -> false to refuse: one setting a higher rank pushed
+-- A feature is pushed down the ranks when its Push box is ticked on the pusher's Sync screen, and taken only where
+-- its Take box is ticked and the pusher's rank is above the taker's (Core/Courier.lua, "Settings").
+
+local _, GK = ...
+local L = GK.L
+
+local Sync = {}
+GK.Sync = Sync
+
+local topics, topicOrder = {}, {}
+local features, featureOrder = {}, {}
+
+local SETTINGS = { id = "settings", addon = "GuildKeeper", title = "SYNC_TOPIC_SETTINGS", kind = "settings",
+	trust = "authority" }
+topics.settings = SETTINGS
+
+local function Refuse(why) return false, why end
+
+--- Adds an addon's dataset. Returns true, or false and why.
+function Sync.Register(spec)
+	if type(spec) ~= "table" or not GK.Courier.ValidId(spec.id) or spec.id == "settings" then return Refuse("id") end
+	if type(spec.snapshot) ~= "function" or type(spec.apply) ~= "function" then return Refuse("functions") end
+	if spec.trust ~= "open" and spec.trust ~= "trusted" then return Refuse("trust") end
+	if spec.owner ~= nil and type(spec.owner) ~= "function" then return Refuse("functions") end
+	if topics[spec.id] then return Refuse("taken") end
+	spec.kind = "data"
+	spec.addon = tostring(spec.addon or "?")
+	topics[spec.id] = spec
+	topicOrder[#topicOrder + 1] = spec.id
+	if GK.Bus then GK.Bus.Publish("sync", "topic", spec.id) end
+	return true
+end
+
+--- Adds an addon's settings feature. Returns true, or false and why.
+function Sync.RegisterSettings(f)
+	if type(f) ~= "table" or not GK.Courier.ValidId(f.id) or f.id:find("@", 1, true) then return Refuse("id") end
+	if type(f.collect) ~= "function" or type(f.apply) ~= "function" then return Refuse("functions") end
+	if features[f.id] then return Refuse("taken") end
+	f.addon = tostring(f.addon or "?")
+	features[f.id] = f
+	featureOrder[#featureOrder + 1] = f.id
+	if GK.Bus then GK.Bus.Publish("sync", "feature", f.id) end
+	return true
+end
+
+--- The registry as the courier reads it.
+Sync.catalog = {
+	Topic = function(id) return topics[id] end,
+	Topics = function()
+		local out = { SETTINGS }
+		for _, id in ipairs(topicOrder) do out[#out + 1] = topics[id] end
+		return out
+	end,
+	Feature = function(id) return features[id] end,
+	Features = function()
+		local out = {}
+		for i, id in ipairs(featureOrder) do out[i] = features[id] end
+		return out
+	end,
+}
+
+--- What a catalog title says: a GuildKeeper locale key's words, or the text itself.
+function Sync.Title(spec)
+	local t = spec and spec.title or "?"
+	return rawget(L, t) or t
+end
+
+-- ---------------------------------------------------------------------------
+-- GuildKeeper's own settings: features over Config paths (each setting is checked by Config.Set's rules)
+-- ---------------------------------------------------------------------------
+
+--- A settings feature over a list of Config paths.
+function Sync.ConfigFeature(id, title, group, paths, available)
+	return {
+		id = id, addon = "GuildKeeper", title = title, group = group, paths = paths, available = available,
+		collect = function()
+			local out = {}
+			for _, path in ipairs(paths) do
+				local v = GK.Config.Get(path)
+				if v ~= nil then out[path] = type(v) == "table" and GK.Lib.Store.Copy(v) or v end
+			end
+			return out
+		end,
+		apply = function(path, value)
+			for _, p in ipairs(paths) do
+				if p == path then return (GK.Config.Set(path, value)) end
+			end
+			return false
+		end,
+	}
+end
+
+local function Prefixed(prefix, list)
+	local out = {}
+	for i, key in ipairs(list) do out[i] = prefix .. key end
+	return out
+end
+
+Sync.CORE_FEATURES = {
+	{ "gk.recruiting", "SYNC_F_RECRUITING", "recruiting", Prefixed("pipeline.", { "whisperEnabled", "inviteEnabled",
+		"inviteOnReply", "yesInviteNext", "inviteWaitJoin", "inviteWaitSeconds", "templateRotation", "infoMessage",
+		"flyerMessage" }) },
+	{ "gk.scan", "SYNC_F_SCAN", "recruiting", Prefixed("scan.", { "minLevel", "maxLevel", "unguildedOnly", "bandMode",
+		"order", "splitFullLevels", "resultCap", "mergeHeadroom" }) },
+	{ "gk.recontact", "SYNC_F_RECONTACT", "recruiting", Prefixed("ledger.", { "recontactDays", "recontactEnabled",
+		"presenceAware" }) },
+	{ "gk.scheduler", "SYNC_F_SCHEDULER", "recruiting", Prefixed("scheduler.", { "freshYieldWindow", "conversionPriorA",
+		"conversionPriorB", "yieldRecovery", "timeBucketsEnabled", "shrinkageStrength" }) },
+	{ "gk.chatwatch", "SYNC_F_CHATWATCH", "recruiting", { "chatWatchEnabled" } },
+	{ "gk.welcoming", "SYNC_F_WELCOMING", "welcoming", Prefixed("pipeline.", { "welcomeEnabled", "welcomeAuto",
+		"welcomeDelay", "welcomeWhisper", "welcomeGuild", "welcomeGuildRandom", "welcomeGuildWait", "welcomeGuildSkip",
+		"welcomeGuildGroup", "welcomeGuildLine", "welcomeGuildWaitMin", "welcomeGuildWaitMax", "welcomeGuildGreetings",
+		"welcomeGuildGreetedFor", "welcomeFollowup" }) },
+	{ "gk.roster", "SYNC_F_ROSTER", "roster", Prefixed("roster.", { "pressGapSeconds", "trustRank", "keepTag",
+		"scanOfficerNotes" }) },
+	{ "gk.kick", "SYNC_F_KICK", "roster", Prefixed("roster.", { "kickEnabled", "kickAfterDays", "kickGraceDays",
+		"kickMaxLevel" }) },
+	{ "gk.promote", "SYNC_F_PROMOTE", "roster", Prefixed("roster.", { "promoteEnabled", "promoteAfterDays",
+		"promoteActiveWithinDays" }) },
+	{ "gk.demote", "SYNC_F_DEMOTE", "roster", Prefixed("roster.", { "demoteEnabled", "demoteAfterDays" }) },
+	{ "gk.motd", "SYNC_F_MOTD", "guild", Prefixed("motd.", { "enabled", "order", "lines", "discord" }) },
+}
+
+--- The setup roles (Core/Share.lua: the recruiter's message pools, the welcomer's, the roster's rules and lists) as
+--- whole-setup features, applied by the same code a pasted setup string is.
+local function RoleFeature(role)
+	return {
+		id = "gk.setup." .. role.key, addon = "GuildKeeper", title = role.title, group = "setup",
+		collect = function() return { setup = role.collect(GK.db) } end,
+		apply = function(path, value)
+			if path ~= "setup" or type(value) ~= "table" then return false end
+			local ok = pcall(role.apply, GK.db, value)
+			if ok then GK.Bus.Changed() end
+			return ok
+		end,
+	}
+end
+
+-- ---------------------------------------------------------------------------
+-- GuildKeeper's own datasets
+-- ---------------------------------------------------------------------------
+
+local function Bucket() return GK.Ledger and GK.Ledger.Bucket and GK.Ledger.Bucket(GK.Ledger.GuildKey()) end
+
+local function WatchStore()
+	local db = GK.db
+	if not db then return nil end
+	db.watchList = type(db.watchList) == "table" and db.watchList or {}
+	db.watchList.entries = type(db.watchList.entries) == "table" and db.watchList.entries or {}
+	return db.watchList.entries
+end
+
+--- The watch list: names, character ids, date, where and whether removed. Never the reason, the evidence or the
+--- Discord names (as a setup string carries it, Share.WatchSection).
+Sync.WATCH = {
+	id = "gk.watch", addon = "GuildKeeper", title = "SYNC_T_WATCH", trust = "trusted",
+	snapshot = function()
+		local out = {}
+		for id, e in pairs(WatchStore() or {}) do
+			if type(e) == "table" and type(id) == "string" then
+				out[id] = { names = e.names, guids = e.guids, date = e.date, where = e.where, removed = e.removed and true or nil }
+			end
+		end
+		return out
+	end,
+	apply = function(id, v)
+		local store = WatchStore()
+		if not store then return false end
+		if v == nil then
+			-- a removal is done, not only accepted: else the next scan would stamp the row back for everyone
+			if store[id] ~= nil then
+				store[id] = nil
+				GK.Bus.Changed()
+			end
+			return true
+		end
+		if type(v) ~= "table" then return false end
+		local e = store[id]
+		local fresh = type(e) ~= "table"
+		if fresh then
+			e = { id = id, addedBy = "sync", reason = "", evidence = L["SYNC_WATCH_EVIDENCE"] }
+			store[id] = e
+		end
+		e.names, e.guids, e.date, e.where = v.names, v.guids, v.date, v.where
+		e.removed = v.removed and true or nil
+		e.updatedAt = GK.Now()
+		if fresh and not e.removed then GK.Bus.Publish("listing", e) end
+		GK.Bus.Changed()
+		return true
+	end,
+}
+
+--- The census's join dates: the better grade wins (Census.Supersedes), never the newer write. Officers' only: a
+--- join date decides promotions (Policy's inGuildFor), so a member must not be able to write one.
+Sync.CENSUS = {
+	id = "gk.census", addon = "GuildKeeper", title = "SYNC_T_CENSUS", trust = "trusted",
+	available = function() return GK.Census ~= nil and Bucket() ~= nil end,
+	snapshot = function()
+		local out = {}
+		for name, r in pairs(GK.Census.Members() or {}) do
+			if type(r) == "table" and r.joinedAt and r.tenureFrom then out[name] = { j = r.joinedAt, g = r.tenureFrom } end
+		end
+		return out
+	end,
+	apply = function(name, v)
+		-- a removal is refused: a join date is an observation the census keeps (it never removes rows itself)
+		if type(v) ~= "table" or type(v.j) ~= "number" then return false end
+		GK.Census.NoteJoin(name, v.j, v.g)
+		return true
+	end,
+	better = function(mine, theirs)
+		return type(theirs) ~= "table" or GK.Census.Supersedes(mine.g, theirs.g)
+	end,
+}
+
+--- The kick list's marks: officers only, and private (a mark's reason is the guild lead's).
+Sync.MARKS = {
+	id = "gk.marks", addon = "GuildKeeper", title = "SYNC_T_MARKS", trust = "trusted", private = true,
+	available = function() return GK.Demote ~= nil and GK.Demote.Marks ~= nil and GK.IsActive("roster") end,
+	snapshot = function()
+		local out = {}
+		for key, m in pairs(GK.Demote.Marks() or {}) do
+			if type(m) == "table" then out[key] = { name = m.name, by = m.by, at = m.at, reason = m.reason } end
+		end
+		return out
+	end,
+	apply = function(key, v)
+		local marks = GK.Demote.Marks()
+		if not marks then return false end
+		marks[key] = type(v) == "table" and { name = v.name, by = v.by, at = v.at, reason = v.reason } or nil
+		if GK.Roster and GK.Roster.InvalidateReadyCounts then GK.Roster.InvalidateReadyCounts() end
+		GK.Bus.Changed()
+		return true
+	end,
+}
+
+-- ---------------------------------------------------------------------------
+-- The live courier
+-- ---------------------------------------------------------------------------
+
+local Live = GK.NewModule("CourierSync")
+Sync.LOGIN_DELAY = 10
+Sync.HELLO_EVERY = 10 * 60
+Sync.SCAN_GAP = 15             -- seconds between scans the bus asks for
+Sync.ANSWERERS = 3             -- guildmates who answer a newcomer's hello about one topic
+
+local live, generation, attempts = nil, 0, 0
+local scanQueued, lastScan = false, -math.huge
+local onChanged
+
+--- The live courier, or nil when it is not running.
+function Sync.Live() return live end
+
+--- The courier's saved table: GuildKeeperDB.courier = { prefs = {...}, guilds = { [guildKey] = {...} } }.
+function Sync.Saved()
+	local db = GK.db
+	if not db then return nil end
+	db.courier = type(db.courier) == "table" and db.courier or {}
+	db.courier.prefs = type(db.courier.prefs) == "table" and db.courier.prefs or {}
+	db.courier.guilds = type(db.courier.guilds) == "table" and db.courier.guilds or {}
+	return db.courier
+end
+
+--- The Sync screen's boxes, kept whether or not the courier runs.
+function Sync.Prefs()
+	local saved = Sync.Saved()
+	local p = saved and saved.prefs or {}
+	p.data, p.push, p.take, p.pins = p.data or {}, p.push or {}, p.take or {}, p.pins or {}
+	if p.carry == nil then p.carry = true end
+	return p
+end
+
+local function Clock() return GK.API.GetTime() or 0 end
+
+local topicQueued = {}
+
+local function ScanSoon(id)
+	if not live then return end
+	if id then
+		if topicQueued[id] then return end
+		topicQueued[id] = true
+		GK.After(1, function()
+			topicQueued[id] = nil
+			if live then live.Scan(id) end
+		end)
+		return
+	end
+	if scanQueued then return end
+	scanQueued = true
+	local wait = math.max(1, Sync.SCAN_GAP - (Clock() - lastScan))
+	GK.After(wait, function()
+		scanQueued = false
+		if not live then return end
+		lastScan = Clock()
+		live.Scan()
+	end)
+end
+
+--- Asks for a scan of one topic soon (an addon calls this after a change, so it goes out at once).
+function Sync.Touch(id) ScanSoon(id) end
+
+local function Round(gen)
+	if gen ~= generation or not live then return end
+	live.Collect()
+	live.Scan()
+	live.ResolveSettings()
+	live.Hello("GUILD")
+end
+
+local function Periodic(gen)
+	GK.After(Sync.HELLO_EVERY, function()
+		if gen ~= generation or not live then return end
+		Round(gen)
+		Periodic(gen)
+	end)
+end
+
+--- Starts the courier: when the client has addon messages and the guild is known (tried again for a few minutes).
+function Sync.Start()
+	if live or not GK.Net.Live() then return false end
+	local guildKey = GK.Ledger and GK.Ledger.GuildKey and GK.Ledger.GuildKey()
+	if not guildKey then
+		attempts = attempts + 1
+		if attempts <= 20 then GK.After(15, Sync.Start) end
+		return false
+	end
+	local saved = Sync.Saved()
+	if not saved then return false end
+	saved.guilds[guildKey] = type(saved.guilds[guildKey]) == "table" and saved.guilds[guildKey] or {}
+	local state = saved.guilds[guildKey]
+	state.prefs = Sync.Prefs()
+	generation = generation + 1
+	local gen = generation
+	local net = GK.Net.Live()
+	local kinds = {}
+	live = GK.Courier.New({
+		ep = {
+			clock = Clock, stats = net.stats, Drop = net.Drop,
+			Send = function(...) return GK.Net.Send(...) end,
+			Pending = function(target, prio) return net.Pending and net.Pending(target, prio) or 0 end,
+			online = function(name) return GK.Net.Online(name) end,
+			Subscribe = function(kind, fn)
+				kinds[#kinds + 1] = kind
+				return GK.Net.Subscribe(kind, fn)
+			end,
+		},
+		me = GK.Share.Me(), guildKey = function() return GK.Ledger.GuildKey() end,
+		member = GK.Net.Member, now = GK.Now, state = state, catalog = Sync.catalog, version = GK.version,
+		trustRank = function() return tonumber(GK.Config.Get("roster.trustRank")) or 1 end,
+		note = GK.Diagnostics and GK.Diagnostics.Note,
+		taken = function(id) ScanSoon(id) end,
+		after = GK.After,
+	})
+	live.kinds = kinds
+	-- a change here (a roster update among them): scan soon, and judge the pushes again at once, so a pusher's
+	-- demotion stops their push the moment the roster shows it (a no-op when the winners are the same)
+	onChanged = function()
+		ScanSoon()
+		if live then live.ResolveSettings() end
+	end
+	GK.Bus.Subscribe("changed", onChanged)
+	GK.After(Sync.LOGIN_DELAY, function() Round(gen) end)
+	Periodic(gen)
+	return true
+end
+
+function Sync.Stop()
+	generation = generation + 1
+	if onChanged then GK.Bus.Unsubscribe("changed", onChanged) end
+	onChanged = nil
+	if live then for _, kind in ipairs(live.kinds or {}) do GK.Net.Unsubscribe(kind) end end
+	live = nil
+end
+
+function Live:OnInit()
+	Sync.Register(Sync.WATCH)
+	Sync.Register(Sync.CENSUS)
+	Sync.Register(Sync.MARKS)
+	for _, row in ipairs(Sync.CORE_FEATURES) do Sync.RegisterSettings(Sync.ConfigFeature(row[1], row[2], row[3], row[4])) end
+end
+
+function Live:OnDisable()
+	Sync.Stop()
+end
+
+function Live:OnEnable()
+	for _, role in ipairs(GK.Share.Roles()) do Sync.RegisterSettings(RoleFeature(role)) end
+	Sync.Start()
+end
+
+-- ---------------------------------------------------------------------------
+-- The Sync screen's switches
+-- ---------------------------------------------------------------------------
+
+local function Set(list, key, on)
+	Sync.Prefs()[list][key] = on
+	GK.Bus.Changed()
+end
+
+--- A data topic's Sync box. Switched back on, the guild's copy is written in first.
+function Sync.SetData(id, on)
+	Set("data", id, on and true or false)
+	if on and live then live.Reapply(id) end
+end
+--- A settings feature's Push box (off withdraws my push).
+function Sync.SetPush(id, on)
+	Set("push", id, on and true or false)
+	if live then live.ScanSettings() end
+end
+--- A settings feature's Take box.
+function Sync.SetTake(id, on)
+	Set("take", id, on and true or false)
+	if live and on then live.state.applied[id] = nil; live.ResolveSettings() end
+end
+--- One setting pinned here: never overwritten by a push.
+function Sync.SetPin(id, path, on)
+	local pins = Sync.Prefs().pins
+	pins[id] = pins[id] or {}
+	pins[id][path] = on and true or nil
+	GK.Bus.Changed()
+end
+--- Whether this GuildKeeper carries other addons' data for guildmates.
+function Sync.SetCarry(on) Sync.Prefs().carry = on and true or false; GK.Bus.Changed() end
+
+function Sync.DataOn(id) return Sync.Prefs().data[id] ~= false end
+function Sync.PushOn(id) return Sync.Prefs().push[id] == true end
+function Sync.TakeOn(id) return Sync.Prefs().take[id] ~= false end
+function Sync.CarryOn() return Sync.Prefs().carry ~= false end
+
+-- ---------------------------------------------------------------------------
+-- What the Sync screen and /gk diag read
+-- ---------------------------------------------------------------------------
+
+--- How many guildmates' hellos listed a topic (the screen's "n have it").
+function Sync.PeersWith(id)
+	if not live then return 0 end
+	local n = 0
+	for _, p in pairs(live.stats.peers) do if p.topics and p.topics[id] then n = n + 1 end end
+	return n
+end
+
+--- A topic's record count here (0 when the courier is not running).
+function Sync.Count(id)
+	if not live then return 0 end
+	local st = live.Topic(id)
+	if not st then return 0 end
+	local n = 0
+	for _ in pairs(st.rep) do n = n + 1 end
+	return n
+end
+
+--- One table for /gk diag and the screen: the courier's counters and the transport's, or nil when not running.
+function Sync.Status()
+	if not live then return nil end
+	local net, queued = GK.Net.Stats()
+	local carried = 0
+	for id in pairs(live.state.topics) do if not topics[id] then carried = carried + 1 end end
+	return { courier = live.stats, net = net, queued = queued or 0, myRank = live.MyRank(), carried = carried,
+		skew = live.clock.skew }
+end

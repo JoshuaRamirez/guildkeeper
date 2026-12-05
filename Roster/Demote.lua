@@ -454,6 +454,11 @@ local function NewList(action)
 				Drop()
 				-- Gone from the guild: off the kick list too (2.12.0).
 				Demote.Unmark(p.name)
+				-- and never recruited again (2026-12-04, Data/Departures.lua): filed now, not when the event
+				-- log is next read, so a recruiter on this GuildKeeper cannot whisper them in between
+				if GK.Departures then
+					GK.Departures.NoteKick(p.name, GK.Now(), GK.API.UnitName("player"), "settle")
+				end
 				-- and a line in a helper's results for the guild lead (3.0.0)
 				if GK.Helper then GK.Helper.Note("removed", p.name) end
 				if GK.Roster and GK.Roster.InvalidateReadyCounts then GK.Roster.InvalidateReadyCounts() end

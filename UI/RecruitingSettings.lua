@@ -122,6 +122,16 @@ function Contribution:OnInit()
 			if value == 1 then return L["OPT_ONE_HOUR"] end
 			return format(L["OPT_HOURS"], value)
 		end), restore, { "pipeline.restoreReplies" })
+
+		-- The rest of the queue (2026-12-02), under the replies: the same
+		-- question about other rows, and the window beneath its switch. 0 is
+		-- "until you act on them".
+		local keep = Check(category, "pipeline.persistQueue", "OPT_PERSIST_QUEUE")
+		DependsOn(Slider(category, "pipeline.persistQueueHours", "OPT_PERSIST_HOURS", 0, 168, 1, function(value)
+			if value == 0 then return L["OPT_PERSIST_FOREVER"] end
+			if value == 1 then return L["OPT_ONE_HOUR"] end
+			return format(L["OPT_HOURS"], value)
+		end), keep, { "pipeline.persistQueue" })
 	end
 
 	--- The guild-chat wait box's label (2.5.6). It carried the wait's shortest and longest seconds ("Wait 5 to

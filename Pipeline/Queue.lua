@@ -53,6 +53,7 @@ local items = {}
 local index = {}
 local sequence = 0
 local preferredKey = nil   -- a row he clicked, next under the big button (2.8.1)
+local restoring = false    -- the saved queue is being put back (2026-12-02): nothing is said per row
 
 -- ---------------------------------------------------------------------------
 -- Ordering
@@ -146,14 +147,31 @@ local function Admit(candidate, defer)
 	if WL then
 		local how = WL.Match(candidate.name, candidate.realm, candidate.guid)
 		if how == "exact" then
+			if restoring then return nil, "watch-listed", false end   -- said once, when they first turned up
 			WL.Notice(Queue.WATCH_CONTEXT[candidate.source] or "queue",
 				candidate.name, candidate.realm, candidate.guid)
 			if index[key] then Queue.Remove(key) end
 			return nil, "watch-listed", false
 		elseif how == "maybe" then
 			candidate.watchMaybe = true
-			WL.Notice(Queue.WATCH_CONTEXT[candidate.source] or "queue",
-				candidate.name, candidate.realm, candidate.guid)
+			if not restoring then WL.Notice(Queue.WATCH_CONTEXT[candidate.source] or "queue",
+				candidate.name, candidate.realm, candidate.guid) end
+		end
+	end
+
+	-- REMOVED OR LEFT (2026-12-04, Data/Departures.lua), quietly: no line in chat, no sound, no watch list.
+	-- A cold source (a /who, a chat sighting, a name typed in) is simply not queued, and anyone already
+	-- queued who is now blocked goes. Someone removed who answers or applies (welcome, reply, Guild
+	-- Finder) is queued so the officer sees them, marked [KICKED], and the plan offers no whisper and no
+	-- invite (Pipeline/Actions.lua Plan); clearing them (/gkeeper kicked clear) lifts it. Someone who
+	-- left and answers or applies is let in: the cooldown governs who to approach, not who to answer.
+	local departed = GK.Departures and GK.Departures.Blocks(candidate.name, nil, nil,
+		(not restoring) and "admit" or "restore")
+	if departed then
+		-- an invite he typed for someone who left is his say-so; for someone removed, clearing them is
+		if not BYPASS_ELIGIBILITY[candidate.source] and not (departed == "quit" and candidate.forceInvite) then
+			if index[key] then Queue.Remove(key) end
+			return nil, departed == "kicked" and "kicked" or "left", false
 		end
 	end
 
@@ -201,6 +219,10 @@ local function Admit(candidate, defer)
 	sequence = sequence + 1
 	candidate.key = key
 	candidate.seq = candidate.forceInvite and -sequence or sequence
+	-- When they first came in (2026-12-02): the saved queue's window counts from
+	-- here, and a restored row keeps its own, so a reload every day cannot keep
+	-- a week-old /who hit alive.
+	if type(candidate.queuedAt) ~= "number" then candidate.queuedAt = time() end
 	candidate.inbound = (INBOUND[candidate.source] or candidate.inbound or candidate.forceInvite) and true or nil
 
 	items[#items + 1] = candidate
@@ -405,14 +427,315 @@ end
 -- Lifecycle
 -- ---------------------------------------------------------------------------
 
---- Deliberately NOT persisted. A queue is a working set for one sitting:
---- candidates go offline, join other guilds, and stop being fresh. Restoring
---- yesterday's queue would spend today's clicks on stale names, which is the
---- opposite of the freshness the whole design is chasing.
----
---- The one exception is not kept here: a REPLY still waiting for an answer is
---- not stale, and it is saved on its ledger entry and put back after the
---- roster arrives (Tracking/Observer.lua, RestoreReplies; 2.4.12).
+-- ---------------------------------------------------------------------------
+-- The saved queue (2026-12-02)
+-- ---------------------------------------------------------------------------
+-- The guild lead, 2026-12-02: "Persist the working queue across /reload &
+-- logins (scoped by guild/character so characters/guilds don't mix, with an
+-- optional toggle and optional TTL so e.g. /reload restores everything
+-- immediately without keeping week-old offline hits unless you want them kept
+-- indefinitely)."
+--
+-- Until 2026-12-02 the queue was deliberately a working set for one sitting, and
+-- only waiting replies came back (Tracking/Observer.lua, RestoreReplies). The
+-- freshness argument still holds, which is why it is a window rather than
+-- "forever": `pipeline.persistQueueHours` (24 by default; 0 keeps a row until
+-- it is acted on or skipped), counted from when the row FIRST came in, not
+-- from the last reload.
+--
+-- WHERE. `db.savedQueues[guildKey][characterKey]`, apart from the ledger's
+-- guild buckets: a bucket is the guild's shared record (setup strings and the
+-- officers' sync carry it), and a queue is one character's working set. Both
+-- keys are needed: an alt in the same guild has its own queue, and the same
+-- character in another guild (after a /gquit) another again.
+--
+-- WHEN. Written at PLAYER_LOGOUT, which fires before the client writes the
+-- saved variables on a /reload, a logout and a quit. Put back at the first
+-- roster of the session (Observer's OnRosterUpdate, just before the replies),
+-- the first moment the guild is known AND the roster can rule out anyone who
+-- joined meanwhile. A logout before that moment leaves the saved queue as it
+-- was: the empty queue of a session that never got its roster is not his
+-- queue.
+--
+-- WHAT. Rows he has not dealt with, from /who, chat, the Guild Finder and his
+-- own adds (`manual`, the /gk invite rows included). Not `reply` rows: the
+-- ledger already keeps those, and RestoreReplies puts them back -- two copies
+-- would race. Not `welcome` rows: they are members by then. Not a row with an
+-- invite mark: the invite went out, and its answer belongs to that session.
+
+--- The sources whose rows are saved.
+Queue.SAVED_SOURCES = { who = true, chat = true, guildfinder = true, manual = true }
+
+-- Fields never saved: worked out again on the way back in, or the session's own.
+-- `order` is the save's own: the row's place in the queue when it was saved.
+local UNSAVED = { seq = true, inbound = true, watchMaybe = true, invite = true,
+	reply = true, hasFollowUp = true, order = true }
+
+-- The fields the queue reads with a type in mind. A saved field of another type
+-- (a hand edit) is dropped rather than restored: `level = "abc"` would break
+-- every queue refresh (UI/QueueFrame.lua compares it with 0). A flag is only
+-- ever `true`. Anything not named here is kept only as a string.
+local FIELD_TYPES = {
+	level = "number", itemLevel = "number", queuedAt = "number",
+	forceInvite = "flag", saidNo = "flag", flyerSent = "flag", answered = "flag", online = "flag",
+}
+
+--- The most rows saved for one character in one guild, the front of the queue
+--- first: about 400 KB at the worst, and more than a sitting ever works through.
+Queue.SAVE_CAP = 1000
+
+--- What the save and the restore did, for /gk diag.
+Queue.saved = { restored = 0, expired = 0, watch = 0, contacted = 0, replied = 0, member = 0, damaged = 0,
+	tried = false, rows = 0, bytes = 0, ms = 0, at = 0 }
+
+local restoreTried = false
+local restoredGuild, restoredChar   -- where this session's queue came from, and so where it goes back
+
+--- This character's key: "Name-Realm" (a Forever two-part name keeps its space), or nil.
+function Queue.CharacterKey()
+	local name = GK.API.UnitName("player")
+	if type(name) ~= "string" or name == "" then return nil end
+	local realm = GK.API.GetNormalizedRealmName()
+	if type(realm) ~= "string" or realm == "" then return nil end
+	return name .. "-" .. realm
+end
+
+--- The saved-queue table for this guild and character, or nil (and the two keys).
+local function Slot(create)
+	local db = GK.db
+	if type(db) ~= "table" then return nil end
+	local guildKey, charKey = GK.Ledger.GuildKey(), Queue.CharacterKey()
+	if not (guildKey and charKey) then return nil end
+	if type(db.savedQueues) ~= "table" then
+		if not create then return nil, guildKey, charKey end
+		db.savedQueues = {}
+	end
+	local guild = db.savedQueues[guildKey]
+	if type(guild) ~= "table" then
+		if not create then return nil, guildKey, charKey end
+		guild = {}
+		db.savedQueues[guildKey] = guild
+	end
+	return guild, guildKey, charKey
+end
+
+local function Forget(guild, guildKey, charKey)
+	if not guild then return end
+	guild[charKey] = nil
+	if next(guild) == nil and type(GK.db.savedQueues) == "table" then GK.db.savedQueues[guildKey] = nil end
+end
+
+local function Window()
+	local hours = tonumber(GK.Config.Get("pipeline.persistQueueHours")) or 24
+	return hours > 0 and hours * 3600 or nil
+end
+
+--- About how many bytes a row takes in the saved file, for /gk diag.
+local function Bytes(row)
+	local n = 4
+	for k, v in pairs(row) do n = n + #tostring(k) + #tostring(v) + 8 end
+	return n
+end
+
+--- Writes this character's queue for this guild, or forgets it when the setting is off.
+--- @return number|nil rows saved (nil: nothing was written)
+function Queue.Save(now)
+	if not restoreTried then return nil end   -- this session never had the queue it would overwrite
+	local started = GK.ClockMs()
+	local guild, guildKey, charKey = Slot(false)
+	if not charKey then return nil end
+	-- Another guild than the one the queue came back in (a /gquit and a new
+	-- guild this session): these rows were found for the first, and are not
+	-- written into the second's save. Both saves are left as they were.
+	if guildKey ~= restoredGuild or charKey ~= restoredChar then return nil end
+	if GK.Config.Get("pipeline.persistQueue") ~= false then guild = Slot(true) end
+	if GK.Config.Get("pipeline.persistQueue") == false then
+		Forget(guild, guildKey, charKey)
+		return nil
+	end
+	now = now or time()
+	local window = Window()
+	local rows, bytes = {}, 0
+	for i = 1, #items do
+		local item = items[i]
+		if #rows >= Queue.SAVE_CAP then break end
+		if Queue.SAVED_SOURCES[item.source] and not item.invite
+			and not (window and now - (item.queuedAt or now) > window) then
+			local row = {}
+			for k, v in pairs(item) do
+				local t = type(v)
+				if not UNSAVED[k] and type(k) == "string" and (t == "string" or t == "number" or t == "boolean") then
+					row[k] = v
+				end
+			end
+			row.order = #rows + 1
+			rows[#rows + 1] = row
+			bytes = bytes + Bytes(row)
+		end
+	end
+	if #rows == 0 then
+		Forget(guild, guildKey, charKey)
+	else
+		guild[charKey] = { savedAt = now, rows = rows,
+			preferred = preferredKey and index[preferredKey] and Queue.SAVED_SOURCES[index[preferredKey].source]
+				and preferredKey or nil }
+	end
+	local s = Queue.saved
+	s.rows, s.bytes, s.at, s.ms = #rows, bytes, now, GK.ClockMs() - started
+	if GK.Diagnostics then GK.Diagnostics.Note("queue save", s.ms) end
+	return #rows
+end
+
+--- Whether this person is on the roster read this session, by key or by name.
+local function OnRoster(row)
+	local member = GK.Observer and GK.Observer.IsGuildMember
+	if not member then return false end
+	if member(row.key) then return true end
+	local nameKey = GK.Ledger.PlayerKey(nil, row.name, row.realm)
+	if nameKey and member(nameKey) then return true end
+	local bareKey = GK.Ledger.PlayerKey(nil, row.name, nil)
+	return bareKey ~= nil and member(bareKey) == true
+end
+
+--- Why a saved row does not come back, or nil when it does.
+local function Refused(row, now, window)
+	if type(row) ~= "table" or type(row.key) ~= "string" or row.key == ""
+		or type(row.name) ~= "string" or row.name == "" or not Queue.SAVED_SOURCES[row.source]
+		or type(row.queuedAt) ~= "number" or row.queuedAt ~= row.queuedAt
+		or row.queuedAt == math.huge or row.queuedAt == -math.huge
+		or (row.realm ~= nil and type(row.realm) ~= "string") then
+		return "damaged"
+	end
+	-- A time ahead of now (a hand edit, a clock put back) would never expire: read as now.
+	if row.queuedAt > now then row.queuedAt = now end
+	if window and now - row.queuedAt > window then return "expired" end
+	if GK.WatchList and GK.WatchList.Match(row.name, row.realm, row.guid) == "exact" then return "watch" end
+	if OnRoster(row) then return "member" end
+	-- removed or left since it was saved (2026-12-04): a cold row stays out, counted with the contacted
+	local departed = not BYPASS_ELIGIBILITY[row.source] and GK.Departures
+		and GK.Departures.Blocks(row.name, now, nil, "restore") or nil
+	if departed and not (departed == "quit" and row.forceInvite) then return "contacted" end
+	local entry = GK.Ledger.Get(row.key)
+	if entry and (entry.joined or entry.invited or entry.refused or entry.declined or entry.guilded) then
+		return "contacted"   -- dealt with since
+	end
+	-- A waiting reply is the ledger's to put back (RestoreReplies), never this copy's.
+	if entry and entry.replyState == "open" then return "replied" end
+	-- A reply he has answered is not reopened by a cold row; an invite he asked
+	-- for himself (/gk invite) still stands.
+	if entry and entry.replyState == "closed" and not row.forceInvite then return "contacted" end
+	if not BYPASS_ELIGIBILITY[row.source] and not row.forceInvite and not GK.Ledger.IsEligible(row.key, now) then
+		return "contacted"
+	end
+	return nil
+end
+
+--- Puts this character's saved queue back, once per session. Every row is read
+--- again under today's rules: the window, the watch list, the roster, the ledger.
+--- @return number restored
+function Queue.Restore(now)
+	if restoreTried then return 0 end
+	local guild, guildKey, charKey = Slot(false)
+	if not charKey then return 0 end    -- no guild or no name yet: asked again at the next roster
+	restoreTried = true
+	restoredGuild, restoredChar = guildKey, charKey
+	local s = Queue.saved
+	s.tried = true
+	local saved = guild and guild[charKey]
+	if saved == nil then return 0 end
+	if GK.Config.Get("pipeline.persistQueue") == false then
+		Forget(guild, guildKey, charKey)
+		return 0
+	end
+	if type(saved) ~= "table" or type(saved.rows) ~= "table" then
+		s.damaged = s.damaged + 1
+		Forget(guild, guildKey, charKey)
+		return 0
+	end
+	now = now or time()
+	local window = Window()
+	local list = {}
+	for _, row in pairs(saved.rows) do
+		local judged, why = pcall(Refused, row, now, window)
+		if not judged then
+			GK.Debug("saved queue: a row could not be read: %s", tostring(why))
+			why = "damaged"
+		end
+		if why then
+			s[why] = s[why] + 1
+		else
+			list[#list + 1] = row
+		end
+	end
+	-- The order they were in: invites he asked for first (their seq was
+	-- negative), then first in, first out.
+	-- The order they were in when saved (a /who batch shares one second, so
+	-- arrival time alone would put it back alphabetically). A save without
+	-- `order` falls back to invites asked for first, then arrival time.
+	local function Order(row) return type(row.order) == "number" and row.order == row.order and row.order or math.huge end
+	table.sort(list, function(a, b)
+		local oa, ob = Order(a), Order(b)
+		if oa ~= ob then return oa < ob end
+		if (a.forceInvite == true) ~= (b.forceInvite == true) then return a.forceInvite == true end
+		if a.queuedAt ~= b.queuedAt then return a.queuedAt < b.queuedAt end
+		return a.key < b.key
+	end)
+	local restored = 0
+	restoring = true
+	-- Guarded: whatever one row holds, the rest of the login (the replies after
+	-- this) goes on, and `restoring` is never left on.
+	-- Invites he asked for take a more negative seq the later they are admitted
+	-- (Admit), and so sort first: they go in last-to-first, so they come out in
+	-- the order they were saved in. Every other row goes in first-to-last.
+	local forced, rest = {}, {}
+	for i = 1, #list do
+		if list[i].forceInvite == true then forced[#forced + 1] = list[i] else rest[#rest + 1] = list[i] end
+	end
+	local ordered = {}
+	for i = #forced, 1, -1 do ordered[#ordered + 1] = forced[i] end
+	for i = 1, #rest do ordered[#ordered + 1] = rest[i] end
+	-- Each row guarded on its own: whatever one row holds, the rows after it
+	-- still come back, and `restoring` is never left on.
+	for i = 1, #ordered do
+		local ok, err = pcall(function()
+			local candidate = {}
+			for k, v in pairs(ordered[i]) do
+				local want = FIELD_TYPES[k]
+				local keep = type(k) == "string" and not UNSAVED[k] and (
+					(want == "flag" and v == true)
+					or (want ~= nil and want ~= "flag" and type(v) == want and v == v)
+					or (want == nil and type(v) == "string"))
+				if keep then candidate[k] = v end
+			end
+			local item, reason = Admit(candidate, true)
+			if item and not reason then
+				restored = restored + 1
+			elseif reason == "watch-listed" then
+				s.watch = s.watch + 1
+			elseif reason == "not-eligible" or reason == "kicked" or reason == "left" then
+				s.contacted = s.contacted + 1
+			end
+		end)
+		if not ok then
+			s.damaged = s.damaged + 1
+			GK.Debug("saved queue: a row was not put back: %s", tostring(err))
+		end
+	end
+	restoring = false
+	Sort()
+	if type(saved.preferred) == "string" and index[saved.preferred] then preferredKey = saved.preferred end
+	s.restored = s.restored + restored
+	if restored == 1 then
+		GK.Print(L["QUEUE_RESTORED_ONE"])
+	elseif restored > 1 then
+		GK.Print(L["QUEUE_RESTORED"], restored)
+	end
+	return restored
+end
+
+--- The queue starts empty at load; what comes back after a /reload or a login
+--- comes back at the first roster: the saved queue (Queue.Restore, 2026-12-02) and
+--- the waiting replies (Tracking/Observer.lua, RestoreReplies; 2.4.12).
 function Queue:OnInit()
 	Queue.Clear()
 	-- A person newly put on the watch list (Data/WatchList.lua shares the listing on the bus) is out of the
@@ -424,4 +747,29 @@ function Queue:OnInit()
 			end
 		end
 	end)
+	-- Someone just removed from the guild, or who just left it (2026-12-04, Data/Departures.lua), comes out of
+	-- the queue as a cold row would not have gone in; a row that answered or applied stays, marked.
+	GK.Bus.Subscribe("departures", function()
+		for _, item in ipairs(Queue.All()) do
+			if not BYPASS_ELIGIBILITY[item.source] and not item.forceInvite
+				and GK.Departures.Blocks(item.name) then
+				Queue.Remove(item.key)
+			end
+		end
+	end)
+end
+
+local logoutHandler
+
+function Queue:OnEnable()
+	logoutHandler = logoutHandler or function() Queue.Save() end
+	GK.On("PLAYER_LOGOUT", logoutHandler)
+end
+
+--- The module's stop (the boundary rule: every start has one). Nothing in the
+--- core switches recruiting off mid-session today; if something ever does, the
+--- queue as it is then is saved, and the logout handler goes.
+function Queue:OnDisable()
+	Queue.Save()
+	if logoutHandler then GK.Off("PLAYER_LOGOUT", logoutHandler) end
 end

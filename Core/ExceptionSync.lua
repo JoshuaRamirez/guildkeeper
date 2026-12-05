@@ -44,19 +44,23 @@ Sync.DEFAULT_TRUST_RANK = 1
 -- The live one is Core/Exceptions.lua for this guild. The suite gives each simulated player its own in-memory
 -- one (Sync.MemoryStore), with the same merge rule, so a dozen players can converge in one process.
 
-local E = function() return GK.Exceptions end
-
-function Sync.LiveStore()
+--- The live store over a record module (GK.Exceptions when `kind` is nil; Core/DepartureSync.lua passes its own).
+function Sync.LiveStore(kind)
+	local function K() return kind or GK.Exceptions end
 	return {
-		All = function() return E().All() end,
-		Versions = function() return E().Versions() end,
-		Digest = function() return E().Digest() end,
-		Merge = function(rec) return E().Merge(rec, nil, "net") end,
+		All = function() return K().All() end,
+		Versions = function() return K().Versions() end,
+		Digest = function() return K().Digest() end,
+		Merge = function(rec) return K().Merge(rec, nil, "net") end,
+		-- a delta's records taken in as one change, where the record module can (Departures.Batch)
+		Batch = function(fn) if K().Batch then return K().Batch(fn) end return fn() end,
 	}
 end
 
--- reach-audit: the simulated players of Tests/net.lua.
-function Sync.MemoryStore()
+-- reach-audit: the simulated players of Tests/net.lua. `kind` (optional) is the record module the store keeps:
+-- GK.Exceptions by default, GK.Departures for the kick records (Core/DepartureSync.lua).
+function Sync.MemoryStore(kind)
+	local E = function() return kind or GK.Exceptions end
 	local records = {}
 	local store = { records = records }
 	function store.All()
@@ -82,6 +86,12 @@ function Sync.MemoryStore()
 		local rec = E().Validate(incoming)
 		if not rec then return "malformed" end
 		local mine = records[rec.key]
+		-- a record module with its own rule (Departures.Takes: the future refused, a log reading yields) decides
+		if E().Takes then
+			local verdict = E().Takes(rec, mine)
+			if verdict == "taken" then records[rec.key] = rec end
+			return verdict
+		end
 		if mine and not E().Newer(rec, mine) then
 			if not E().Newer(mine, rec) and rec.reason and not mine.reason then mine.reason = rec.reason end
 			return E().Newer(mine, rec) and "older" or "same"
@@ -105,8 +115,18 @@ end
 --   o.myRank     fn() -> my own rank index (I send records only when the others would take them)
 --   o.version    this GuildKeeper's version, for the peer list
 --   o.group      fn() -> "RAID" | "PARTY" | nil
+--   o.records    the record module (Validate, Wire, Version, Newer); GK.Exceptions when nil
+--   o.kinds      { hello, summary, delta }: the three message letters; H, S and D when nil (the kick records use
+--                their own, Core/DepartureSync.lua, so the two syncs never read each other's messages)
+--   o.op         the diagnostics' name for this sync's timings ("sync" when nil)
+--   o.yieldingBy an updatedBy whose records yield to any trusted copy (the removals' "log"): an untrusted peer holding
+--                one is sent ours even when theirs is later
 
 function Sync.New(o)
+	local R = o.records
+	local E = function() return R or GK.Exceptions end
+	local kinds = o.kinds or { hello = "H", summary = "S", delta = "D" }
+	local op = o.op or "sync"
 	local s = {
 		ep = o.ep, store = o.store, version = o.version or "?",
 		stats = { hellosSent = 0, hellosHeard = 0, summariesSent = 0, deltasSent = 0, rounds = 0, merged = 0,
@@ -116,6 +136,7 @@ function Sync.New(o)
 		nextSummary = (o.ep.random or math.random)(1, 899999),
 		summaryParts = {},   -- senderKey -> { id, parts, got, m, want, rep, at }
 		capOffset = 0,       -- where the next capped summary's window starts
+		lastRoundFrom = {},  -- senderKey -> when an untrusted peer's summary was last answered
 	}
 	local clock = o.ep.clock
 
@@ -138,7 +159,7 @@ function Sync.New(o)
 	function s.Hello(channel)
 		if not o.guildKey() then return false end
 		local count, hash = o.store.Digest()
-		local ok = s.ep.Send("H", Envelope({ c = count, h = hash, ver = s.version }), channel or "GUILD")
+		local ok = s.ep.Send(kinds.hello, Envelope({ c = count, h = hash, ver = s.version }), channel or "GUILD")
 		if ok then s.stats.hellosSent = s.stats.hellosSent + 1 end
 		return ok
 	end
@@ -183,7 +204,7 @@ function Sync.New(o)
 			local m = {}
 			for _, key in ipairs(group) do m[key] = versions[key] end
 			s.stats.summariesSent = s.stats.summariesSent + 1
-			s.ep.Send("S", Envelope({ m = m, rep = rep or nil, want = i == 1 and want or nil,
+			s.ep.Send(kinds.summary, Envelope({ m = m, rep = rep or nil, want = i == 1 and want or nil,
 				id = id, part = i, parts = #groups }), "WHISPER", target)
 		end
 		return true
@@ -197,7 +218,7 @@ function Sync.New(o)
 		for _, group in ipairs(Groups(records, function(rec) return E().Wire(rec, withReason) end)) do
 			local wire = {}
 			for i = 1, #group do wire[i] = E().Wire(group[i], withReason) end
-			if s.ep.Send("D", Envelope({ r = wire }), channel, target) then sent = sent + 1 end
+			if s.ep.Send(kinds.delta, Envelope({ r = wire }), channel, target) then sent = sent + 1 end
 		end
 		s.stats.deltasSent = s.stats.deltasSent + sent
 		return sent
@@ -211,11 +232,43 @@ function Sync.New(o)
 		return tonumber(payload.v) == Sync.PROTOCOL
 	end
 
+	--- How my record stands against a peer's summary line `v` ("updatedAt:updatedBy"): "send" (mine is later, or theirs
+	--- is a reading that yields to the guild's copy), "theirs" (theirs is later), or nil (the same version). The same
+	--- version is the same record; otherwise only the two values a summary carries decide (2026-12-04 review: a
+	--- tombstone, or a kick with a time, was always "newer" than its own summary line, and every round re-sent
+	--- everything).
+	local function Order(rec, v, member)
+		if v == E().Version(rec) then return nil end
+		local at, by = nil, nil
+		if type(v) == "string" then at, by = v:match("^(%d+):(.*)$") end
+		at = tonumber(at)
+		local mineAt = tonumber(rec.updatedAt) or 0
+		local mineBy = tostring(rec.updatedBy or "")
+		local mineLater = not at or mineAt > at or (mineAt == at and mineBy > by)
+		-- an untrusted peer's own unshared reading (the removals' "log" version) yields to the guild's copy
+		-- (Departures.Takes) and can never be sent by them: mine goes, or the two differ for ever
+		-- and only when it is the same event: a different removal would be refused as older, every round (2026-12-05)
+		local yields = at ~= nil and o.yieldingBy ~= nil and by == o.yieldingBy and not Trusted(member) and IAmTrusted()
+			and (E().SameReading == nil or E().SameReading(rec, at))
+		if mineLater or yields then return "send" end
+		return "theirs"
+	end
+
+	-- whether a list holds a reading of my own that yields (o.yieldingBy): only that is worth my summary back when I
+	-- may not send; a hand clear of mine no trusted copy replaces would be summarised every round (2026-12-05 review)
+	local function HasReading(list)
+		if o.yieldingBy == nil then return false end
+		for _, rec in ipairs(list) do
+			if rec.updatedBy == o.yieldingBy then return true end
+		end
+		return false
+	end
+
 	-- H: answer a HELLO whose hash differs with my summary, at most once per SUMMARY_GAP per peer.
 	-- Only a peer whose records count answers: a trusted one (it may hold records the newcomer lacks), or anyone when
 	-- the newcomer is trusted (it may hold records they lack). Two helpers never answer each other, so a guild full of
 	-- GuildKeepers does not whisper a newcomer once each.
-	s.ep.Subscribe("H", function(payload, sender, _, member)
+	s.ep.Subscribe(kinds.hello, function(payload, sender, _, member)
 		if not SameGuild(payload) then return false, "wrong-guild" end
 		if not RightProtocol(payload) then return false, "malformed" end
 		s.stats.hellosHeard = s.stats.hellosHeard + 1
@@ -231,7 +284,7 @@ function Sync.New(o)
 	end)
 
 	-- S: send what they lack; and, once, my summary when they hold something newer.
-	s.ep.Subscribe("S", function(payload, sender, _, member)
+	s.ep.Subscribe(kinds.summary, function(payload, sender, _, member)
 		if not SameGuild(payload) then return false, "wrong-guild" end
 		if not RightProtocol(payload) or type(payload.m) ~= "table" then return false, "malformed" end
 		-- a summary in parts: kept until every part is in (a newer summary from the same peer starts over)
@@ -258,6 +311,15 @@ function Sync.New(o)
 			s.summaryParts[key] = nil
 			payload = { m = acc.m, want = acc.want, rep = acc.rep }
 		end
+		-- an untrusted peer's summaries are answered at most once per SUMMARY_GAP: each may ask for every record, and
+		-- nothing an untrusted peer holds is taken anyway (2026-12-04 review: a guildmate could make every officer
+		-- whisper the whole list again and again)
+		if not Trusted(member) then
+			local from = GK.Net.NameKey(sender)
+			local last = s.lastRoundFrom[from]
+			if last and clock() - last < Sync.SUMMARY_GAP then return false, "too-often" end
+			s.lastRoundFrom[from] = clock()
+		end
 		local started = GK.ClockMs()
 		s.stats.rounds = s.stats.rounds + 1
 		local theirs = payload.m
@@ -265,12 +327,9 @@ function Sync.New(o)
 		local mineByKey = {}
 		for _, rec in ipairs(o.store.All()) do
 			mineByKey[rec.key] = rec
-			local v = theirs[rec.key]
-			local at, by = nil, nil
-			if type(v) == "string" then at, by = v:match("^(%d+):(.*)$") end
-			local their = at and { updatedAt = tonumber(at), updatedBy = by } or nil
-			if not their or E().Newer(rec, their) then newer[#newer + 1] = rec
-			elseif E().Newer(their, rec) then theyHaveNewer = true end
+			local order = Order(rec, theirs[rec.key], member)
+			if order == "send" then newer[#newer + 1] = rec
+			elseif order == "theirs" then theyHaveNewer = true end
 		end
 		for key in pairs(theirs) do
 			if type(key) == "string" and not mineByKey[key] then theyHaveNewer = true end
@@ -287,43 +346,50 @@ function Sync.New(o)
 				end
 			end
 		end
-		SendDelta(newer, "WHISPER", sender, Trusted(member))
-		if theyHaveNewer and not payload.rep then SendSummary(sender, true) end
+		local sent = SendDelta(newer, "WHISPER", sender, Trusted(member))
+		-- my summary back when they hold something newer; and when I hold something newer I may not send (I am not
+		-- trusted), so a trusted peer sees it and can send its copy over a reading of mine that yields (o.yieldingBy)
+		if (theyHaveNewer or (sent == 0 and not IAmTrusted() and HasReading(newer))) and not payload.rep then
+			SendSummary(sender, true)
+		end
 		local ms = GK.ClockMs() - started
 		s.stats.lastRoundMs = ms
 		if ms > s.stats.slowestRoundMs then s.stats.slowestRoundMs = ms end
-		if GK.Diagnostics and GK.Diagnostics.Note then GK.Diagnostics.Note("sync.summary", ms) end
+		if GK.Diagnostics and GK.Diagnostics.Note then GK.Diagnostics.Note(op .. ".summary", ms) end
 		return true
 	end)
 
 	-- D: records, taken only from the trusted ranks.
-	s.ep.Subscribe("D", function(payload, sender, _, member)
+	s.ep.Subscribe(kinds.delta, function(payload, sender, _, member)
 		if not SameGuild(payload) then return false, "wrong-guild" end
 		if not RightProtocol(payload) or type(payload.r) ~= "table" then return false, "malformed" end
 		if not Trusted(member) then return false, "untrusted-rank" end
 		local started = GK.ClockMs()
 		local taken = 0
 		local want = {}
-		for _, wire in ipairs(payload.r) do
-			local result = o.store.Merge(wire)
-			-- a reason left out for the guild channel: a trusted peer asks the sender for it
-			if type(wire) == "table" and wire.q and IAmTrusted() and (result == "taken" or result == "same") then
-				local kept
-				for _, rec in ipairs(o.store.All()) do if rec.key == wire.k then kept = rec break end end
-				if kept and not kept.reason then want[#want + 1] = kept.key end
-			end
-			if result == "taken" then
-				taken = taken + 1
-			elseif result == "malformed" then
-				s.stats.malformed = s.stats.malformed + 1
-				s.ep.Drop("malformed")
-			elseif result == "older" then
-				s.stats.older = s.stats.older + 1
+		local function Take()
+			for _, wire in ipairs(payload.r) do
+				local result = o.store.Merge(wire)
+				-- a reason left out for the guild channel: a trusted peer asks the sender for it
+				if type(wire) == "table" and wire.q and IAmTrusted() and (result == "taken" or result == "same") then
+					local kept
+					for _, rec in ipairs(o.store.All()) do if rec.key == wire.k then kept = rec break end end
+					if kept and not kept.reason then want[#want + 1] = kept.key end
+				end
+				if result == "taken" then
+					taken = taken + 1
+				elseif result == "malformed" then
+					s.stats.malformed = s.stats.malformed + 1
+					s.ep.Drop("malformed")
+				elseif result == "older" then
+					s.stats.older = s.stats.older + 1
+				end
 			end
 		end
+		if o.store.Batch then o.store.Batch(Take) else Take() end
 		s.stats.merged = s.stats.merged + taken
 		if #want > 0 then SendSummary(sender, true, want) end
-		if GK.Diagnostics and GK.Diagnostics.Note then GK.Diagnostics.Note("sync.delta", GK.ClockMs() - started) end
+		if GK.Diagnostics and GK.Diagnostics.Note then GK.Diagnostics.Note(op .. ".delta", GK.ClockMs() - started) end
 		return true
 	end)
 
@@ -331,9 +397,12 @@ function Sync.New(o)
 	--- for that, above); the caller then sends a HELLO, so anyone who missed it catches up.
 	function s.Changed(rec)
 		if not rec then return 0 end
-		local sent = SendDelta({ rec }, "GUILD", nil, false)
+		-- one record, or a list of them (a batch: Departures.Batch hands a whole log read over at once)
+		local list = rec.key and { rec } or rec
+		if #list == 0 then return 0 end
+		local sent = SendDelta(list, "GUILD", nil, false)
 		local group = o.group and o.group()
-		if group then sent = sent + SendDelta({ rec }, group, nil, false) end
+		if group then sent = sent + SendDelta(list, group, nil, false) end
 		return sent
 	end
 

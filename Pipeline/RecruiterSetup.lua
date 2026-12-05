@@ -22,7 +22,9 @@ local function Copy(v) return GK.Schema.Copy(v) end
 -- Who is looked for: the search settings a person chooses, not what the search has learned.
 local SCAN_KEYS = { "minLevel", "maxLevel", "unguildedOnly", "bandMode", "bandPattern", "manualBands", "order" }
 -- Who may be whispered again.
-local LEDGER_KEYS = { "recontactEnabled", "recontactDays", "presenceAware" }
+local LEDGER_KEYS = { "recontactEnabled", "recontactDays", "presenceAware",
+	-- the removal block and the departure cooldown (2026-12-04): a helper keeps the guild lead's rule
+	"kickBlock", "kickBlockDays", "quitCooldownDays" }
 -- The message pools, kept whole, with the flags that stop the shipped lines being seeded over them.
 local POOLS = {
 	{ key = "templates", seeded = "templatesSeeded" },

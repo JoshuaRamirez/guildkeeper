@@ -286,6 +286,14 @@ function Actions.InviteNamed(input)
 		return false, format(L["INVITE_ALREADY"], name)
 	end
 
+	-- Removed from the guild (2026-12-04): typing the name is not enough; clearing it is the way back.
+	-- (called on its own line: "X and f()" keeps only f's first value, and the record is the second)
+	local why, rec
+	if GK.Departures then why, rec = GK.Departures.Blocks(name, nil, nil, "invite") end
+	if why == "kicked" and rec then
+		return false, format(L["DEPART_REFUSED"], rec.name, rec.at and date("%Y-%m-%d", rec.at) or "?", rec.name)
+	end
+
 	local fullName = GK.TargetName(name, realm)
 	if GK.IsForever and GK.IsForever() then
 		Actions.NoteInviteAttempt()
@@ -916,6 +924,15 @@ function Actions.Plan(candidate)
 			or (nameKey and nameKey ~= key and GK.Observer.IsGuildMember(nameKey)))
 	if (entry and entry.joined) or member then
 		return { skip = true, reason = "already-in-guild" }
+	end
+
+	-- Removed from the guild (2026-12-04, Data/Departures.lua): no whisper and no invite, from any source,
+	-- a forced invite included -- the way back is clearing them (/gkeeper kicked clear <name>), which is the
+	-- officer's explicit say-so. Quiet: the row says [KICKED], nothing is printed. Someone who LEFT is
+	-- governed by eligibility below: not approached cold, still answered and invited when they ask. A
+	-- welcome is not recruiting (they are in the guild again; Process greets them before any plan).
+	if candidate.source ~= "welcome" and GK.Departures and GK.Departures.Blocks(candidate.name) == "kicked" then
+		return { skip = true, reason = "kicked" }
 	end
 
 	-- Held to the level bands (chat and Guild Finder only). Checked here as

@@ -527,11 +527,19 @@ function GK.InviteCommandText(target)
 	return GK.SlashCommandText("GUILD_INVITE", "/ginvite") .. " " .. tostring(target or "")
 end
 
---- The wall clock in seconds: the client's time(). Roster decisions and the
---- member pages read "now" here and nowhere else, so a test can fix the
---- moment by replacing GK.Now (since 2.8.5; before, a fixture pinned to a
---- date failed once the real clock passed it).
+--- The wall clock in seconds: the realm server's time (GetServerTime) when the client has it, else the
+--- client's time(). Roster decisions, the member pages and the courier sync's clock (Core/Clock.lua) read
+--- "now" here and nowhere else, so a test can fix the moment by replacing GK.Now (since 2.8.5; before, a
+--- fixture pinned to a date failed once the real clock passed it). The server's clock since 3.2.0: every
+--- guildmate reads the same one, so a player whose own computer's clock is wrong by an hour no longer
+--- writes records an hour in the future or the past (docs/design/2026-12-04-wow-core-p2p-courier-sync.md).
+--- Before login, or in a headless run, GetServerTime is missing or answers 0 and time() is used.
 function GK.Now()
+	-- read straight from the client, not through a binding: a client without it is not "out of date" (a headless
+	-- run, or a moment before login), it only means the client's own clock
+	local server = rawget(_G, "GetServerTime")
+	local t = type(server) == "function" and server() or nil
+	if type(t) == "number" and t > 0 then return t end
 	return time()
 end
 

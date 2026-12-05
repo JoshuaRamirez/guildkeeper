@@ -12,12 +12,12 @@ local Contribution = GK.NewModule("RosterSettings", "roster")
 local contributed = false
 
 local MINIMAP_ACTIONS = {
+	{ capability = "kick",    countKey = "kick",    label = "OPT_SECTION_REMOVE" },
 	{ capability = "promote", countKey = "promote", label = "OPT_SECTION_PROMOTE" },
 	{ capability = "demote",  countKey = "demote",  label = "OPT_SECTION_DEMOTE" },
-	{ capability = "kick",    countKey = "kick",    label = "OPT_SECTION_REMOVE" },
 }
 
---- A Promote / Demote / Remove shortcut's label, shown only while someone is ready for it (2026-11-30): with
+--- A Remove / Promote / Demote shortcut's label, shown only while someone is ready for it (2026-11-30): with
 --- nobody ready it is "" and the menu leaves it out, since it would only open the same Roster window as the
 --- Roster entry above it.
 local function CountMenuLabel(labelKey, countKey)
@@ -90,9 +90,9 @@ function Contribution:OnInit()
 			if setting then Settings.CreateCheckbox(category, setting, L[tip]) end
 		end
 		-- only the switches of the actions switched on here (GuildKeeper_Kicker / _Promoter / _GM)
+		if GK.IsActive("kick") then Switch("roster.kickEnabled", "OPT_KICK_ENABLED", "OPT_KICK_ENABLED_TIP") end
 		if GK.IsActive("promote") then Switch("roster.promoteEnabled", "OPT_PROMOTE_ENABLED", "OPT_PROMOTE_ENABLED_TIP") end
 		if GK.IsActive("demote") then Switch("roster.demoteEnabled", "OPT_DEMOTE_ENABLED", "OPT_DEMOTE_ENABLED_TIP") end
-		if GK.IsActive("kick") then Switch("roster.kickEnabled", "OPT_KICK_ENABLED", "OPT_KICK_ENABLED_TIP") end
 
 		BindChoice(category, "ui.rosterButton", L["OPT_ROSTER_BUTTON"], L["OPT_ROSTER_BUTTON_TIP"], "OPT_ROSTER_BUTTON", {
 			after = function()
@@ -145,7 +145,7 @@ function Contribution:OnInit()
 	-- words of the actions switched on here only.
 	if Panel.AddOverview then
 		local commands = { "roster", "standings", "rules" }
-		for _, pair in ipairs({ { "promote", "promoter" }, { "demote", "demoter" }, { "kick", "remover" } }) do
+		for _, pair in ipairs({ { "kick", "remover" }, { "promote", "promoter" }, { "demote", "demoter" } }) do
 			if GK.IsActive(pair[1]) then commands[#commands + 1] = pair[2] end
 		end
 		Panel.AddOverview({ order = 20, title = "OVERVIEW_ROSTER_TITLE", body = "OVERVIEW_ROSTER_BODY",
@@ -174,9 +174,9 @@ end
 -- Each action's Minimap shortcut is gated by its own capability (2026-11-29):
 -- GuildKeeper_Kicker adds Remove, GuildKeeper_Promoter adds Promote & Demote, GuildKeeper_GM adds all three.
 for _, item in ipairs({
-	{ capability = "promote", key = "promote", countKey = "promote", label = "OPT_SECTION_PROMOTE", order = 51 },
-	{ capability = "demote",  key = "demote",  countKey = "demote",  label = "OPT_SECTION_DEMOTE",  order = 52 },
-	{ capability = "kick",    key = "remove",  countKey = "kick",    label = "OPT_SECTION_REMOVE",  order = 53 },
+	{ capability = "kick",    key = "remove",  countKey = "kick",    label = "OPT_SECTION_REMOVE",  order = 51 },
+	{ capability = "promote", key = "promote", countKey = "promote", label = "OPT_SECTION_PROMOTE", order = 52 },
+	{ capability = "demote",  key = "demote",  countKey = "demote",  label = "OPT_SECTION_DEMOTE",  order = 53 },
 }) do
 	local Menu = GK.NewModule("RosterMenu_" .. item.key, item.capability)
 	function Menu:OnInit()

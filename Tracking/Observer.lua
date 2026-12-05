@@ -1323,9 +1323,17 @@ local function OnRosterUpdate()
 		-- The first moment both halves of "is this lead still open" can be
 		-- answered: the ledger has been loaded since ADDON_LOADED, and only
 		-- now is there a roster to rule out the people who joined meanwhile.
+		-- The saved queue first (2026-12-02, Pipeline/Queue.lua): a reply then
+		-- promotes its own row rather than adding a second one.
+		Observer.RestoreQueue()
 		Observer.RestoreReplies()
 		return
 	end
+	-- The guild's name can arrive after its first roster (a login quirk): the
+	-- saved queue and the waiting replies are asked for again until they have
+	-- been put back. Free once they have.
+	Observer.RestoreQueue()
+	Observer.RestoreReplies()
 
 	local now = time()
 
@@ -1382,6 +1390,9 @@ local function OnRosterUpdate()
 						name = entry.name,
 						realm = entry.realm,
 						fullName = GK.TargetName(entry.name, entry.realm) or entry.name,
+						-- The roster's own string: the census path's key for the same person (2026-12-02), so the
+						-- Welcomer greets them once, by whichever path reached them first.
+						rosterName = name,
 						level = entry.level,
 						source = "welcome",
 					})
@@ -1420,17 +1431,29 @@ Observer.OnRosterUpdate = OnRosterUpdate
 -- ---------------------------------------------------------------------------
 -- Restoring waiting replies (2.4.12)
 -- ---------------------------------------------------------------------------
--- The queue is not saved, on purpose: a cold /who hit from yesterday is stale.
--- A reply is not. Somebody who whispered back and has not been answered is
+-- The queue was not saved before 2026-12-02, on purpose: a cold /who hit from
+-- yesterday is stale. A reply is not. Somebody who whispered back and has not been answered is
 -- still waiting whether or not the UI was reloaded, and the player was being
 -- told to /reload to clear WIM's slowdown (Forever/Guides/AddonDevelopment.md
 -- §1k), so every reload deleted every open [QUESTION] and [ACCEPTED] row (§1m).
 --
--- So ONLY reply leads come back, from the ledger, each as the row it was, and
--- only inside `pipeline.restoreReplyHours`. Nothing else in the queue is
--- restored.
+-- So reply leads come back, from the ledger, each as the row it was, and
+-- only inside `pipeline.restoreReplyHours`. The rest of the queue has its own
+-- save since 2026-12-02 (Pipeline/Queue.lua, Queue.Restore, run just before this),
+-- which never carries a reply row.
 
 local restoredThisSession = false
+
+--- The saved queue put back (2026-12-02, Pipeline/Queue.lua), guarded: a fault
+--- in it must not cost the session its waiting replies.
+function Observer.RestoreQueue()
+	local ok, restored = pcall(GK.Queue.Restore)
+	if not ok then
+		GK.Debug("saved queue: %s", tostring(restored))
+	elseif restored > 0 and GK.Controller then
+		GK.Controller.Notify()
+	end
+end
 
 --- Whether a ledger entry belongs to somebody on the roster read this session.
 local function OnRoster(key, entry)
@@ -1503,11 +1526,13 @@ end
 --- @return number restored
 function Observer.RestoreReplies(now)
 	if restoredThisSession then return 0 end
-	restoredThisSession = true
 
+	-- No guild name yet (it can come after the first roster): asked again at
+	-- the next roster rather than given up for the session (2026-12-02).
 	local guildKey = GK.Ledger.GuildKey()
 	local bucket = guildKey and GK.Ledger.Bucket(guildKey)
 	if not bucket then return 0 end
+	restoredThisSession = true
 
 	now = now or time()
 	local enabled = GK.Config.Get("pipeline.restoreReplies")

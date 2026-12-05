@@ -252,6 +252,20 @@ local function BuildLedger(category)
 		L["OPT_PRESENCE"], L["OPT_PRESENCE_TIP"])
 	if presence then Settings.CreateCheckbox(category, presence, L["OPT_PRESENCE_TIP"]) end
 
+	-- Removed and departed people (2026-12-04, Data/Departures.lua): the switch, how long a removal keeps
+	-- someone out (0 for good), and the wait after someone leaves (0 off). The list is its own page.
+	local kickBlock = Check(category, "ledger.kickBlock", "OPT_KICK_BLOCK")
+	DependsOn(Slider(category, "ledger.kickBlockDays", "OPT_KICK_BLOCK_DAYS", 0, 365, 5, function(value)
+		if value == 0 then return L["EXEMPT_PERMANENT"] end
+		if value == 1 then return L["OPT_ONE_DAY"] end
+		return format(L["OPT_DAYS"], value)
+	end), kickBlock, { "ledger.kickBlock" })
+	Slider(category, "ledger.quitCooldownDays", "OPT_QUIT_COOLDOWN", 0, 365, 5, function(value)
+		if value == 0 then return L["OPT_COOLDOWN_OFF"] end
+		if value == 1 then return L["OPT_ONE_DAY"] end
+		return format(L["OPT_DAYS"], value)
+	end)
+
 	-- §7.3 asked for a configurable cap with a warning attached. The warning
 	-- is the tooltip: past this many people the oldest entries shed their
 	-- detail, and past the hard cap they are forgotten entirely -- which means
@@ -441,7 +455,7 @@ local function AddCoreOverview()
 	if coreOverview then return end
 	coreOverview = true
 	Panel.AddOverview({ order = 100, title = "OVERVIEW_CORE_TITLE", body = "OVERVIEW_CORE_BODY",
-		commands = { "config", "watch", "share", "diag" } })
+		commands = { "config", "watch", "kicked", "share", "diag" } })
 end
 
 --- The paragraphs under `folder`'s entry (GuildKeeper's when nil), in order, each with only the commands offered
@@ -756,6 +770,9 @@ end
 -- added by GuildKeeper/UI/KeeperCommands.lua, in the same slots.
 local PAGES = {
 	{ key = "watch",     label = "OPT_SECTION_WATCH",     module = "WatchListFrame", order = 100 },
+	-- only where recruiting or the roster is on (2026-12-04): the core alone keeps its two pages
+	{ key = "departed",  label = "OPT_SECTION_DEPARTED",  module = "DeparturesFrame", order = 101,
+		wanted = function() return GK.DepartureSync ~= nil and GK.DepartureSync.Wanted() end },
 }
 
 --- Pages a part builds itself, as a function returning { key, label, page } records (Recruiting's message
@@ -879,7 +896,7 @@ local function BuildPages(Into)
 		return a.key < b.key
 	end)
 	for _, page in ipairs(ordered) do
-		local module = GK[page.module]
+		local module = (page.wanted == nil or page.wanted()) and GK[page.module] or nil
 		local content = module and module.Page and module.Page()
 		if content then RegisterPage(Into(page), page.key, L[page.label], content, page.aliases) end
 	end

@@ -47,7 +47,7 @@ local scrollToExpanded = false
 local syncingSlider = false
 local refreshHandler = nil
 
-local ACTIONS = { "promote", "demote", "kick" }
+local ACTIONS = { "kick", "promote", "demote" }
 local ACTION_LABEL_KEYS = { promote = "OPT_SECTION_PROMOTE", demote = "OPT_SECTION_DEMOTE", kick = "OPT_SECTION_REMOVE" }
 local ACTION_OPEN_KEYS = { promote = "STANDINGS_BTN_OPEN_PROMOTE", demote = "STANDINGS_BTN_OPEN_DEMOTE", kick = "STANDINGS_BTN_OPEN_REMOVE" }
 local ACTION_MODULES = { promote = "PromoteFrame", demote = "DemoteFrame", kick = "RemoveFrame" }

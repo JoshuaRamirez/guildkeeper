@@ -81,7 +81,7 @@ member as "in the guild at least since today".
 facts, the watch list, the settings panel, setup strings, recruiting, the roster rules and standings, the Remove,
 Promote and Demote pages, and the chat recorder. Each feature is **off until a plugin switches it on**:
 `GuildKeeper_Recruiter` (recruiting), `GuildKeeper_Welcomer` (greeting the people who join and the Welcomes page;
-with Recruiter it greets the people GuildKeeper recruited, without it everyone who joins), `GuildKeeper_Kicker` (the Remove page), `GuildKeeper_Promoter` (the Promote and
+everyone who joins, whoever invited them; with Recruiter its recruits are greeted once, through Recruiter), `GuildKeeper_Kicker` (the Remove page), `GuildKeeper_Promoter` (the Promote and
 Demote pages; Kicker and Promoter both bring Roster Rules and Standings, once) and `GuildKeeper_Chat` (the chat
 recorder, in its own saved file). The guild lead's own `GuildKeeper_GM` (the gold ledger, the message of the day, the
 Discord claims, the guild's lines, his kick exceptions) switches on every feature but chat, so on his characters
@@ -192,6 +192,8 @@ and its Info button becomes **Flyer**, a one-whisper "take my flyer anyway" you 
 | `/gkeeper motd [now]` | open the guild message of the day page; `now` sets today's message |
 | `/gkeeper demoter` (also `/demoter`, `/gdm`) | open the Roster window on Demote: pick members, demote each one rank per press (was GuildDemote) |
 | `/gkeeper watch [First Last]` | open the Watch list page, or put someone on it: people removed for cause, never queued, whispered or invited, and warned about when they turn up (2.5.19) |
+| `/gkeeper sync [status]` | open the Sync page: which data syncs with guildmates and which settings you push to lower ranks or take from higher ranks, one checkbox each; `status` prints the courier sync's counts (3.2.0) |
+| `/gkeeper kicked [clear\|add First Last]` | open the Removed & Left page (or list it): people removed from the guild, never recruited again, and people who left, not approached for 90 days, all kept out quietly; `clear` lets recruiting approach one again, `add` keeps one out by hand (2026-12-04) |
 | `/gkeeper promoter` | open the Roster window on Promote: pick members, promote each one rank with one press; "Tick the due" picks who your promote rules propose |
 | `/gkeeper remover` | open the Roster window on Remove: pick members, remove each with one press; "Tick the inactive" picks who the inactive check proposes; the Kick list row marks people by hand (a name, or the ticked rows) and "Tick the marked" picks them (2.12.0) |
 | `/gkeeper gold` (also `/gold`, `/goldledger`) | open the gold ledger for the guild bank tab (was GoldLedger) |

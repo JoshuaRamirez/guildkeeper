@@ -67,6 +67,40 @@ function Slash.Run(name, rest)
 	return false
 end
 
+--- "/gkeeper kicked [clear|add] [First Last]" (2026-12-04, Data/Departures.lua; the word is registered by
+--- UI/DeparturesFrame.lua): no argument lists the removed and departed (or opens their page), "clear" lets
+--- recruiting approach one again, "add" keeps one out by hand. Returns "list", "cleared", "blocked", or nil.
+function Slash.Kicked(rest)
+	local D = GK.Departures
+	rest = (rest or ""):gsub("^%s+", ""):gsub("%s+$", "")
+	local verb, name = rest:match("^(%S+)%s*(.*)$")
+	verb = verb and verb:lower() or ""
+	if verb == "" then
+		if GK.DeparturesFrame and GK.DeparturesFrame.Show() then return "list" end
+		local kicks, quits = D.KickedList(), D.QuitList()
+		GK.Print(format(L["DEPART_HEADER"], #kicks, #quits))
+		for _, line in ipairs(GK.DeparturesFrame.Lines()) do GK.Print("  " .. line) end
+		return "list"
+	end
+	if verb ~= "clear" and verb ~= "add" or (name or "") == "" then
+		GK.Warn(L["DEPART_USAGE"])
+		return nil
+	end
+	if verb == "clear" then
+		local ok, what = D.Clear(name)
+		if not ok then GK.Warn(what) return nil end
+		local word = what == "kick" and "DEPART_CLEARED_KICK" or what == "quit" and "DEPART_CLEARED_QUIT"
+			or "DEPART_CLEARED_BOTH"
+		GK.Print(format(L[word], D.Display(name)))
+		return "cleared"
+	end
+	local result, why = D.Block(name)
+	if result == "added" then GK.Print(format(L["DEPART_BLOCKED"], D.Display(name))) return "blocked" end
+	if result == "same" then GK.Print(format(L["DEPART_ALREADY"], D.Display(name))) return "blocked" end
+	GK.Warn(why == "noguild" and L["DEPART_NO_GUILD"] or L["DEPART_NEED_NAME"])
+	return nil
+end
+
 Register("", L["CMD_HELP_TOGGLE"], function()
 	GK.Settings.Open()
 end)

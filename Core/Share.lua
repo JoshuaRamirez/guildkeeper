@@ -17,7 +17,7 @@ select(2, ...).Loaded[#select(2, ...).Loaded + 1] = "Core/Share.lua" -- stamp
 -- WHAT A SETUP CARRIES. Only what the role needs: the part that owns a role says what it collects. Every
 -- setup also carries the watch list, names and character ids only (no reason, no evidence, no Discord
 -- names), so a helper never contacts anyone he removed for cause; re-importing refreshes it, removals
--- included. His ledger, census, chat, gold and notes never leave his GuildKeeper.
+-- included. And (2026-12-04) the guild's removals (Data/Departures.lua): name, when, by whom, cleared. His ledger, census, chat, gold and notes never leave his GuildKeeper.
 --
 -- WHAT IS REFUSED, in words: a string that is not one of these, one from a newer GuildKeeper, a damaged
 -- one, one for another guild, one for a part that is not installed, and a setup pasted into a GuildKeeper
@@ -355,6 +355,9 @@ function Share.Export(key)
 	local text = Share.Pack(key, {
 		format = Share.FORMAT, guild = guild, from = Me(), at = GK.Now(), addon = GK.version,
 		role = data, watch = Share.WatchSection(db),
+		-- the removals (2026-12-04, Data/Departures.lua): names, when, version, cleared -- so a helper whose
+		-- ledger is empty never asks anyone back whom the guild removed
+		kicked = GK.Departures and GK.Departures.ShareSection(guild) or nil,
 	})
 	if not text then return nil, L["SHARE_COLLECT_FAILED"]:format("?") end
 	return text
@@ -397,6 +400,11 @@ function Share.Import(text)
 	for _, line in ipairs(type(lines) == "table" and lines or {}) do out[#out + 1] = line end
 	local changed, listed = Share.TakeWatch(payload.watch)
 	out[#out + 1] = format(L["SHARE_WATCH_TAKEN"], listed, changed)
+	-- a setup from before 2026-12-04 has no removals: nothing is said about them
+	if type(payload.kicked) == "table" and GK.Departures then
+		local kickChanged, kickBlocked = GK.Departures.TakeShare(payload.kicked, guild)
+		out[#out + 1] = format(L["SHARE_KICKED_TAKEN"], kickBlocked, kickChanged)
+	end
 	-- the permission check: the rights the role's work takes, said plainly when this rank lacks one
 	local rights = Share.Rights()
 	for _, need in ipairs(role.needs or {}) do
