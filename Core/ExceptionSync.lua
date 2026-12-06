@@ -24,6 +24,18 @@ select(2, ...).Loaded[#select(2, ...).Loaded + 1] = "Core/ExceptionSync.lua" -- 
 --
 -- WHEN. A HELLO at login (after the roster has come in), at most every two minutes on a guild roster change, every
 -- fifteen minutes, and at once after a change made here (with the change itself sent to the guild as a DELTA).
+--
+-- A PAIR THAT CANNOT CONVERGE IS ANSWERED ONCE (2026-12-05 review). A guildmate below the trusted ranks may write a
+-- record of their own (a clear on the Removed & Left page, /gkeeper kicked, a Kicker press settled): it is newer, so
+-- no officer takes it, and they can never send it, so the two hashes differ for good. Answering every HELLO from such
+-- a pair with the whole summary cost 12 summary parts and 213 addon messages a round (200 records, 2 officers, 1
+-- helper), for ever. So where either side is untrusted, each peer remembers the two hashes it last answered at
+-- (theirs, mine) and answers again only when one of them moves (or after ANSWERED_FOR, in case a whisper was lost);
+-- and nobody whispers an untrusted peer a summary back for records it holds newer, since nothing it sent would be
+-- taken. Two trusted peers always converge, so between them nothing changes.
+-- Why the helper's own record still counts in the hash it advertises: leaving it out would make its summary lack
+-- that key, every officer would send the guild's copy, and the helper would refuse it as older -- the same loop, one
+-- message later. The hash says what the helper holds; the memo stops the guild paying for it more than once.
 
 local _, GK = ...
 
@@ -36,6 +48,7 @@ Sync.HELLO_ON_GROUP_GAP = 60
 Sync.LOGIN_DELAY = 8
 Sync.SUMMARY_GAP = 20          -- seconds before answering the same peer's HELLO with a summary again
 Sync.SUMMARY_PARTS_MAX = 32    -- a summary split into more parts than this is refused (about 4,000 records)
+Sync.ANSWERED_FOR = 4 * 60 * 60 -- seconds a pair with an untrusted side is not answered again while neither hash moves
 Sync.DEFAULT_TRUST_RANK = 1
 
 -- ---------------------------------------------------------------------------
@@ -137,6 +150,7 @@ function Sync.New(o)
 		summaryParts = {},   -- senderKey -> { id, parts, got, m, want, rep, at }
 		capOffset = 0,       -- where the next capped summary's window starts
 		lastRoundFrom = {},  -- senderKey -> when an untrusted peer's summary was last answered
+		answered = {},       -- senderKey -> { theirs, mine, at }: the hashes a HELLO across the trust line was answered at
 	}
 	local clock = o.ep.clock
 
@@ -274,10 +288,20 @@ function Sync.New(o)
 		s.stats.hellosHeard = s.stats.hellosHeard + 1
 		local _, hash = o.store.Digest()
 		if payload.h == hash then return true end
-		if not (IAmTrusted() or Trusted(member)) then return true end
+		local trusted = Trusted(member)
+		if not (IAmTrusted() or trusted) then return true end
 		local key = GK.Net.NameKey(sender)
 		local last = s.lastSummaryTo[key]
 		if last and clock() - last < Sync.SUMMARY_GAP then return true end
+		-- across the trust line, the same two hashes are answered once: an untrusted side's own record keeps them apart
+		-- for good, and answering it again changes nothing (see A PAIR THAT CANNOT CONVERGE, above)
+		if not (IAmTrusted() and trusted) then
+			local memo = s.answered[key]
+			if memo and memo.theirs == payload.h and memo.mine == hash and clock() - memo.at < Sync.ANSWERED_FOR then
+				return true
+			end
+			s.answered[key] = { theirs = payload.h, mine = hash, at = clock() }
+		end
 		s.lastSummaryTo[key] = clock()
 		SendSummary(sender, false)
 		return true
@@ -347,9 +371,12 @@ function Sync.New(o)
 			end
 		end
 		local sent = SendDelta(newer, "WHISPER", sender, Trusted(member))
-		-- my summary back when they hold something newer; and when I hold something newer I may not send (I am not
-		-- trusted), so a trusted peer sees it and can send its copy over a reading of mine that yields (o.yieldingBy)
-		if (theyHaveNewer or (sent == 0 and not IAmTrusted() and HasReading(newer))) and not payload.rep then
+		-- my summary back when they hold something newer -- only to a trusted peer: an untrusted one's records would
+		-- never be taken, so asking for them is a whole summary for nothing, every round (2026-12-05 review); and when
+		-- I hold something newer I may not send (I am not trusted), so a trusted peer sees it and can send its copy over
+		-- a reading of mine that yields (o.yieldingBy)
+		if ((theyHaveNewer and Trusted(member)) or (sent == 0 and not IAmTrusted() and HasReading(newer)))
+			and not payload.rep then
 			SendSummary(sender, true)
 		end
 		local ms = GK.ClockMs() - started

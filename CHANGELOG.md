@@ -117,6 +117,12 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
 
 ### Fixed
 
+- **A pushed Roster, Kicker or Promoter setup no longer upsets a guild member still on Core 0.2.0**: 0.2.0 switched
+  helper mode on for any of them it took (an officer then could not take a helper's results, and a pasted setup was no
+  longer refused), and read a Roster push, which carries no kick, promote or demote lists and no kick exceptions, as
+  empty lists, clearing a helper's lists and exceptions. These three setups are now pushed under names 0.2.0 does not
+  take, so **members on 0.2.0 get no Roster, Kicker or Promoter pushes until they update**. A push from an officer
+  still on 0.2.0 is taken as before, without its lists. The Recruiter and Welcomer setups are pushed as before.
 - **No error when the game hides a chat line or a roster name (Patch 12.0 secret values)**: in an instance, the game can
   hand addons a guild-chat line or a whisper echo they may not read. The welcome's "someone already greeted them" watch
   and the follow-up's echo watch compared such a line and raised an error; they now skip it. A roster name the game hides

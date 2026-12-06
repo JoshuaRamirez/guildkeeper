@@ -689,7 +689,9 @@ end
 local function Claim(key)
 	if claims[key] then return false end
 	mine[key] = true
-	if netOn then pcall(GK.Net.Send, Welcome.CLAIM_KIND, { n = key }, "GUILD") end
+	-- ahead of any sync traffic queued here (Core/Net.lua URGENT): a claim stuck behind a catch-up would land after the
+	-- other officer's welcome delay, and the new member would be greeted twice (2026-12-05 review)
+	if netOn then pcall(GK.Net.Send, Welcome.CLAIM_KIND, { n = key }, "GUILD", nil, GK.Net.PRIORITY.URGENT) end
 	return true
 end
 

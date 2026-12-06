@@ -18,6 +18,9 @@ select(2, ...).Loaded[#select(2, ...).Loaded + 1] = "Core/SyncCatalog.lua" -- st
 --              is refused as forged, and a relay is believed by the rank rule, as for "trusted"
 --   available  optional fn() -> whether the addon's part is on now (when not, the topic is only carried)
 --   horizon    optional seconds a removal is remembered (Courier.HORIZON)
+--   since      optional fn(key, value) -> when the data itself last changed (seconds), where it keeps that: a record
+--              the courier first sees then (an officer upgrading later) is stamped at that time, not at the scan,
+--              so an old copy never beats a removal or an edit made since
 -- It is synced from then on: the courier scans the snapshot (at login, every ten minutes, after any change the bus
 -- hears and after Sync.Touch(id)), stamps what changed, and writes in what guildmates changed.
 --
@@ -148,17 +151,45 @@ Sync.CORE_FEATURES = {
 	{ "gk.motd", "SYNC_F_MOTD", "guild", Prefixed("motd.", { "enabled", "order", "lines", "discord" }) },
 }
 
---- The setup roles (Core/Share.lua: the recruiter's message pools, the welcomer's, the roster's rules and lists) as
---- whole-setup features, applied by the same code a pasted setup string is.
+--- What a setup string carries that a PUSH never does: the roster roles' lists of names (his kick list, from his
+--- kick marks, and who to promote and demote) and the kick exceptions. A push goes to every rank and its record to
+--- every guildmate who carries the settings, while those are officers' and private (design 4.4): the marks sync as
+--- gk.marks, the exceptions by their own sync. A setup string handed to one helper still carries them.
+Sync.SETUP_PRIVATE = { "lists", "exceptions", "exceptionsUntil" }
+
+local function Settings(data)
+	if type(data) ~= "table" then return data end
+	local out = {}
+	for k, v in pairs(data) do out[k] = v end
+	for _, k in ipairs(Sync.SETUP_PRIVATE) do out[k] = nil end
+	return out
+end
+
+--- The name a role's setup is pushed under: "setup" (the recruiter's and the welcomer's), or a name a GuildKeeper of
+--- Core 0.2.0 does not apply for the roster, kicker and promoter setups (2026-12-05 review). 0.2.0 takes those three
+--- through Helper.SetLists, which switches helper mode on whatever they carry, so an officer with Take ticked could
+--- no longer take a helper's results and a pasted setup would no longer be refused there; and it takes the combined
+--- Roster one WITHOUT merging, so a push with no lists would clear that member's lists and kick exceptions. Under
+--- these names they are ignored there instead: members on 0.2.0 get none of these pushes until they update. Both
+--- names are taken here, the old one from an officer still on 0.2.0 (its lists dropped all the same).
+Sync.SETUP_LEAF = { roster = "rosterSetup", kicker = "kickerSetup", promoter = "promoterSetup" }
+
+--- The setup roles (Core/Share.lua: the recruiter's message pools, the welcomer's, the roster's rules) as
+--- whole-setup features, applied by the same code a pasted setup string is, without the private lists.
 local function RoleFeature(role)
+	local leaf = Sync.SETUP_LEAF[role.key] or "setup"
 	return {
 		id = "gk.setup." .. role.key, addon = "GuildKeeper", title = role.title, group = "setup",
-		collect = function() return { setup = role.collect(GK.db) } end,
+		-- a pin on either name holds against a push under either (a pin made on 0.2.0 is saved under "setup")
+		samePin = leaf ~= "setup" and { setup = true, [leaf] = true } or nil,
+		collect = function() return { [leaf] = Settings(role.collect(GK.db)) } end,
 		apply = function(path, value)
-			if path ~= "setup" or type(value) ~= "table" then return false end
-			local ok = pcall(role.apply, GK.db, value)
-			if ok then GK.Bus.Changed() end
-			return ok
+			if (path ~= "setup" and path ~= leaf) or type(value) ~= "table" then return false end
+			-- a raise goes on to the courier, which then does not mark the push taken (tried again next time).
+			-- The lists are dropped here too: a 3.2.0 pusher's record still carries them.
+			role.apply(GK.db, Settings(value))
+			GK.Bus.Changed()
+			return true
 		end,
 	}
 end
@@ -189,6 +220,12 @@ Sync.WATCH = {
 			end
 		end
 		return out
+	end,
+	-- the list's own rule (Data/WatchList.lua): the newer updatedAt wins. Kept out of the value, since a guildmate's
+	-- copy gets its own updatedAt when written in
+	since = function(id)
+		local e = (WatchStore() or {})[id]
+		return type(e) == "table" and tonumber(e.updatedAt) or nil
 	end,
 	apply = function(id, v)
 		local store = WatchStore()
@@ -251,6 +288,7 @@ Sync.MARKS = {
 		end
 		return out
 	end,
+	since = function(_, v) return type(v) == "table" and tonumber(v.at) or nil end,
 	apply = function(key, v)
 		local marks = GK.Demote.Marks()
 		if not marks then return false end
@@ -395,7 +433,10 @@ function Sync.Stop()
 	generation = generation + 1
 	if onChanged then GK.Bus.Unsubscribe("changed", onChanged) end
 	onChanged = nil
-	if live then for _, kind in ipairs(live.kinds or {}) do GK.Net.Unsubscribe(kind) end end
+	if live then
+		live.Stop()
+		for _, kind in ipairs(live.kinds or {}) do GK.Net.Unsubscribe(kind) end
+	end
 	live = nil
 end
 

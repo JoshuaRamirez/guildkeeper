@@ -120,6 +120,9 @@ function Helper.SetLists(lists, exceptions, merge, exceptionsUntil)
 		end
 	end
 	if GK.Roster and GK.Roster.InvalidateReadyCounts then GK.Roster.InvalidateReadyCounts() end
+	-- the removals the guild lead's exceptions cover are remembered now (their ends set above), so they stay lifted
+	-- after one ends (Data/Departures.lua Excuse)
+	if GK.Departures and GK.Departures.Excuse then GK.Departures.Excuse() end
 end
 
 --- The comparable form of a name: no realm, no case, spaces collapsed.

@@ -363,7 +363,10 @@ Policy.NoteCarriesTag = NoteCarriesTag
 ---
 --- Returns false plus the reason, so a held verdict can say "your rank cannot
 --- do that" instead of presenting a shorter list with no explanation. §11b.
-function Policy.Permits(action, record, context)
+---
+--- `toRank` (optional) is where a rule takes them (round 2, 2026-12-05): a promotion of several steps must end
+--- below you too, or the macro's last presses are refused by the server and the run is still reported done.
+function Policy.Permits(action, record, context, toRank)
 	local mine = context.myRankIndex
 	if not mine then return false, L["ROSTER_NO_SELF_RANK"] end
 
@@ -379,6 +382,7 @@ function Policy.Permits(action, record, context)
 		if not context.canPromote then return false, L["ROSTER_CANNOT_PROMOTE"] end
 		-- The +1. Promoting them one step must still leave them below you.
 		if theirs <= mine + 1 then return false, L["ROSTER_RANK_TOO_HIGH"] end
+		if type(toRank) == "number" and toRank <= mine then return false, L["ROSTER_RANK_TOO_HIGH"] end
 		return true
 	end
 
@@ -731,7 +735,7 @@ function Policy.Evaluate(record, context)
 				end
 
 				local rule = matched[1]
-				local allowed, why = Policy.Permits(action, record, context)
+				local allowed, why = Policy.Permits(action, record, context, rule.toRank)
 				if not allowed then
 					local verdict = Verdict(HOLD, why)
 					verdict.rule = rule
@@ -804,15 +808,26 @@ end
 --- The promotion rule for this member's rank, and why it does not fire:
 --- `{ rule = r, reasons = {...}, uncertain = bool }`, `{ rule = r, due = true }`
 --- when it would, or nil when no promote rule starts at their rank.
+--- EVERY rule starting at their rank is asked, not the first (round 2, 2026-12-05): the pass promotes by whichever
+--- one matches, so a member a second rule promotes was shown "Held" with the first rule's reasons. A due rule wins;
+--- with none due, the first rule's reasons are given, as before.
 function Policy.Promotion(record, context)
+	local first
 	for _, rule in ipairs(context.ruleSets and context.ruleSets[PROMOTE] or {}) do
 		if not rule.ranks or rule.ranks[record.rankIndex or -1] then
 			local reasons, uncertain = Policy.Unmet(rule, record, context)
-			if #reasons == 0 then return { rule = rule, due = true } end
-			return { rule = rule, reasons = reasons, uncertain = uncertain }
+			if #reasons == 0 then
+				-- due by the rule, and in reach: the same gate the pass applies (round 2 review), so the page never
+				-- shows "Due" for someone Tick the due and the pass leave out
+				local allowed, why = Policy.Permits(PROMOTE, record, context, rule.toRank)
+				if allowed then return { rule = rule, due = true } end
+				first = first or { rule = rule, reasons = { why }, uncertain = false, gated = true }
+			else
+				first = first or { rule = rule, reasons = reasons, uncertain = uncertain }
+			end
 		end
 	end
-	return nil
+	return first
 end
 
 --- The promotion's state in words, for the member lists: "Due: Acolyte", or
@@ -866,7 +881,7 @@ function Policy.Trial(rule, guildKey, now)
 		else
 			local matched, reason, uncertain = Policy.Matches(rule, record, context)
 			if matched then
-				local allowed, gate = Policy.Permits(rule.action, record, context)
+				local allowed, gate = Policy.Permits(rule.action, record, context, rule.toRank)
 				if allowed then
 					out.proposed[#out.proposed + 1] = { record = record }
 				else

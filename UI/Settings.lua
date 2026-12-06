@@ -742,7 +742,16 @@ end
 -- Registration
 -- ---------------------------------------------------------------------------
 
+--- True, and said, while in combat: the options window is not opened in a fight (GuildPolls' CANT_OPEN_COMBAT, the
+--- Info editor's own guard). Nothing is called; he types it again after the fight.
+local function RefusedInCombat()
+	if not GK.API.InCombatLockdown() then return false end
+	GK.Warn(L["INFO_EDIT_COMBAT"])
+	return true
+end
+
 function Panel.Open()
+	if RefusedInCombat() then return end
 	local Settings = _G.Settings
 	if Settings and Settings.OpenToCategory and categoryID then
 		Settings.OpenToCategory(categoryID)
@@ -814,6 +823,7 @@ function Panel.OpenTo(key)
 	local api = _G.Settings
 	local id = pageIDs[key]
 	if not api or not api.OpenToCategory or not id then return false end
+	if RefusedInCombat() then return false, "combat" end
 	api.OpenToCategory(id)
 	return true
 end

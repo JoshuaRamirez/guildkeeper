@@ -12,7 +12,8 @@ select(2, ...).Loaded[#select(2, ...).Loaded + 1] = "Core/Courier.lua" -- stamp
 --
 -- A RECORD. { v = value, h = stamp "t.c.w" (Core/Clock.lua), o = the writer's name, r = the writer's rank index when
 -- it wrote, n = how many guildmates relayed it to me, d = 1 when it is a removal (a tombstone), p = true while it is
--- PENDING (relayed by someone who cannot vouch for it, below), x = the hash of the value }. The newer stamp wins.
+-- PENDING (relayed by someone who cannot vouch for it, below), x = the hash of the value; a = written into the addon,
+-- b = stamped back at the data's own change time, u = not (yet) written in, w = waiting for its addon to be able to take it, k = the hash of the addon's own value, kept as no better than this }. The newer stamp wins.
 --
 -- FIVE MESSAGES (Net kinds, one capital letter each; H, S, D and W are the older syncs').
 --   C  HELLO    to the guild: per topic "count:root:floor[:P]", the root hash of the topic's 32 bucket hashes
@@ -64,6 +65,7 @@ Courier.FOLLOW_UP = 60           -- seconds after a catch-up that differed befor
 Courier.FOLLOW_UPS = 4           -- follow-ups to one guildmate about one topic before waiting for the next round
 Courier.SPLIT_AFTER = 2          -- a record asked for this many times by the same guildmate goes in small pages
 Courier.SMALL_PAGE = 200         -- bytes a small page keeps under (one chunk)
+Courier.SETTINGS_TRIES = 2      -- times a session a push whose apply raises is tried before waiting for the next session
 Courier.PEER_FRESH = 1800        -- seconds a guildmate's hello counts toward choosing answerers (and they must be online)
 -- one letter each on the shared GKNet1 prefix; never one another sync uses (ExceptionSync H S D, DepartureSync K J X,
 -- the Welcomer's claims W): Tests/courier.lua holds them apart
@@ -182,6 +184,8 @@ function Courier.New(o)
 		clock = Clock.New({ now = o.now, writer = meKey, state = state.clock }),
 		stats = NewStats(), lastAnswer = {}, lastVerify = {}, followUps = {}, resent = {}, peerTopics = {}, digests = {},
 		pendingBy = {},   -- writer's name key -> { [topic .. "\n" .. key] = true }: asked again when they say hello
+		able = {},        -- topic -> whether its addon could write records in when last asked, this session
+		raised = {},      -- feature .. "#" .. push stamp -> how often its apply raised this session
 	}
 	local stats = c.stats
 	local note = o.note or function(_, _) end
@@ -199,6 +203,18 @@ function Courier.New(o)
 	function c.TakeOn(f) return prefs.take[f] ~= false end
 	--- Whether one setting is pinned here (never overwritten by a push).
 	function c.Pinned(f, path) return prefs.pins[f] ~= nil and prefs.pins[f][path] == true end
+	--- Whether a pushed path of feature `f` (its catalog entry) is pinned: on its own name, or on any name the feature
+	--- says is the same setting (`samePin`, a set: a setup renamed so 0.2.0 ignores it, whose pin was saved under the
+	--- old name; Core/SyncCatalog.lua SETUP_LEAF).
+	local function PinnedPath(f, path)
+		if c.Pinned(f.id, path) then return true end
+		local same = type(f.samePin) == "table" and f.samePin or nil
+		if not (same and same[path]) then return false end
+		for other in pairs(same) do
+			if c.Pinned(f.id, other) then return true end
+		end
+		return false
+	end
 
 	local function MyRank()
 		local m = o.member(o.me)
@@ -443,7 +459,7 @@ function Courier.New(o)
 	--- A HELLO to `channel` (the guild by default; a whisper to `target` asks that guildmate alone, about `only`).
 	--- Returns whether it was queued.
 	function c.Hello(channel, target, only)
-		if not o.guildKey() then return false end
+		if c.stopped or not o.guildKey() then return false end
 		local started = ms()
 		c.Collect()
 		local topics = c.HelloTopics()
@@ -470,10 +486,30 @@ function Courier.New(o)
 			GK.Net.PRIORITY.BULK, id)
 	end
 
+	--- A guildmate holds these records as I do (its digest, a bucket or a key page shows the same version): a record I
+	--- stamped back has left this computer and is the guild's now, so it is never held back below a floor (`b` off).
+	--- `keys` nil: every record of the topic.
+	local function Confirm(st, keys)
+		if keys then
+			for _, key in ipairs(keys) do
+				local rec = st.rep[key]
+				if rec then rec.b = nil end
+			end
+		else
+			for _, rec in pairs(st.rep) do rec.b = nil end
+		end
+	end
+
 	--- A peer's floor heard: when it is past my last convergence, I was away longer than its tombstones live, and
 	--- this round purges what it no longer holds from before it (the rejoin).
-	local function NoteFloor(st, floor)
+	local function NoteFloor(st, floor, id)
 		floor = tonumber(floor) or 0
+		-- the highest floor any guildmate has said: a record I stamped back that is older than it may be the very one
+		-- whose removal was forgotten, so it is held back (HoldBelow), never lifted over the floor
+		if floor > (st.heardFloor or 0) then
+			st.heardFloor = floor
+			if id then c.HoldBelow(id, st) end
+		end
 		-- st.away: when this computer last heard the guild about the topic, before this session
 		if floor > (st.away or 0) and (st.away or 0) > 0 and floor > (st.rejoin or 0) then st.rejoin = floor end
 		-- a guildmate with history whose removals all still stand (none collected since I left): nothing of mine is
@@ -541,10 +577,13 @@ function Courier.New(o)
 					local st = Topic(id, true)
 					if st and private ~= "" and not Spec(id) then st.private = true end
 					if st then
+						-- the same digest as theirs: what I stamped back is the guild's (before the floor can hold it back)
+						local same = Digest(id).root == root
+						if same then Confirm(st) end
 						-- back after longer than their tombstones live: purge what they no longer hold (the rejoin)
-						NoteFloor(st, floor)
+						NoteFloor(st, floor, id)
 						st.heard = o.now()
-						if Digest(id).root == root then
+						if same then
 							st.lastSync, st.rejoin, st.stale = o.now(), nil, nil
 						elseif (payload.w == 1 or Answerer(peerKey, id)) and MayHear(id, member) and not Busy(sender)
 							and MayAnswer(peerKey .. "#" .. id) then
@@ -601,6 +640,7 @@ function Courier.New(o)
 		if n > Courier.FOLLOW_UPS or not after then return end
 		c.followUps[tag] = n
 		after(Courier.FOLLOW_UP, function()
+			if c.stopped then return end   -- the courier stopped meanwhile (Sync.Stop): its timers send nothing
 			if c.ep.online and c.ep.online(sender) == false then return end
 			c.Hello("WHISPER", sender, id)
 		end)
@@ -612,7 +652,11 @@ function Courier.New(o)
 		if not MayHear(id, member) then return Drop("private", id) end
 		local st = Topic(id, true)
 		if not st then return Drop("carry-full", id) end
-		NoteFloor(st, payload.f)
+		local same = Digest(id)
+		for b = 1, Courier.BUCKETS do
+			if payload.b[b] == same.buckets[b] and same.lists[b] then Confirm(st, same.lists[b]) end
+		end
+		NoteFloor(st, payload.f, id)
 		if Busy(sender) then return true end
 		local d = Digest(id)
 		FollowUp(id, sender, payload.b)
@@ -687,7 +731,13 @@ function Courier.New(o)
 		if not st then return Drop("carry-full", id) end
 		local started = ms()
 		payload.b = b
-		NoteFloor(st, payload.f)
+		local same = {}
+		for key, v in pairs(payload.m) do
+			local rec = type(key) == "string" and st.rep[key]
+			if rec and rec.b and v == Courier.Version(rec) then same[#same + 1] = key end
+		end
+		Confirm(st, same)
+		NoteFloor(st, payload.f, id)
 		local newer, theyHaveNewer = CompareKeys(id, st, payload)
 		SendRecords(id, newer, "WHISPER", sender, GK.Net.PRIORITY.BULK)
 		if theyHaveNewer and not payload.rep then SendKeys(id, b, sender, true) end
@@ -725,7 +775,10 @@ function Courier.New(o)
 		local stamp = Clock.Decode(w.h)
 		if not stamp then return false, "malformed" end
 		if not c.clock.Observe(stamp) then return false, "future" end
-		if not st.rep[w.k] and stamp.t < (st.floor or 0) then return false, "beyond-horizon" end
+		-- (a row this computer holds back itself is no ghost to it: a guildmate's copy is taken, so both agree)
+		if not st.rep[w.k] and not (st.held and st.held[w.k]) and stamp.t < (st.floor or 0) then
+			return false, "beyond-horizon"
+		end
 		local originMember = o.member(w.o)
 		-- a topic I only carry: its owners judge its rank rule; a carrier only keeps the writer a guildmate
 		local trust = spec and spec.trust or (w.k:find("@", 1, true) and "authority" or "carry")
@@ -747,14 +800,21 @@ function Courier.New(o)
 	end
 
 	--- Writes a believed record of a data topic into its addon. A refusal leaves it unapplied (`u`), so the next scan
-	--- does not mistake the addon's own value for a removal.
+	--- does not mistake the addon's own value for a removal. A record the addon cannot take yet (not installed, not
+	--- ready, its box off) is also marked waiting (`w`) and written in when it can (WriteWaiting); one the addon's
+	--- apply refused is its answer, and is not asked again.
 	local function ApplyData(id, spec, key, rec)
 		if not (spec and spec.kind ~= "settings" and Local(id) and spec.apply) or rec.p then
+			if not rec.p then
+				c.able[id] = false
+				rec.w = true
+			end
 			rec.u = true
 			return
 		end
 		local ok, took = pcall(spec.apply, key, (not rec.d) and Copy(rec.v) or nil,
 			{ origin = rec.o, rank = rec.r, stamp = rec.h, hops = rec.n })
+		rec.w = nil
 		if ok and took ~= false then
 			rec.a, rec.u = true, nil
 			stats.applied = stats.applied + 1
@@ -804,6 +864,7 @@ function Courier.New(o)
 		end
 		if not rec.d then rec.x = Courier.ValueHash(rec.v) end
 		st.rep[w.k] = rec
+		if st.held then st.held[w.k] = nil end
 		Dirty(id, w.k)
 		if not fromWriter then
 			stats.relays = stats.relays + 1
@@ -891,13 +952,52 @@ function Courier.New(o)
 	-- Scanning: what changed here
 	-- -----------------------------------------------------------------------
 
-	local function Stamp(st, key, v, x)
-		local stamp = c.clock.Tick()
-		local rec = { v = v, h = Clock.Encode(stamp), o = o.me, r = MyRank(), n = 0, x = x }
+	--- Stamps a value as mine. `at`, for a record no scan has seen before, is when the data itself last changed (the
+	--- topic's `since`): an old copy first seen now (an officer upgrading later, holding the list as it was) is stamped
+	--- then, not now, so it never beats a removal or an edit the guild made in between. The clock does not move for
+	--- it: nothing was changed now. Never later than now (a computer clock ahead is no newer).
+	local function Stamp(st, key, v, x, at)
+		local stamp
+		at = tonumber(at)
+		if at then at = math.floor(at) end
+		if at and at > 0 and at < o.now() then
+			stamp = { t = at, c = 0, w = meKey }
+		else
+			stamp = c.clock.Tick()
+		end
+		local rec = { v = v, h = Clock.Encode(stamp), o = o.me, r = MyRank(), n = 0, x = x,
+			b = (stamp.c == 0 and stamp.t == at) or nil }   -- b: stamped back; held back below a floor heard later
 		if v == nil then rec.d, rec.v, rec.x = 1, nil, nil end
 		st.rep[key] = rec
 		stats.stamped = stats.stamped + 1
 		return rec
+	end
+
+	--- The highest floor this computer knows for a topic: its own, or any a guildmate has said.
+	local function FloorKnown(st) return math.max(st.floor or 0, st.heardFloor or 0) end
+
+	--- Holds back what I stamped back at the data's own change time (`b`) and is older than the floor known: it may
+	--- be the row whose removal the guild collected and forgot, so it is not synced -- out of the replica, the digest
+	--- and every answer, so the digests still agree. The addon keeps its row; `held` (key -> value hash) keeps the
+	--- next scan from taking it for new.
+	function c.HoldBelow(id, st)
+		local floor = FloorKnown(st)
+		for key, rec in pairs(st.rep) do
+			local stamp = rec.b and not rec.d and Clock.Decode(rec.h)
+			if stamp and stamp.t < floor then
+				st.held = st.held or {}
+				st.held[key] = rec.x
+				st.rep[key] = nil
+				Dirty(id, key)
+			end
+		end
+	end
+
+	--- When a topic's data says its record last changed (spec.since), or nil.
+	local function Since(spec, key, v)
+		if not spec.since then return nil end
+		local ok, at = pcall(spec.since, key, v)
+		return ok and tonumber(at) or nil
 	end
 
 	--- Compares an addon's snapshot with the replica: a new or changed value is stamped as mine, a value gone is a
@@ -910,6 +1010,13 @@ function Courier.New(o)
 				local rec = st.rep[key]
 				if not x or size > Courier.RECORD_MAX then
 					Drop("too-large", id)
+				elseif rec and rec.k and not rec.d and rec.x ~= x then
+					-- kept before: the addon's own value is the one it kept (nothing to do), or it changed it since,
+					-- which is a change of mine like any other
+					if x ~= rec.k then
+						Stamp(st, key, Copy(v), x)
+						changed[#changed + 1] = key
+					end
 				elseif rec and (rec.a or rec.u) and not rec.d and rec.x ~= x then
 					-- the addon holds something else than the record I wrote in (or it refused it): mine only when its
 					-- own rule says mine is strictly better (a better join date, more price samples), so two copies
@@ -918,28 +1025,63 @@ function Courier.New(o)
 						Stamp(st, key, Copy(v), x)
 						changed[#changed + 1] = key
 					else
-						rec.a, rec.u = nil, nil
-						rec.x = x
+						-- the addon keeps its own and it is no better: the record stays the guild's, its stamp AND its
+						-- value's hash, so its version is the same as every guildmate's and the hellos stop asking.
+						-- `k` (kept) holds the hash of the value the addon kept, so the next scan knows that value is
+						-- not a change of mine, and any other one (an edit, a removal) is.
+						rec.a, rec.u, rec.w, rec.k = nil, nil, nil, x
 					end
-				elseif rec and (rec.a or rec.u) then
-					rec.a, rec.u = nil, nil
-				elseif not rec or rec.d or rec.x ~= x then
-					Stamp(st, key, Copy(v), x)
-					changed[#changed + 1] = key
+				elseif rec and (rec.a or rec.u or rec.k) then
+					rec.a, rec.u, rec.w, rec.k = nil, nil, nil, nil
+				elseif (not rec or rec.d or rec.x ~= x) and not (not rec and st.held and st.held[key] == x) then
+					-- (a row held back below a floor and unchanged, HoldBelow, is still not synced)
+					-- first seen: at the data's own change time (held back when that is below a floor known: it may
+					-- be a removal the guild has forgotten); changed since I stamped it: now
+					-- (a held row the addon changed is changed now: a kick mark's reason edits without moving its time)
+					local at = not rec and not (st.held and st.held[key]) and Since(spec, key, v) or nil
+					if at and math.floor(at) < FloorKnown(st) then
+						st.held = st.held or {}
+						st.held[key] = x
+					else
+						if st.held then st.held[key] = nil end
+						Stamp(st, key, Copy(v), x, at)
+						changed[#changed + 1] = key
+					end
 				end
 			end
+		end
+		for key in pairs(st.held or {}) do
+			if snap[key] == nil then st.held[key] = nil end
 		end
 		for key, rec in pairs(st.rep) do
 			if snap[key] == nil and rec.a and not rec.d then
 				rec.a, rec.u = nil, true   -- written in, but the addon does not hold it: not a removal of mine
-			elseif snap[key] == nil and not rec.d and not rec.p and not rec.u then
+			elseif snap[key] == nil and not rec.d and (rec.k or (not rec.p and not rec.u)) then
+				-- gone from the addon: a removal of mine (a kept value too: the addon held its own and removed it)
 				Stamp(st, key, nil)
 				changed[#changed + 1] = key
 			elseif snap[key] == nil and rec.d then
-				rec.a = nil
+				rec.a, rec.k = nil, nil
 			end
 		end
 		return changed
+	end
+
+	--- Writes into a topic's addon every believed record waiting since the addon could not take it (`w`), or with `all`
+	--- every one it has not taken (`u`: also those it refused or does not show, as the Sync box coming back on asks).
+	--- Never every `u` at each login: a poll a guildmate removed here, or a price from another realm the addon
+	--- refused, would be written in again every session. Returns how many were tried.
+	local function WriteWaiting(id, spec, all)
+		local st = Topic(id)
+		if not (st and spec) then return 0 end
+		local n = 0
+		for key, rec in pairs(st.rep) do
+			if (rec.w or (all and rec.u)) and not rec.p then
+				ApplyData(id, spec, key, rec)
+				n = n + 1
+			end
+		end
+		return n
 	end
 
 	--- Scans one data topic (or every one, `id` nil) and sends what changed. Returns how many records were stamped.
@@ -952,7 +1094,16 @@ function Courier.New(o)
 			return total + c.ScanSettings()
 		end
 		local spec = Spec(id)
-		if not (spec and spec.snapshot and Local(id)) then return 0 end
+		if not (spec and spec.snapshot and Local(id)) then
+			c.able[id] = false
+			return 0
+		end
+		-- able now and not when last asked (or not yet asked this session: installed since the last one): what the
+		-- guild sent meanwhile is written in before the addon's own data is compared
+		if c.able[id] ~= true then
+			c.able[id] = true
+			WriteWaiting(id, spec)
+		end
 		-- the topic is held (and said in my hello) even where I may not write it: guildmates' records come in
 		if not (spec.private and not Trusted(MyRank())) then Topic(id, true) end
 		if spec.trust == "trusted" and not Trusted(MyRank()) then return 0 end
@@ -1037,25 +1188,40 @@ function Courier.New(o)
 	end
 
 	--- Applies every feature's winning push whose Take box is on and that changed since it was last applied.
-	function c.ResolveSettings()
+	local function Resolve()
 		local started = ms()
 		local applied = 0
 		for _, f in ipairs(o.catalog.Features()) do
 			local win, why = c.Winner(f.id)
 			if win and not c.TakeOn(f.id) then
 				stats.settingsBox = stats.settingsBox + 1
-			elseif win and state.applied[f.id] ~= win.h then
+			elseif win and state.applied[f.id] ~= win.h
+				and (c.raised[f.id .. "#" .. win.h] or 0) < Courier.SETTINGS_TRIES then
+				-- marked taken BEFORE its apply runs: an apply that announces its change (a setup's, on the bus)
+				-- has the pushes judged again, and that must find this one done, not take it again
+				local before = state.applied[f.id]
+				state.applied[f.id] = win.h
+				local raised = false
 				for path, value in pairs(win.v) do
-					if c.Pinned(f.id, path) then
+					if PinnedPath(f, path) then
 						stats.pinsKept = stats.pinsKept + 1
-					else
-						pcall(f.apply, path, Copy(value))
+					elseif not pcall(f.apply, path, Copy(value)) then
+						raised = true
 					end
 				end
-				state.applied[f.id] = win.h
-				state.appliedFrom = state.appliedFrom or {}
-				state.appliedFrom[f.id] = win.o
-				applied = applied + 1
+				if raised then
+					-- an apply that raised did not take it: not marked, so a later judging tries again, but only
+					-- SETTINGS_TRIES times a session (a setup's apply writes the roster settings before it can raise,
+					-- so trying at every judging would overwrite local edits again and again). A refusal, `false`
+					-- from the setter's own rules, is an answer and stays taken.
+					state.applied[f.id] = before
+					local tag = f.id .. "#" .. win.h
+					c.raised[tag] = (c.raised[tag] or 0) + 1
+				else
+					state.appliedFrom = state.appliedFrom or {}
+					state.appliedFrom[f.id] = win.o
+					applied = applied + 1
+				end
 			elseif not win and why == "rank" then
 				stats.settingsRank = stats.settingsRank + 1
 			end
@@ -1065,9 +1231,22 @@ function Courier.New(o)
 		return applied
 	end
 
+	function c.ResolveSettings()
+		-- not again from inside itself (an apply's bus change): the pass under way judges every feature anyway
+		if c.resolving then return 0 end
+		c.resolving = true
+		local ok, applied = pcall(Resolve)
+		c.resolving = nil
+		if not ok then error(applied, 0) end
+		return applied
+	end
+
 	-- -----------------------------------------------------------------------
 	-- Collecting old removals
 	-- -----------------------------------------------------------------------
+
+	--- Stops this courier: a timer it set (a follow-up hello) that fires later sends nothing.
+	function c.Stop() c.stopped = true end
 
 	--- Drops tombstones older than their topic's horizon and moves the topic's floor to the newest one dropped.
 	function c.Collect()
@@ -1085,6 +1264,7 @@ function Courier.New(o)
 					dropped = dropped + 1
 				end
 			end
+			c.HoldBelow(id, st)
 		end
 		stats.gced = stats.gced + dropped
 		return dropped
@@ -1093,16 +1273,10 @@ function Courier.New(o)
 	--- A topic's records are taken back into its addon after its Sync box comes on (the guild's copy wins), then
 	--- what is here only is stamped.
 	function c.Reapply(id)
-		local st = Topic(id)
 		local spec = Spec(id)
-		if not (st and spec) then return 0 end
-		local n = 0
-		for key, rec in pairs(st.rep) do
-			if rec.u and not rec.p then
-				ApplyData(id, spec, key, rec)
-				n = n + 1
-			end
-		end
+		if not (Topic(id) and spec) then return 0 end
+		local n = WriteWaiting(id, spec, true)
+		c.able[id] = true
 		c.Scan(id)
 		return n
 	end
@@ -1110,6 +1284,22 @@ function Courier.New(o)
 	-- -----------------------------------------------------------------------
 	-- The subscriptions
 	-- -----------------------------------------------------------------------
+
+	-- Mended once (3.2.0's saved replicas): a record whose addon kept its own value had its value hash replaced by
+	-- the addon's while its stamp stayed the guild's, so its version matched nobody's and never would. The hash is
+	-- the value's again, and the record is marked kept.
+	if not state.mended then
+		for _, st in pairs(state.topics) do
+			for _, rec in pairs(st.rep or {}) do
+				if not rec.d and rec.v ~= nil then
+					local x = Courier.ValueHash(rec.v)
+					-- the hash 3.2.0 wrote is the addon's kept value's
+					if x and x ~= rec.x then rec.x, rec.k = x, rec.x end
+				end
+			end
+		end
+		state.mended = 1
+	end
 
 	for id, st in pairs(state.topics) do
 		for key, rec in pairs(st.rep or {}) do if rec.p then NotePending(id, key, rec) end end
@@ -1133,7 +1323,13 @@ function Courier.New(o)
 			if tonumber(payload.v) ~= Courier.PROTOCOL then return Drop("malformed") end
 			Count(stats.heard, kind)
 			if type(payload.tp) == "string" then TopicStats(payload.tp).inn = TopicStats(payload.tp).inn + 1 end
-			local ok, why = fn(payload, sender, member)
+			-- the guildmate is named as the roster names them: every answer and catch-up is whispered to that name.
+			-- The sender of an addon message may carry a ruleset suffix the roster's name lacks (Forever's gap G-F22),
+			-- and a whisper to such a name would fail with its error hidden (Net.HideEcho). Net found the member by
+			-- the name's key, so who it is does not change.
+			local from = (type(member) == "table" and type(member.name) == "string" and member.name ~= "") and member.name
+				or sender
+			local ok, why = fn(payload, from, member)
 			if ok == false then return true end   -- counted here already; the transport need not count it again
 			return ok, why
 		end)

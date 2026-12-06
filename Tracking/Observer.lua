@@ -1640,14 +1640,34 @@ GK.SOUND_REPLY = 3175  -- SOUNDKIT.TELL_MESSAGE
 --- of interesting ERR_ names is the kind of table that is wrong a patch later,
 --- so this records whatever arrives within a few seconds of an invite and lets
 --- the counts say which ones are real.
+---
+--- NOT EVERYTHING IN THE WINDOW (2026-12-05). The three seconds after an invite also catch whatever else the player
+--- was doing: inviting from the queue mid-fight filed ERR_BADATTACKFACING, ERR_ATTACK_STUNNED and
+--- ERR_SPELL_FAILED_TOTEMS as invite errors in the guild lead's own file. So a recognised error is counted only when
+--- its name is one an invite can produce (a guild, invite, player-lookup, faction, ignore or throttle refusal); one
+--- with no matching global string is still counted, since that is the case no list could foresee.
+local INVITE_ERROR_WORDS = { "GUILD", "INVITE", "NOT_FOUND", "THROTTLE", "FACTION", "IGNORING", "ALREADY_IN" }
+
+--- Whether an error's global-string name (or "UNRECOGNISED") can come from a guild invite. Diag reads it too, so a
+--- count saved before this rule is not shown as an invite error.
+function Observer.IsInviteError(name)
+	if type(name) ~= "string" then return false end
+	if name == "UNRECOGNISED" then return true end
+	for _, word in ipairs(INVITE_ERROR_WORDS) do
+		if name:find(word, 1, true) then return true end
+	end
+	return false
+end
+
 local function OnUIError(_, message)
 	if not GK.Actions.InvitedRecently() then return end
 
 	local db = GK.db
 	if not db or not db.tracking then return end
 
-	db.tracking.inviteErrors = db.tracking.inviteErrors or {}
 	local name = GK.ErrorStringName(message) or "UNRECOGNISED"
+	if not Observer.IsInviteError(name) then return end
+	db.tracking.inviteErrors = db.tracking.inviteErrors or {}
 	db.tracking.inviteErrors[name] = (db.tracking.inviteErrors[name] or 0) + 1
 	GK.Debug("invite error: %s", name)
 end

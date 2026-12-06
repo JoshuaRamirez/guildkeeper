@@ -338,7 +338,21 @@ local function Build()
 	Reposition(button.angle)
 end
 
+--- Builds, shows or hides the button to match ui.minimapButton (round 2, 2026-12-05: the switch was read only at
+--- login, so unticking it left the button there until a /reload). Not a secure frame: safe in combat.
+function Minimap_.Apply()
+	if not GK.Config.Get("ui.minimapButton") then
+		if button then button:Hide() end
+		return false
+	end
+	if not Minimap then return false end
+	if not button then Build() end
+	button:Show()
+	return true
+end
+
 function Minimap_:OnEnable()
+	GK.Config.Watch("ui.minimapButton", Minimap_.Apply)
 	if not GK.Config.Get("ui.minimapButton") then return end
 	if not Minimap then return end
 	Build()

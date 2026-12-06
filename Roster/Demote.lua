@@ -56,16 +56,21 @@ function Demote.LastOnlineText(days)
 	return format(L["LASTON_DH"], whole, math.floor((days - whole) * 24))
 end
 
---- The roster as plain records, highest rank first, and the player's own.
+--- The roster as plain records, highest rank first, the player's own, and whether the read was whole.
 --- Rank index 0 is Guild Master; the highest index is the lowest rank.
+--- WHOLE means the client reported members and gave a row for every one: AN EMPTY ROSTER IS NOT AN EMPTY GUILD, and a
+--- nil row below the total means the roster is still in flight (Roster/Census.lua Sweep, the same rule). Someone
+--- missing from a read that is not whole may simply not have arrived yet (list.Settle waits on it).
 function Demote.ReadRoster(now)
 	local api = GK.API
 	local list, me = {}, nil
 	local myName = api.UnitName("player")
 	local total = api.GetNumGuildMembers() or 0
+	local missing = 0
 	for i = 1, total do
 		local name, rankName, rankIndex, level, className, _, _, _, online,
 			_, classFile = api.GetGuildRosterInfo(i)
+		if not name or name == "" then missing = missing + 1 end
 		if name and name ~= "" then
 			local short = Demote.ShortName(name)
 			local rec = { name = short, full = name, rank = rankName or "?",
@@ -83,7 +88,7 @@ function Demote.ReadRoster(now)
 		if a.rankIndex ~= b.rankIndex then return a.rankIndex < b.rankIndex end
 		return a.name < b.name
 	end)
-	return list, me
+	return list, me, total > 0 and missing == 0
 end
 
 --- Longest offline first, online last, unknown after them (2.5.16: "finding
@@ -438,10 +443,15 @@ local function NewList(action)
 	--- On every roster read: "done" when the press shows (a lower rank, or for
 	--- a removal, gone from the roster), "waiting" while it does not yet,
 	--- "gone" when someone being demoted left, nil when nothing is pending.
-	function list.Settle(byName)
+	--- `complete` is ReadRoster's third value: false for a read that is not whole.
+	function list.Settle(byName, complete)
 		local p = list.pending
 		if not p then return nil end
 		local rec = byName[p.name]
+		-- AN EMPTY ROSTER IS NOT AN EMPTY GUILD (2026-12-05 review, as Census.Sweep): someone missing from an empty or
+		-- half-loaded read may not have arrived yet, and a removal filed from it is permanent and synced to the guild.
+		-- Nothing changes; the next whole read settles it.
+		if not rec and (complete == false or next(byName) == nil) then return "waiting" end
 		local function Drop()
 			local i = list.IsQueued(p.name)
 			if i then table.remove(list.queue, i) end

@@ -156,7 +156,16 @@ function Contribution:OnInit()
 			local id, tail = arg:match("^(%d+)%s*(.*)$")
 			id = tonumber(id)
 			if not id or tail == "" then GK.Warn(L["RULE_SET_USAGE"]) return end
+			-- The edit starts from the rule's own note criteria (round 2, 2026-12-05), so "officer" alone widens them
+			-- and "emptynote" keeps the officer reading: Apply reads both off the table it is writing into, and an
+			-- empty one made "officer" a no-op the chat still called an update.
 			local changes = {}
+			local existing = GK.Rules.Get(id)
+			if existing then
+				for _, key in ipairs({ "requireText", "ignoreText" }) do
+					if type(existing[key]) == "table" then changes[key] = GK.Schema.Copy(existing[key]) end
+				end
+			end
 			local ok, why = GK.RuleGrammar.Apply(changes,
 				GK.RuleGrammar.Tokens(tail), 1, GK.RuleGrammar.RankLookup())
 			if not ok then GK.Warn(tostring(why)) return end
@@ -206,7 +215,8 @@ function Contribution:OnInit()
 			return
 
 		elseif verb == "edit" then
-			if not GK.Settings.OpenTo("rules") then GK.Warn(L["RULE_NO_PAGE"]) end
+			local opened, why = GK.Settings.OpenTo("rules")
+			if not opened and why ~= "combat" then GK.Warn(L["RULE_NO_PAGE"]) end
 			return
 
 		elseif verb ~= "" then

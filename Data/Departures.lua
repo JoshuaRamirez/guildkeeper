@@ -16,6 +16,18 @@ select(2, ...).Loaded[#select(2, ...).Loaded + 1] = "Data/Departures.lua" -- sta
 --           exactly as a removal does and an old copy can never block the person again. Shared (setups, the sync).
 --   quits   { [key] = { key, name, at, source } }
 --           The latest time each person left by themselves. Kept here only: every client reads the same event log.
+--   kickExcused { [key] = at }
+--           The removal (its time) a kick exception covered when it was seen (below). Kept here only.
+--
+-- THE KICK EXCEPTIONS OUTRANK A REMOVAL (the guild lead's decision, 2026-12-05). Someone on the active kick-exceptions
+-- list (GuildKeeper_GM/Data/KickExceptions.lua, a helper's setup, the in-game timed ones: Policy.KickException) is
+-- never blocked by a removal: some lines there say "protect in case of reinvite", and the first read of the event log
+-- would otherwise file a permanent block for exactly the person he kicked and protected. The removal is still filed
+-- and synced (a guildmate without the exception still holds it); it simply does not block here. The removal an
+-- exception covered is remembered in kickExcused, so it does not block once the exception ends either; only a newer
+-- removal does. Reading never writes (2026-12-05 review): Departures.Excuse remembers, when a removal is filed or
+-- taken in, after a read of the log, when an exception or a setup changes, and at login; a digest or the list page
+-- builds the exceptions list once (Departures.ExceptionIndex), not once per record.
 --
 -- THE KEY is the name without case (accented and Cyrillic capitals too), without "-Realm" (cut at the first hyphen, as
 -- WatchList.Norm) and with its spaces collapsed: Forever names are "First Last" on one ruleset, and the event log, the
@@ -214,6 +226,17 @@ function Departures.Kicks(guildKey, create)
 	return bucket.kicked
 end
 
+--- This guild's excused removals (`{ [key] = at }`), or nil outside a guild. Only a write (`create`) makes the table.
+function Departures.Excused(guildKey, create)
+	local bucket = Bucket(guildKey)
+	if not bucket then return nil end
+	if type(bucket.kickExcused) ~= "table" then
+		if not create then return nil end
+		bucket.kickExcused = {}
+	end
+	return bucket.kickExcused
+end
+
 --- This guild's quit records, or nil outside a guild. Only a write (`create`) makes the table.
 function Departures.Quits(guildKey, create)
 	local bucket = Bucket(guildKey)
@@ -308,6 +331,7 @@ function Departures.NoteKick(name, at, by, source, guildKey, now)
 	store[key] = rec
 	S().captured.kick = S().captured.kick + 1
 	if S().bySource[source] then S().bySource[source] = S().bySource[source] + 1 end
+	Departures.Excuse(guildKey, key)
 	Changed(rec, "local")
 	return "added", rec
 end
@@ -349,6 +373,7 @@ function Departures.Block(name, guildKey, now)
 		store[key] = rec
 		S().captured.kick = S().captured.kick + 1
 		S().bySource.manual = S().bySource.manual + 1
+		Departures.Excuse(guildKey, key)
 		Changed(rec, "local")
 		return "added", rec
 	end
@@ -423,6 +448,7 @@ function Departures.Merge(incoming, guildKey, source)
 	store[rec.key] = rec
 	if source == "share" then S().shareTaken = S().shareTaken + 1 end
 	if source == "net" then S().netTaken = S().netTaken + 1 end
+	Departures.Excuse(guildKey, rec.key)
 	Changed(rec, source or "net")
 	return "taken"
 end
@@ -431,15 +457,72 @@ end
 -- Reading
 -- ---------------------------------------------------------------------------
 
---- The live kick record for a name (blocked now: not cleared, and inside the block's days), or nil.
-function Departures.Kicked(name, now, guildKey)
+--- The active kick-exceptions list (the file, a helper's setup, the in-game timed ones) as a set of keys: built once
+--- by a caller that asks about many records (Digest, KickedList, Excuse), so the list is merged once, not per record.
+function Departures.ExceptionIndex()
+	local index = {}
+	local policy = GK.Policy
+	if not (policy and policy.KickExceptions) then return index end
+	for _, entry in ipairs(policy.KickExceptions()) do
+		local key = Departures.Key(entry.name)
+		if key then index[key] = true end
+	end
+	return index
+end
+
+--- Whether a name is on the active kick-exceptions list: from `index` when the caller built one, else one lookup.
+local function Excepted(name, key, index)
+	if index then return index[key] == true end
+	local policy = GK.Policy
+	return policy ~= nil and policy.KickException ~= nil and policy.KickException(name) ~= nil
+end
+
+--- The live kick record for a name (blocked now: not cleared, inside the block's days, and not covered by a kick
+--- exception, now or when it was last remembered), or nil. A read: it writes nothing (Departures.Excuse does).
+--- `index` (optional) is Departures.ExceptionIndex(), for a caller asking about many names.
+function Departures.Kicked(name, now, guildKey, index)
 	local key = Departures.Key(name)
-	local store = key and Departures.Kicks(guildKey)
+	if not key then return nil end
+	local store = Departures.Kicks(guildKey)
 	local rec = store and store[key]
 	if type(rec) ~= "table" or rec.removed then return nil end
 	local days = tonumber(GK.Config.Get("ledger.kickBlockDays")) or 0
 	if days > 0 and (now or GK.Now()) - (rec.at or 0) >= days * DAY then return nil end
+	if Excepted(name, key, index) then return nil end
+	-- a removal an exception covered (the same one, read again with the log's coarse time) still does not block
+	local excused = Departures.Excused(guildKey)
+	local excusedAt = excused and tonumber(excused[key])
+	if excusedAt and (tonumber(rec.at) or 0) <= excusedAt + Departures.SAME_EVENT then return nil end
 	return rec
+end
+
+--- Remembers every live removal a kick exception covers now (kickExcused), so it does not block once the exception
+--- ends. The one place that writes it: run when a removal is filed or taken in, after each read of the event log, when
+--- an exception or a helper's setup changes, and at login -- never from a read. `onlyKey` (optional) checks one
+--- record. Returns how many were newly remembered.
+function Departures.Excuse(guildKey, onlyKey)
+	local store = Departures.Kicks(guildKey)
+	if not store then return 0 end
+	local index
+	local n = 0
+	for key, rec in pairs(store) do
+		if (onlyKey == nil or key == onlyKey) and type(rec) == "table" and not rec.removed and type(rec.at) == "number" then
+			local excepted
+			if onlyKey then excepted = Excepted(rec.name, key, nil)
+			else
+				index = index or Departures.ExceptionIndex()
+				excepted = index[key] == true
+			end
+			if excepted then
+				local excused = Departures.Excused(guildKey, true)
+				if excused and (tonumber(excused[key]) or -1) < rec.at then
+					excused[key] = rec.at
+					n = n + 1
+				end
+			end
+		end
+	end
+	return n
 end
 
 --- The quit record for a name while its cooldown runs, or nil.
@@ -489,8 +572,9 @@ end
 function Departures.KickedList(now, guildKey)
 	now = now or GK.Now()
 	local out = {}
+	local index = Departures.ExceptionIndex()
 	for _, rec in pairs(Departures.Kicks(guildKey) or {}) do
-		if type(rec) == "table" and rec.name and Departures.Kicked(rec.name, now, guildKey) == rec then
+		if type(rec) == "table" and rec.name and Departures.Kicked(rec.name, now, guildKey, index) == rec then
 			out[#out + 1] = rec
 		end
 	end
@@ -538,9 +622,10 @@ end
 --- computes the same one), and how many block now.
 function Departures.Digest(guildKey)
 	local parts, live, now = {}, 0, GK.Now()
+	local index = Departures.ExceptionIndex()
 	for _, rec in ipairs(Departures.All(guildKey)) do
 		parts[#parts + 1] = rec.key .. "=" .. Departures.Version(rec) .. (rec.removed and "x" or "") .. ":0"
-		if not rec.removed and Departures.Kicked(rec.name, now, guildKey) then live = live + 1 end
+		if not rec.removed and Departures.Kicked(rec.name, now, guildKey, index) then live = live + 1 end
 	end
 	return #parts, GK.Share.Checksum(table.concat(parts, ";")), live
 end
@@ -599,6 +684,20 @@ function Departures.RepairBucket(bucket, now)
 			lost = lost + 1
 		elseif valid.removed and now - valid.updatedAt > Departures.MAX_DAYS * DAY then
 			bucket.kicked[key] = nil
+		end
+	end
+	-- an excused removal is kept while its removal is: one with no live removal behind it can never matter again
+	if bucket.kickExcused ~= nil and type(bucket.kickExcused) ~= "table" then
+		bucket.kickExcused = nil
+		lost = lost + 1
+	end
+	for key, at in pairs(bucket.kickExcused or {}) do
+		local kick = bucket.kicked and bucket.kicked[key]
+		if type(key) ~= "string" or not IsTime(at) then
+			bucket.kickExcused[key] = nil
+			lost = lost + 1
+		elseif type(kick) ~= "table" or kick.removed then
+			bucket.kickExcused[key] = nil
 		end
 	end
 	local kept = {}
@@ -687,6 +786,7 @@ end
 function Departures.NoteHarvest(events)
 	S().harvests = S().harvests + 1
 	S().lastHarvestEvents = events or 0
+	Departures.Excuse()
 end
 
 -- ---------------------------------------------------------------------------
@@ -695,6 +795,24 @@ end
 
 --- The saved data is read: each guild's lists were repaired by Schema.Load (Schema.RepairDepartures); the last word
 --- goes in front of the client's invite calls.
+local function OnExceptions()
+	Departures.Excuse()
+end
+
 function Departures:OnInit()
 	Departures.Guard()
+end
+
+--- In the world: the file's and a setup's exceptions are read by now, so what they cover is remembered once; and an
+--- exception added in game (or synced in) covers the removals it names from then on (Departures.Excuse).
+function Departures:OnEnable()
+	if GK.Bus then
+		GK.Bus.Unsubscribe("exceptions", OnExceptions)
+		GK.Bus.Subscribe("exceptions", OnExceptions)
+	end
+	Departures.Excuse()
+end
+
+function Departures:OnDisable()
+	if GK.Bus then GK.Bus.Unsubscribe("exceptions", OnExceptions) end
 end

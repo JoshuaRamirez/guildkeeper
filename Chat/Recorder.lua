@@ -362,7 +362,10 @@ function CR.Adopt(db, old)
 	end
 	old = CR.LoadDB(old)
 	local added
-	if #db.lines == 0 then
+	-- Only a store that has never run takes the old table whole. One with no lines but a character in it (guild and
+	-- officer only on a character in no guild, or the history switched off) has its own switches, and charInfo
+	-- indexed by its own character list: it is merged into, so neither is overwritten by ChatRecorder's.
+	if #db.lines == 0 and #db.chars == 0 then
 		-- The whole table: its lines, characters, sequence, hidden count, settings and the archive's export.
 		db.lines, db.chars, db.seq, db.hidden = old.lines, old.chars, old.seq, db.hidden + old.hidden
 		local guildOnly = db.settings.guildOnly
@@ -382,9 +385,17 @@ function CR.Adopt(db, old)
 			return table.concat({ r.t, r.ev, name, r.who, r.guid, r.chan, (r.flags:gsub("[xco]", "")), r.text }, "\t")
 		end
 		local have, rows = {}, {}
+		local lastT = 0
 		for _, line in ipairs(old.lines) do
 			local r = CR.Decode(line)
-			if r then rows[#rows + 1] = { t = r.t, r = r, old = true } end
+			if r then
+				rows[#rows + 1] = { t = r.t, r = r, old = true }
+				lastT = r.t
+			else
+				-- a line it cannot read comes over as it is, beside the line before it (LoadDB's rule: never discarded;
+				-- the old table is replaced by the note below, so a line left behind would be gone)
+				rows[#rows + 1] = { t = lastT, line = line, raw = true }
+			end
 		end
 		for _, line in ipairs(db.lines) do
 			local r = CR.Decode(line)
@@ -396,7 +407,9 @@ function CR.Adopt(db, old)
 		end
 		added = 0
 		for _, row in ipairs(rows) do
-			if row.old then
+			if row.raw then
+				added = added + 1
+			elseif row.old then
 				local r = row.r
 				local name = old.chars[r.c] or "?"
 				local k = Key(r, name)

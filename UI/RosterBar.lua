@@ -32,6 +32,8 @@ local RosterBar = GK.NewModule("RosterBar", "roster")
 local bar, action, openButton, status
 local enabled = false
 local busHandler, rosterHandler, regenHandler, combatHandler
+-- One function for the whole session, so Config.Watch keeps it once however often the bar is switched off and on.
+local function OnSettingWritten() if enabled then RosterBar.Sync() end end
 local current = nil           -- what the button will do: { action, name, rec, index, total, label }
 local stats = { refreshes = 0, presses = 0, settled = 0 }
 local inCombat = false
@@ -325,14 +327,14 @@ function RosterBar.Settle()
 		RosterBar.Refresh()
 		return
 	end
-	local roster = GK.Demote.ReadRoster()
+	local roster, _, complete = GK.Demote.ReadRoster()
 	local byName = {}
 	for _, rec in ipairs(roster) do byName[rec.name] = rec end
 	for _, spec in ipairs(ORDER) do
 		if GK.IsActive(spec.capability) then
 			local list = spec.list()
 			local name = list.pending and list.pending.name
-			local result, rec = list.Settle(byName)
+			local result, rec = list.Settle(byName, complete)
 			if result == "done" then
 				stats.settled = stats.settled + 1
 				if rec then GK.Print(L["DEMOTE_DONE"], rec.name, rec.rank) else GK.Print(L["REMOVE_DONE"], name or "?") end
@@ -525,6 +527,8 @@ function RosterBar:OnEnable()
 		return
 	end
 	enabled = true
+	-- every writer of ui.rosterButton (the panel, /gk set, /gk reset), not the panel's dropdown alone (round 2)
+	GK.Config.Watch("ui.rosterButton", OnSettingWritten)
 	busHandler = function() if bar and bar:IsShown() then RosterBar.Refresh() end end
 	rosterHandler = function() if bar and bar:IsShown() then RosterBar.Settle() end end
 	combatHandler = function()

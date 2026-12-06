@@ -564,6 +564,7 @@ GK.RegisterLocale("deDE", true, {
 	["RULE_GRAMMAR_NEEDS_QUOTED_NAME"] = "gib der Regel nach der Aktion einen Namen in doppelten Anführungszeichen",
 	["RULE_GRAMMAR_UNKNOWN"] = "'%s' gehört nicht zu einer Regel",
 	["RULE_GRAMMAR_NEEDS_VALUE"] = "'%s' braucht einen Wert dahinter",
+	["RULE_GRAMMAR_OFFICER_NO_NOTE"] = "'officer' erweitert ein Notizkriterium, und diese Regel hat keines: gib auch note, emptynote oder skipnote an",
 	["RULE_GRAMMAR_BAD_RANKS"] = "'%s' ist keine Rangliste: 4,5 oder 4-6 oder ein Rangname",
 	["RULE_GRAMMAR_BAD_RANK"] = "'%s' ist kein Rang",
 	["RULE_GRAMMAR_BAD_LEVELS"] = "'%s' ist kein Stufenbereich: 1-80",

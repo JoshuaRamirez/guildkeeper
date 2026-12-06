@@ -559,8 +559,10 @@ function Rules.UndoLadder(guildKey)
 	for i = #list, 1, -1 do list[i] = nil end
 	for i = 1, #before do list[i] = GK.Schema.Copy(before[i]) end
 	store.ladder = nil
+	-- every action: the copy put back holds demote rules too, and a rule written since is gone (round 2)
 	Rules.Changed(KICK)
 	Rules.Changed(PROMOTE)
+	Rules.Changed(DEMOTE)
 	return true
 end
 

@@ -254,6 +254,10 @@ function Grammar.Apply(rule, tokens, start, lookup)
 	-- the walk so it does not matter which side of `note` it was typed on.
 	if rule.notesOfficer then
 		rule.notesOfficer = nil
+		-- nothing to widen: refused rather than a silent no-op called an update (round 2 review)
+		if type(rule.requireText) ~= "table" and type(rule.ignoreText) ~= "table" then
+			return Fail("RULE_GRAMMAR_OFFICER_NO_NOTE")
+		end
 		if type(rule.requireText) == "table" then rule.requireText.officer = true end
 		if type(rule.ignoreText) == "table" then rule.ignoreText.officer = true end
 	end

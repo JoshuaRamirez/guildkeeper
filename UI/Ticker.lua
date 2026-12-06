@@ -236,9 +236,48 @@ end
 -- Visibility
 -- ---------------------------------------------------------------------------
 
+-- Built and listening the first time it is wanted (round 2, 2026-12-05): at login when ui.ticker is on, otherwise
+-- when the switch is ticked or the minimap opens it. It was built at login or never, so with the switch off at login
+-- the minimap's left click and its entry did nothing, and the switch itself did nothing until a /reload.
+local wired = false
+local function Wire()
+	if wired then return end
+	wired = true
+	Build()
+	inCombat = GK.API.InCombatLockdown() and true or false
+	GK.On("PLAYER_REGEN_DISABLED", function()
+		inCombat = true
+		Refresh()
+	end)
+	GK.On("PLAYER_REGEN_ENABLED", function()
+		inCombat = false
+		Refresh()
+	end)
+	GK.Bus.Subscribe("changed", Refresh)
+	-- MelloUI's dressing, where it is on, for a bar built after login
+	if GK.MelloSkin and GK.MelloSkin.Sync then pcall(GK.MelloSkin.Sync) end
+end
+
 function Ticker.Toggle()
-	if not bar then return end
+	if not bar then
+		Wire()
+		bar:Show()
+		Refresh()
+		return
+	end
 	if bar:IsShown() then bar:Hide() else bar:Show() Refresh() end
+end
+
+--- Shows or hides the bar to match ui.ticker, building it the first time it is switched on.
+function Ticker.Apply()
+	if not GK.Config.Get("ui.ticker") then
+		if bar then bar:Hide() end
+		return false
+	end
+	Wire()
+	bar:Show()
+	Refresh()
+	return true
 end
 
 --- Exposes constructed bar widgets for optional MelloSkin dressing, or nil.
@@ -258,20 +297,10 @@ end
 -- ---------------------------------------------------------------------------
 
 function Ticker:OnEnable()
+	GK.Config.Watch("ui.ticker", Ticker.Apply)
 	if not GK.Config.Get("ui.ticker") then return end
 
-	Build()
-
-	GK.On("PLAYER_REGEN_DISABLED", function()
-		inCombat = true
-		Refresh()
-	end)
-	GK.On("PLAYER_REGEN_ENABLED", function()
-		inCombat = false
-		Refresh()
-	end)
-
-	GK.Bus.Subscribe("changed", Refresh)
+	Wire()
 
 	Refresh()
 end

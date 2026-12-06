@@ -564,6 +564,7 @@ GK.RegisterLocale("frFR", true, {
 	["RULE_GRAMMAR_NEEDS_QUOTED_NAME"] = "donne un nom à la règle entre guillemets doubles, après l'action",
 	["RULE_GRAMMAR_UNKNOWN"] = "'%s' ne fait pas partie d'une règle",
 	["RULE_GRAMMAR_NEEDS_VALUE"] = "'%s' a besoin d'une valeur après lui",
+	["RULE_GRAMMAR_OFFICER_NO_NOTE"] = "'officer' élargit un critère de note, et cette règle n'en a aucun : ajoutez aussi note, emptynote ou skipnote",
 	["RULE_GRAMMAR_BAD_RANKS"] = "'%s' n'est pas une liste de rangs : 4,5 ou 4-6 ou un nom de rang",
 	["RULE_GRAMMAR_BAD_RANK"] = "'%s' n'est pas un rang",
 	["RULE_GRAMMAR_BAD_LEVELS"] = "'%s' n'est pas une plage de niveaux : 1-80",

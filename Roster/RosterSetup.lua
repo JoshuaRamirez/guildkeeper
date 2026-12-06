@@ -79,15 +79,19 @@ function Setup.Apply(db, data, merge)
 		local list = GK.Rules.All()
 		lines[#lines + 1] = format(L["SETUP_ROSTER_RULES"], #(list or {}))
 	end
-	local lists = type(data.lists) == "table" and data.lists or {}
-	GK.Helper.SetLists(lists, data.exceptions, merge, data.exceptionsUntil)
-	-- the lists this setup carries, in the words of the pages that use them (a kicker or promoter setup carries some)
-	if lists.kick and not (lists.promote or lists.demote) then
-		lines[#lines + 1] = format(L["SETUP_KICKER_LISTS"], #lists.kick)
-	elseif (lists.promote or lists.demote) and not lists.kick then
-		lines[#lines + 1] = format(L["SETUP_PROMOTER_LISTS"], #(lists.promote or {}), #(lists.demote or {}))
-	else
-		lines[#lines + 1] = format(L["SETUP_ROSTER_LISTS"], #(lists.kick or {}), #(lists.promote or {}), #(lists.demote or {}))
+	-- a setup pushed by the courier sync carries no lists and no exceptions (Core/SyncCatalog.lua, SETUP_PRIVATE):
+	-- the helper's lists are then left as they are, and helper mode is not switched on
+	if type(data.lists) == "table" or type(data.exceptions) == "table" then
+		local lists = type(data.lists) == "table" and data.lists or {}
+		GK.Helper.SetLists(lists, data.exceptions, merge, data.exceptionsUntil)
+		-- the lists this setup carries, in the words of the pages that use them (a kicker or promoter setup carries some)
+		if lists.kick and not (lists.promote or lists.demote) then
+			lines[#lines + 1] = format(L["SETUP_KICKER_LISTS"], #lists.kick)
+		elseif (lists.promote or lists.demote) and not lists.kick then
+			lines[#lines + 1] = format(L["SETUP_PROMOTER_LISTS"], #(lists.promote or {}), #(lists.demote or {}))
+		else
+			lines[#lines + 1] = format(L["SETUP_ROSTER_LISTS"], #(lists.kick or {}), #(lists.promote or {}), #(lists.demote or {}))
+		end
 	end
 	if type(data.exceptions) == "table" and #data.exceptions > 0 then
 		lines[#lines + 1] = format(L["SETUP_ROSTER_EXCEPTIONS"], #data.exceptions)

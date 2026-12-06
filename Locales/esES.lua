@@ -564,6 +564,7 @@ GK.RegisterLocale("esES", true, {
 	["RULE_GRAMMAR_NEEDS_QUOTED_NAME"] = "dale a la regla un nombre entre comillas dobles, después de la acción",
 	["RULE_GRAMMAR_UNKNOWN"] = "'%s' no forma parte de una regla",
 	["RULE_GRAMMAR_NEEDS_VALUE"] = "'%s' necesita un valor detrás",
+	["RULE_GRAMMAR_OFFICER_NO_NOTE"] = "'officer' amplía un criterio de nota, y esta regla no tiene ninguno: añade también note, emptynote o skipnote",
 	["RULE_GRAMMAR_BAD_RANKS"] = "'%s' no es una lista de rangos: 4,5 o 4-6 o un nombre de rango",
 	["RULE_GRAMMAR_BAD_RANK"] = "'%s' no es un rango",
 	["RULE_GRAMMAR_BAD_LEVELS"] = "'%s' no es un intervalo de niveles: 1-80",

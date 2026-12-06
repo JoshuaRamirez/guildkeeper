@@ -443,6 +443,9 @@ Config.CheckInvariants = CheckInvariants
 --- The live settings table. Set during OnInit, once the schema has loaded.
 Config.db = nil
 
+-- path -> { fn ... }, Config.Watch's
+local watched = {}
+
 --- Reads a setting. Returns the default when the store is not yet live, so
 --- callers never have to guard against load order.
 -- Split once per path. Get is read from every row of every redraw -- the
@@ -500,7 +503,27 @@ function Config.Set(path, value)
 	-- the absence look intentional whether it is or not, so the ones that ARE
 	-- intentional have to say so.
 	if Config.onChanged then Config.onChanged(path, value, previous) end
+	-- A setting something on screen follows (the minimap button, the Roster bar): told after every write, whoever
+	-- wrote it -- the panel, /gk set, /gk reset -- so the panel and the command cannot disagree about what it does.
+	local watchers = watched[path]
+	if watchers then
+		for i = 1, #watchers do
+			local okRun, err = pcall(watchers[i], value, previous)
+			if not okRun then GK.Debug("config watcher for %s raised: %s", path, tostring(err)) end
+		end
+	end
 	return true
+end
+
+--- Runs `fn(value, previous)` after every write that changes `path`, from any writer (round 2, 2026-12-05). The
+--- minimap button's switch was followed only at login, and the Roster bar's only from the panel's dropdown, so
+--- unticking one or typing /gk set left what was on screen as it was until a /reload. Once per `fn`.
+function Config.Watch(path, fn)
+	if type(path) ~= "string" or type(fn) ~= "function" then return end
+	local list = watched[path]
+	if not list then list = {}; watched[path] = list end
+	for i = 1, #list do if list[i] == fn then return end end
+	list[#list + 1] = fn
 end
 
 --- Restores one setting to its shipped default. Always succeeds for a known

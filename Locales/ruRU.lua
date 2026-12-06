@@ -564,6 +564,7 @@ GK.RegisterLocale("ruRU", true, {
 	["RULE_GRAMMAR_NEEDS_QUOTED_NAME"] = "дай правилу имя в двойных кавычках после действия",
 	["RULE_GRAMMAR_UNKNOWN"] = "'%s' не является частью правила",
 	["RULE_GRAMMAR_NEEDS_VALUE"] = "'%s' требует значения после себя",
+	["RULE_GRAMMAR_OFFICER_NO_NOTE"] = "'officer' расширяет условие по заметке, а у этого правила его нет: добавьте также note, emptynote или skipnote",
 	["RULE_GRAMMAR_BAD_RANKS"] = "'%s' не список рангов: 4,5 или 4-6 или название ранга",
 	["RULE_GRAMMAR_BAD_RANK"] = "'%s' не ранг",
 	["RULE_GRAMMAR_BAD_LEVELS"] = "'%s' не диапазон уровней: 1-80",

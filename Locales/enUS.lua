@@ -581,6 +581,7 @@ GK.RegisterLocale("enUS", false, {
 	["RULE_GRAMMAR_NEEDS_QUOTED_NAME"] = "give the rule a name in double quotes, after the action",
 	["RULE_GRAMMAR_UNKNOWN"] = "'%s' is not part of a rule",
 	["RULE_GRAMMAR_NEEDS_VALUE"] = "'%s' needs a value after it",
+	["RULE_GRAMMAR_OFFICER_NO_NOTE"] = "'officer' widens a note criterion, and this rule has none: add note, emptynote or skipnote too",
 	["RULE_GRAMMAR_BAD_RANKS"] = "'%s' is not a rank list: 4,5 or 4-6 or a rank name",
 	["RULE_GRAMMAR_BAD_RANK"] = "'%s' is not a rank",
 	["RULE_GRAMMAR_BAD_LEVELS"] = "'%s' is not a level range: 1-80",

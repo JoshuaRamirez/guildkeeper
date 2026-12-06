@@ -298,13 +298,14 @@ local function NewPage(spec)
 
 
 	function UI.Reload()
-		roster, me = GK.Demote.ReadRoster()
+		local complete
+		roster, me, complete = GK.Demote.ReadRoster()
 		byName = {}
 		for _, rec in ipairs(roster) do byName[rec.name] = rec end
 		local name = list.pending and list.pending.name
 		list.Prune(byName, me, GK.Demote.NumRanks())
 		dirty = true
-		local result, rec = list.Settle(byName)
+		local result, rec = list.Settle(byName, complete)
 		if result == "done" then
 			if rec then GK.Print(L["DEMOTE_DONE"], rec.name, rec.rank)
 			else GK.Print(L["REMOVE_DONE"], name or "?") end

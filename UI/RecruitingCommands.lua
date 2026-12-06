@@ -364,8 +364,11 @@ function Contribution:OnInit()
 		-- line reads as "not implemented" and a stated zero reads as a measurement.
 		local errors, total = {}, 0
 		for name, count in pairs(GK.db.tracking.inviteErrors or {}) do
-			errors[#errors + 1] = name .. "=" .. count
-			total = total + count
+			-- a combat error saved by an earlier build is not an invite error (Observer.IsInviteError)
+			if GK.Observer.IsInviteError(name) then
+				errors[#errors + 1] = name .. "=" .. count
+				total = total + count
+			end
 		end
 		table.sort(errors)
 		GK.Print(format("  invite errors: %s",

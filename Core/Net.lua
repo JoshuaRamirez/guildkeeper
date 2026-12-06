@@ -30,6 +30,7 @@ select(2, ...).Loaded[#select(2, ...).Loaded + 1] = "Core/Net.lua" -- stamp
 -- (Net.BURST at once, Net.REFILL more each second), so a large catch-up takes longer instead of costing anything.
 -- Since 3.2.0 the queue has three priorities (Net.PRIORITY): a change made now and a verify ask go first, a hello next,
 -- a catch-up last, so a courier's catch-up of thousands of records never holds up anything a player is waiting for.
+-- A fourth, URGENT, goes ahead of them all, for the one message another client is timing against (a welcome claim).
 -- Every chunk's wait in the queue is timed (Diagnostics "net.throttle_wait").
 --
 -- NOTHING IN ANYONE'S CHAT (the guild lead, 2026-12-04: "i cant clutter peoples stuff up"). Only the hidden addon
@@ -56,7 +57,11 @@ Net.REFILL = 1                 -- messages per second after the burst
 Net.ROSTER_TTL = 10            -- seconds the guild roster index is reused
 Net.WHISPER_ECHO = 10          -- seconds a "No player named" line for a name we whispered is hidden
 Net.CHANNELS = { GUILD = true, PARTY = true, RAID = true, WHISPER = true }
-Net.PRIORITY = { NOW = 1, HELLO = 2, BULK = 3 }   -- 1 leaves first; a send that names none is NOW (the 3.1 behaviour)
+-- 1 leaves first; a send that names none is NOW (the 3.1 behaviour). URGENT (0) is for a message another GuildKeeper is
+-- timing against, never for records: a welcome claim must land inside the other officer's welcome delay, and every
+-- sync sends at NOW, so a claim at NOW could wait a minute behind a catch-up (2026-12-05 review). It still takes a
+-- token like any chunk, so nothing goes faster than the throttle allows.
+Net.PRIORITY = { URGENT = 0, NOW = 1, HELLO = 2, BULK = 3 }
 Net.DROP_REASONS = { "non-guild", "wrong-guild", "untrusted-rank", "bad-checksum", "malformed", "duplicate",
 	"timeout", "self", "wrong-prefix", "too-large", "send-failed", "unknown-kind", "offline",
 	-- an untrusted peer's summary inside the sync's gap (Core/ExceptionSync.lua, 2026-12-04)
