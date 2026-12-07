@@ -313,12 +313,15 @@ function WatchList.WarningText(context, name, realm, guid)
 end
 
 --- Warns in the chat frame, with a sound, when a listed person turns up.
---- Quiet for QUIET_SECONDS per person and place afterwards.
+--- Quiet for QUIET_SECONDS per listed person afterwards, wherever they turn up next: one person found by /who, then
+--- queued, then refused a whisper was three red lines and three raid-warning sounds, which read as three people
+--- (the guild lead, 2026-12-06: "i think the watch feature is duplicating it"). A sighting that only might be them
+--- (a near name) is quieted apart from an exact one, so the exact warning and its sound are never swallowed.
 --- @return boolean warned
 function WatchList.Notice(context, name, realm, guid)
 	local text, how, entry = WatchList.WarningText(context, name, realm, guid)
 	if not text or not entry then return false end
-	local key = (entry.id or "?") .. "|" .. (WatchList.Norm(name) or guid or "?") .. "|" .. context
+	local key = (entry.id or WatchList.Norm(name) or guid or "?") .. "|" .. tostring(how)
 	local now = GK.API.GetTime and GK.API.GetTime() or 0
 	if quietUntil[key] and now < quietUntil[key] then return false end
 	quietUntil[key] = now + WatchList.QUIET_SECONDS

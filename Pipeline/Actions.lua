@@ -191,6 +191,16 @@ local function Whisper(candidate, template)
 	local target = candidate.fullName or candidate.name
 	if not target or target == "" then return false, nil end
 
+	-- The watch list's last word (Data/WatchList.lua Guard) refuses the whisper inside the client call, which returns
+	-- nothing either way: asked here first, so a refused whisper is not reported sent, counted in the stats or written
+	-- to the ledger as a contact (2026-12-06), and does not shut the whisper gate on a confirmation that never comes.
+	local WatchList = GK.WatchList
+	if WatchList and WatchList.Refuses and (WatchList.Refuses(target, candidate.guid)
+		or WatchList.Refuses(candidate.name, candidate.guid)) then
+		WatchList.Notice("send", target, nil, candidate.guid)
+		return false, nil
+	end
+
 	-- SendChatMessage returns nothing useful; Compat returns nil on a refused
 	-- protected call, which is indistinguishable from a normal return. So
 	-- success here means "the call did not error", not "the server delivered
@@ -794,6 +804,19 @@ function Actions.Process(candidate)
 	end
 
 	local wantsWhisper, wantsInvite = plan.whisper, plan.invite
+
+	-- Claimed the moment before it leaves (2026-12-06, Pipeline/Claims.lua): every other recruiter's copy marks them
+	-- contacted. A reply is already ours; an invite the player typed is said but never refused.
+	if not isReply and (wantsWhisper or wantsInvite) and GK.Claims then
+		local ok, why, by = GK.Claims.Contact(candidate, candidate.forceInvite)
+		if not ok then
+			result.skipped = true
+			result.reason = "claimed"
+			result.claimedBy = by
+			result.claimedHow = why
+			return result
+		end
+	end
 
 	local template
 

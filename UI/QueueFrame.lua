@@ -521,6 +521,14 @@ function QueueFrame.WhisperRow(key)
 	local template = GK.Templates.Choose(guildKey, true)
 	if not template then return false, L["TPL_EMPTY"] end
 
+	-- claimed the moment before it leaves, as a press is (Pipeline/Claims.lua)
+	if GK.Claims and not GK.Claims.Contact(candidate) then
+		GK.Queue.Remove(candidate.key)
+		RemoveQuestion(candidate.key)
+		GK.Controller.Notify()
+		return false, "claimed"
+	end
+
 	local sent = GK.Actions.Whisper(candidate, template)
 	if not sent then return false, "whisper-failed" end
 

@@ -235,6 +235,16 @@ function Diagnostics.DepartureLines()
 	return lines
 end
 
+--- The line about the recruiters' contact claims (2026-12-06, Pipeline/Claims.lua): what this copy said and heard,
+--- how many leads it left to another recruiter, and the other recruiters' contacts it keeps. Nil with recruiting off.
+function Diagnostics.ClaimLines()
+	local C = GK.Claims
+	local s = C and C.Status and C.Status()
+	if not (s and s.on) then return nil end
+	return { format(L["DIAG_CLAIMS"], s.coordinated and L["DIAG_ON"] or L["DIAG_OFF"], s.held, s.contacted, s.sent,
+		s.heard, s.dropped, s.refused, s.collided, s.saved) }
+end
+
 --- One table of everything an install registered, from the hosts' own counts. The install tests compare it with
 --- the design's surface table (section 3); /gk diag prints it.
 function Diagnostics.Surfaces()
@@ -315,6 +325,7 @@ function Diagnostics.MoreLines()
 	for _, line in ipairs(Diagnostics.SyncLines() or {}) do lines[#lines + 1] = line end
 	for _, line in ipairs(Diagnostics.CourierLines()) do lines[#lines + 1] = line end
 	for _, line in ipairs(Diagnostics.DepartureLines() or {}) do lines[#lines + 1] = line end
+	for _, line in ipairs(Diagnostics.ClaimLines() or {}) do lines[#lines + 1] = line end
 	local bar = GK.IsActive("roster") and GK.RosterBar and GK.RosterBar.Status and GK.RosterBar.Status() or nil
 	if bar then
 		lines[#lines + 1] = format(L["DIAG_ROSTER_BAR"], bar.shown and L["DIAG_ON"] or L["DIAG_OFF"],

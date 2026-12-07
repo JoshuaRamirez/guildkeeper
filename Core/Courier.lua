@@ -68,7 +68,7 @@ Courier.SMALL_PAGE = 200         -- bytes a small page keeps under (one chunk)
 Courier.SETTINGS_TRIES = 2      -- times a session a push whose apply raises is tried before waiting for the next session
 Courier.PEER_FRESH = 1800        -- seconds a guildmate's hello counts toward choosing answerers (and they must be online)
 -- one letter each on the shared GKNet1 prefix; never one another sync uses (ExceptionSync H S D, DepartureSync K J X,
--- the Welcomer's claims W): Tests/courier.lua holds them apart
+-- the Welcomer's claims W, the recruiters' contact claims R): Tests/courier.lua holds them apart
 Courier.KINDS = { HELLO = "C", BUCKETS = "B", KEYS = "P", DELTA = "E", VERIFY = "V" }
 Courier.DROPS = { "wrong-guild", "malformed", "ttl", "future", "beyond-horizon", "origin-not-member", "untrusted-rank",
 	"forged", "too-large", "private", "carry-full", "topic-off" }

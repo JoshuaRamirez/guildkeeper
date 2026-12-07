@@ -226,7 +226,22 @@ function Ledger.IsEligible(playerKey, now, guildKey)
 		if why == "quit" then return false, "left" end
 	end
 
-	if not entry then return true end
+	-- Another recruiter has them (2026-12-06, Pipeline/Claims.lua): whispered or invited within the recontact window,
+	-- or holding them in their queue right now. Asked by every key the person is known by, as below.
+	local claims = GK.Claims
+	local function Claimed()
+		if not (claims and claims.Blocks) then return nil end
+		local name, realm, guid = entry and entry.name, entry and entry.realm, entry and entry.guid
+		if not entry and type(playerKey) == "string" then
+			if playerKey:find("^Player%-") then guid = playerKey else name = playerKey end
+		end
+		return claims.Blocks(name, realm, guid)
+	end
+
+	if not entry then
+		if Claimed() then return false, "claimed" end
+		return true
+	end
 
 	if entry.joined then return false, "joined" end
 	if entry.declined then return false, "declined" end
@@ -240,6 +255,8 @@ function Ledger.IsEligible(playerKey, now, guildKey)
 	-- way to observe that, so the honest position is to stop rather than to
 	-- retry on a timer and hope.
 	if entry.guilded then return false, "guilded" end
+
+	if Claimed() then return false, "claimed" end
 
 	if not GK.Config.Get("ledger.recontactEnabled") then
 		return false, "contacted"

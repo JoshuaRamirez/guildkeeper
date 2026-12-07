@@ -11,6 +11,20 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
 
 ### Added
 
+- **Recruiters tell each other who they have whispered, so nobody is pitched twice**: every recruiter's GuildKeeper
+  gets the same scan bands and the same Chat Watch, so the same "LF guild" line or `/who` page reached everyone and
+  each copy, knowing only its own whispers, queued and pitched the same people. Now the moment a cold lead (a `/who`
+  hit or a Chat Watch line) enters your queue, your GuildKeeper claims it on the guild's hidden addon channel, and
+  every other recruiter's copy drops that person from its queue; when two claim at once the lower name keeps them, as
+  with welcomes. The moment before a whisper or invite leaves, a second claim says they were contacted, and everyone
+  else leaves them alone for the recontact window (30 days by default), matched by character id, Name-Realm and bare
+  name like your own ledger. Helpers count as much as officers. Someone logging in later learns the evening's contacts
+  through the guild sync (who, when and by whom; never the message). A reply or an applicant in your queue is yours to
+  answer and is never taken away. Each claim fits one network frame and is said twice, so a lost message settles
+  nothing on its own: on a simulated night with one frame in five lost, 600 people and three recruiters, every person
+  was pitched exactly once. `/gk diag` has a line for it. Saved data gains `peerContacts` in each guild's record,
+  add-only, pruned past the window.
+
 - **People removed from the guild are never recruited again, and people who left wait 90 days, quietly**: GuildKeeper
   now reads removals and departures from the guild's event log (the person removed, never the officer who removed
   them), and files a removal the moment a press on Remove Members shows in the roster. Recruiting then leaves those
@@ -116,6 +130,13 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
   entries open a floating window and which open a page of Options > AddOns > GuildKeeper. `/gk diag` counts both.
 
 ### Fixed
+
+- **A whisper the watch list refuses is no longer counted as sent**: the queue window's send reported it sent, wrote
+  a contact to the ledger and added it to the stats although nothing went out (and held the whisper gate shut waiting
+  for a confirmation that never came).
+- **One watch-list warning per person, not one per place**: a listed person found by `/who`, then queued, then refused
+  a whisper printed three red WATCH LIST lines with three raid-warning sounds, which read as three people. Now it is one
+  line and one sound per listed person every ten minutes, wherever they turn up.
 
 - **A pushed Roster, Kicker or Promoter setup no longer upsets a guild member still on Core 0.2.0**: 0.2.0 switched
   helper mode on for any of them it took (an officer then could not take a helper's results, and a pasted setup was no

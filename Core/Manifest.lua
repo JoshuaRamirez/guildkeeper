@@ -54,6 +54,7 @@ GK.Manifest = {
 		"Pipeline/Permissions.lua",
 		"Pipeline/Templates.lua",
 		"Pipeline/Queue.lua",
+		"Pipeline/Claims.lua",
 		"Pipeline/InviteFlow.lua",
 		"Pipeline/Actions.lua",
 		"Pipeline/RecruiterSetup.lua",
