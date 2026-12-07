@@ -6,7 +6,8 @@ select(2, ...).Loaded[#select(2, ...).Loaded + 1] = "UI/SyncFrame.lua" -- stamp
 -- a sync screen", and "i cant clutter peoples stuff up".
 --
 -- So the page says plainly what goes where and lets each player choose: a Sync box per dataset (on by default), and
--- per settings feature a Push box (off by default: nobody pushes until they tick it) and a Take box (on: a push from a
+-- per settings feature a Push box (on by default for the guild master, off for every other rank until they tick it;
+-- the line under it says when it went out and who took it) and a Take box (on: a push from a
 -- higher rank is taken; a lower rank can never change anything here). The rows are made from the catalog, grouped by
 -- addon, and remade when an addon registers more (the bus topic "sync"). Everything the boxes switch is in
 -- Core/SyncCatalog.lua; this page only shows and passes the ticks.
@@ -115,16 +116,37 @@ function UI.DataDetail(spec)
 	return table.concat(parts, ", ")
 end
 
---- A settings row's second line: who its settings were last taken from, or that a push waits on the Take box.
+UI.PUSH_NAMES = 3   -- names a push's line lists before it only counts
+
+--- What became of my push of a feature: when it went out and who took it, or nil when I have none out.
+function UI.PushLine(spec)
+	local report = GK.Sync.PushReport and GK.Sync.PushReport(spec.id)
+	if not report then return nil end
+	if report.tooLarge then return format(L["SYNC_PUSH_TOO_LARGE"], report.tooLarge, GK.Courier.RECORD_MAX) end
+	local when = report.at and date("%Y-%m-%d %H:%M", report.at) or "?"
+	if report.took == 0 then return format(L["SYNC_PUSHED_NONE"], when) end
+	local names = {}
+	for i = 1, math.min(#report.names, UI.PUSH_NAMES) do names[i] = report.names[i] end
+	local list = table.concat(names, ", ")
+	if #report.names > UI.PUSH_NAMES then list = format(L["SYNC_PUSHED_MORE"], list, #report.names - UI.PUSH_NAMES) end
+	return format(L["SYNC_PUSHED_TOOK"], when, report.took, list)
+end
+
+--- A settings row's second line: what became of my push, then who its settings were last taken from, or that a
+--- push waits on the Take box.
 function UI.FeatureDetail(spec)
 	local live = GK.Sync.Live()
 	if not live then return "" end
+	local parts = {}
+	parts[#parts + 1] = UI.PushLine(spec)
 	local from = live.state and live.state.appliedFrom and live.state.appliedFrom[spec.id]
-	if not GK.Sync.TakeOn(spec.id) and live.Winner then
-		local win = live.Winner(spec.id)
-		if win then return format(L["SYNC_HELD"], tostring(win.o)) end
+	local held = not GK.Sync.TakeOn(spec.id) and live.Winner and live.Winner(spec.id)
+	if held then
+		parts[#parts + 1] = format(L["SYNC_HELD"], tostring(held.o))
+	elseif from then
+		parts[#parts + 1] = format(L["SYNC_TAKEN_FROM"], tostring(from))
 	end
-	return from and format(L["SYNC_TAKEN_FROM"], tostring(from)) or ""
+	return table.concat(parts, " ")
 end
 
 --- The rows, from the catalog: per addon (GuildKeeper first, then in the order they joined) a header, its datasets

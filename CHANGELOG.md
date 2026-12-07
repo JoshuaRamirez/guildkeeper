@@ -27,6 +27,13 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
 
 ### Changed
 
+- **The guild master's settings go to officers without ticking each Push box** (the guild lead, 2026-12-06: "did the
+  thing get setup to transfer my settings automatically?"). On the guild master's own copy every Push box is on until
+  unticked; every other rank still pushes only what it ticks. The first round after the update prints "Your settings
+  now go to officers automatically: /gk sync to choose." Each guildmate who takes a push acknowledges it, and the
+  pusher's Sync page says when the push went out and who took it, or that it is too large to send (the recruiter's
+  default message pools are). A push relayed by an officer is still held until the guild master is online. Five
+  locales.
 - **The Roster bar and the recruiting bar stay still in combat** (the guild lead, 2026-12-06: "the roster bar doesn't
   need to change during combat"). The Roster bar no longer shows a combat line, grows 14 px or hides its button: a
   secure attribute driver (`"[combat] nil; macro"`) clears the button's action type for the fight, so a press does

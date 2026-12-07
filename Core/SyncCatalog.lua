@@ -28,7 +28,8 @@ select(2, ...).Loaded[#select(2, ...).Loaded + 1] = "Core/SyncCatalog.lua" -- st
 --   id, addon, title, group    as above ("deals.thresholds")
 --   collect    fn() -> { [path] = value }: the feature's settings as they are here
 --   apply      fn(path, value) -> false to refuse: one setting a higher rank pushed
--- A feature is pushed down the ranks when its Push box is ticked on the pusher's Sync screen, and taken only where
+-- A feature is pushed down the ranks when its Push box is ticked on the pusher's Sync screen (on until unticked for the
+-- guild master, 2026-12-06), and taken only where
 -- its Take box is ticked and the pusher's rank is above the taker's (Core/Courier.lua, "Settings").
 
 local _, GK = ...
@@ -368,6 +369,8 @@ local function Round(gen)
 	if gen ~= generation or not live then return end
 	live.Collect()
 	live.Scan()
+	-- the guild master's first round on this version: his settings now go out without a ticked box, and he is told
+	if live.DefaultPushNotice() then GK.Print(L["SYNC_GM_PUSH_DEFAULT"]) end
 	live.ResolveSettings()
 	live.Hello("GUILD")
 end
@@ -491,7 +494,17 @@ end
 function Sync.SetCarry(on) Sync.Prefs().carry = on and true or false; GK.Bus.Changed() end
 
 function Sync.DataOn(id) return Sync.Prefs().data[id] ~= false end
-function Sync.PushOn(id) return Sync.Prefs().push[id] == true end
+--- A feature's Push box: as ticked, or untouched on for the guild master and off for every other rank.
+function Sync.PushOn(id)
+	if live then return live.PushOn(id) end
+	local v = Sync.Prefs().push[id]
+	if v ~= nil then return v == true end
+	local me = GK.Share and GK.Share.Me and GK.Share.Me()
+	local m = me and GK.Net.Member(me)
+	return m ~= nil and tonumber(m.rankIndex) == 0
+end
+--- What became of my push of a feature (Courier c.PushReport), or nil.
+function Sync.PushReport(id) return live and live.PushReport(id) or nil end
 function Sync.TakeOn(id) return Sync.Prefs().take[id] ~= false end
 function Sync.CarryOn() return Sync.Prefs().carry ~= false end
 

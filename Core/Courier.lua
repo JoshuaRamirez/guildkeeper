@@ -33,6 +33,13 @@ select(2, ...).Loaded[#select(2, ...).Loaded + 1] = "Core/Courier.lua" -- stamp
 -- or above, who holds it believed, is believed; anything else is PENDING -- kept and carried, never applied -- until
 -- the writer, asked with a VERIFY when online, says yes (or a vouching guildmate brings the same version).
 --
+-- THE GUILD MASTER'S PUSH (2026-12-06). On the guild master's own GuildKeeper every settings feature is pushed unless
+-- unticked; every other rank pushes only what it ticks (c.PushState). A push relayed by an officer is still held
+-- pending until the guild master is online to say yes: the game vouches only for who SENDS a message, so an
+-- officer relaying "the guild master's" settings could have written them, and nothing short of a public-key signature
+-- (the client has none; GuildKeeper carries none) tells the two apart. Each guildmate who takes a push acknowledges it ("<feature>#ack@<me>", a record of
+-- the settings topic, c.ScanAcks), so the pusher's Sync screen says when it went out and who took it.
+--
 -- REMOVALS. A removal is a record too (a tombstone), so a guildmate who was offline learns of it. A tombstone older
 -- than its topic's horizon (60 days by default) is dropped, and the topic's floor moves to its stamp: a record I do
 -- not hold and that was last written before my floor is refused, because it may be the ghost of one removed and
@@ -186,6 +193,7 @@ function Courier.New(o)
 		pendingBy = {},   -- writer's name key -> { [topic .. "\n" .. key] = true }: asked again when they say hello
 		able = {},        -- topic -> whether its addon could write records in when last asked, this session
 		raised = {},      -- feature .. "#" .. push stamp -> how often its apply raised this session
+		tooLarge = {},    -- feature -> the bytes of a push too large to send, as last collected
 	}
 	local stats = c.stats
 	local note = o.note or function(_, _) end
@@ -197,8 +205,6 @@ function Courier.New(o)
 
 	--- Whether a data topic syncs here (its "Sync" box). On unless switched off.
 	function c.DataOn(id) return prefs.data[id] ~= false end
-	--- Whether I push a settings feature to lower ranks (its "Push" box). Off unless switched on.
-	function c.PushOn(f) return prefs.push[f] == true end
 	--- Whether I take a settings feature from higher ranks (its "Take" box). On unless switched off.
 	function c.TakeOn(f) return prefs.take[f] ~= false end
 	--- Whether one setting is pinned here (never overwritten by a push).
@@ -221,6 +227,22 @@ function Courier.New(o)
 		return m and tonumber(m.rankIndex) or 99
 	end
 	c.MyRank = MyRank
+
+	--- Whether I push a settings feature to lower ranks (its "Push" box). A box I ticked or unticked is my answer.
+	--- Untouched, it is on for the guild master (rank 0) and off for every other rank (the guild lead, 2026-12-06:
+	--- his settings go to officers without ticking each box). Nil while the roster does not know my rank yet: then
+	--- nothing is pushed and nothing withdrawn.
+	function c.PushState(f)
+		local v = prefs.push[f]
+		if v ~= nil then return v == true end
+		local m = o.member(o.me)
+		local rank = m and tonumber(m.rankIndex)
+		if rank == nil then return nil end
+		return rank == 0
+	end
+	function c.PushOn(f) return c.PushState(f) == true end
+	--- Whether a feature's Push is on only by the guild master's default (no box touched).
+	function c.PushByDefault(f) return prefs.push[f] == nil and c.PushOn(f) end
 
 	local function Trusted(rank) return (tonumber(rank) or 99) <= (tonumber(o.trustRank()) or 1) end
 
@@ -1128,7 +1150,8 @@ function Courier.New(o)
 	-- -----------------------------------------------------------------------
 
 	--- My push records: one per settings feature whose Push box is on (key "<feature>@<me>"); a box switched off
-	--- withdraws mine (a removal). Returns how many were stamped.
+	--- withdraws mine (a removal). Then my acknowledgements of the pushes I took (ScanAcks). Returns how many were
+	--- stamped.
 	function c.ScanSettings()
 		local spec = Spec("settings")
 		if not spec then return 0 end
@@ -1138,29 +1161,103 @@ function Courier.New(o)
 		for _, f in ipairs(o.catalog.Features()) do
 			local key = f.id .. "@" .. meKey
 			local rec = st.rep[key]
-			if c.PushOn(f.id) then
+			-- nil while my rank is not known yet: a default push neither goes out nor is withdrawn
+			local on = c.PushState(f.id)
+			if on == true then
 				local ok, leaves = pcall(f.collect)
 				local x, size = nil, 0
 				if ok and type(leaves) == "table" then x, size = Courier.ValueHash(leaves) end
+				c.tooLarge[f.id] = nil
 				if x and size > Courier.RECORD_MAX then
-					-- every guildmate would refuse it: counted here, never sent
+					-- every guildmate would refuse it: counted here, never sent, and the Sync screen says so
 					Drop("too-large", "settings")
+					c.tooLarge[f.id] = size
 					x = nil
 				end
 				if x and (not rec or rec.d or rec.x ~= x) then
 					Stamp(st, key, Copy(leaves), x)
 					changed[#changed + 1] = key
 				end
-			elseif rec and not rec.d then
+			elseif on == false and rec and not rec.d then
 				Stamp(st, key, nil)
 				changed[#changed + 1] = key
 			end
 		end
+		c.ScanAcks(changed)
 		if #changed > 0 then
 			Dirty("settings")
 			SendRecords("settings", changed, "GUILD", nil, GK.Net.PRIORITY.NOW)
 		end
 		return #changed
+	end
+
+	--- The key of my acknowledgement of a feature's push ("<feature>#ack@<me>"). A feature id holds no "#", so it
+	--- never starts with a feature's push prefix ("<feature>@"): Winner, here and on older GuildKeepers, never reads one.
+	function Courier.AckKey(fid, writerKey) return fid .. "#ack@" .. writerKey end
+
+	--- My acknowledgements: per feature, the push stamp I last took ({ h = stamp }), so the pusher's Sync screen can
+	--- say who took it. Stamped as records of the settings topic, so they reach the pusher by the same catch-up as
+	--- everything else (and a relayed one is believed by the same rule as a push). Adds the keys stamped to `changed`
+	--- (or sends them itself). Returns how many were stamped.
+	function c.ScanAcks(changed)
+		local st = Topic("settings", true)
+		if not st then return 0 end
+		local own = changed == nil
+		changed = changed or {}
+		local n = 0
+		for _, f in ipairs(o.catalog.Features()) do
+			local h = state.applied[f.id]
+			if type(h) == "string" then
+				local key = Courier.AckKey(f.id, meKey)
+				local rec = st.rep[key]
+				if not rec or rec.d or type(rec.v) ~= "table" or rec.v.h ~= h then
+					local v = { h = h }
+					Stamp(st, key, v, (Courier.ValueHash(v)))
+					changed[#changed + 1] = key
+					n = n + 1
+				end
+			end
+		end
+		if own and n > 0 then
+			Dirty("settings")
+			SendRecords("settings", changed, "GUILD", nil, GK.Net.PRIORITY.NOW)
+		end
+		return n
+	end
+
+	--- What became of my push of a feature: { at = when I last pushed it (realm seconds), took = how many guildmates
+	--- acknowledged taking exactly that push, names = theirs (sorted) }, { tooLarge = bytes } when Push is on and it is
+	--- over Courier.RECORD_MAX, or nil when I have no push of it out.
+	function c.PushReport(fid)
+		if c.tooLarge[fid] and c.PushOn(fid) then return { tooLarge = c.tooLarge[fid], took = 0, names = {} } end
+		local st = Topic("settings")
+		if not st then return nil end
+		local mine = st.rep[fid .. "@" .. meKey]
+		if not mine or mine.d then return nil end
+		local stamp = Clock.Decode(mine.h)
+		local names = {}
+		local prefix = fid .. "#ack@"
+		for key, rec in pairs(st.rep) do
+			if key:sub(1, #prefix) == prefix and not rec.d and not rec.p and type(rec.v) == "table"
+				and rec.v.h == mine.h then
+				names[#names + 1] = tostring(rec.o)
+			end
+		end
+		table.sort(names)
+		return { at = stamp and stamp.t or nil, took = #names, names = names }
+	end
+
+	--- True once, the first time the guild master's pushes go out only by default (no Push box touched): the line
+	--- saying so is printed then and never again.
+	function c.DefaultPushNotice()
+		if prefs.defaultPushNoted then return false end
+		for _, f in ipairs(o.catalog.Features()) do
+			if c.PushByDefault(f.id) then
+				prefs.defaultPushNoted = true
+				return true
+			end
+		end
+		return false
 	end
 
 	--- The push a feature takes here: the best-ranked believed push from a writer ranked above me (lower rank index),
@@ -1227,7 +1324,10 @@ function Courier.New(o)
 			end
 		end
 		stats.settingsApplied = stats.settingsApplied + applied
-		if applied > 0 then note("courier.settings_push", ms() - started) end
+		if applied > 0 then
+			c.ScanAcks()
+			note("courier.settings_push", ms() - started)
+		end
 		return applied
 	end
 
