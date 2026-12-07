@@ -21,6 +21,22 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
 
 ### Added
 
+- **Guild chat is recorded by GuildKeeper itself, on by default, with trim options; GuildKeeper Chat is retired**
+  (the guild lead, 2026-12-06: "i want to retire the sep addon, and i want the default to record gchat, but to have
+  trim options"). The recorder (`Chat/Recorder.lua`) has no capability any more: every GuildKeeper records
+  `CHAT_MSG_GUILD`, `_OFFICER`, `_GUILD_ACHIEVEMENT` and `_GUILD_DISCORD`, nothing else (whispers belong to BoL
+  Whispers), into `GuildKeeperChat`, saved in `GuildKeeper.lua`. The Chat page (Options > AddOns > GuildKeeper > Chat,
+  five locales): record guild chat, record officer chat (the game only fires officer chat for ranks that can read it),
+  keep for N days (default 7, 0 = no day limit), at most N lines (default 10,000, 500 to 50,000), the client's chat and
+  combat logs (off unless switched on; at login only ever switched ON, so a member's own `/chatlog` is not undone), and
+  Clear now (two presses within ten seconds). Trims run at login and at `PLAYER_LOGOUT`, never in combat; a cut past a
+  tenth over the limit while recording also waits for the end of combat. The old histories (`GuildKeeperChatDB`,
+  `ChatRecorderDB`) are COPIED once each, guild lines only, merged by time with characters mapped and no line twice,
+  and left exactly as they were (the GoldLedger pattern); the copy is marked in `GuildKeeperChat.adopted`.
+  `GuildKeeper_Chat` and `ChatRecorder` are now stubs that only declare their saved variables and say at login they
+  can be switched off. `_G.ChatRecorder` (the whisper API) is no longer published: the history holds no whispers, and a
+  published API would empty the whisper window. Tests: `Tests/chat.lua` (108) and 15 new mutants, all killed.
+
 - **Kick exceptions by rule: class, level, rank and more, for the whole guild** (the guild lead, 2026-12-06: "i want
   to be able to setup kick exceptions that are rule based such as class, level, rank, etc as global rules"). A rule is
   a set of conditions, all of which must hold: `class`, `level` (at least, at most, between), `rank` (a list, or at or

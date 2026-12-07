@@ -1,14 +1,14 @@
 select(2, ...).Loaded[#select(2, ...).Loaded + 1] = "UI/ChatFrame.lua" -- stamp
 -- ChatFrame.lua
--- Layer: UI. The Chat Recorder page under Options > AddOns > GuildKeeper Chat (capability "chat"): the switches, the
--- cap, "guild and officer chat only", and a search over the recent history by person, channel and words with a
--- one-click "Guild only" box. ChatRecorder 1.0.0's settings page, moved into the core on 2026-11-28 (his rule: a
--- settings page, not slash commands).
+-- Layer: UI. The Chat page under Options > AddOns > GuildKeeper (every GuildKeeper, 2026-12-06): record guild chat,
+-- record officer chat, keep for N days, at most N lines, "Clear now", the client's own chat and combat logs, and a
+-- search over the history by person, channel and words. ChatRecorder 1.0.0's settings page, moved into the core on
+-- 2026-11-28 and made the core's own on 2026-12-06 (his rule: a settings page, not slash commands).
 
 local _, GK = ...
 local L = GK.L
 
-local UI = GK.NewModule("ChatFrame", "chat")
+local UI = GK.NewModule("ChatFrame")
 local CR = GK.Recorder
 
 local PAGE_W, PAGE_H = 620, 600
@@ -76,13 +76,31 @@ local function EditBox(parent, width, height)
 	return e
 end
 
---- The status line: the logs, how many lines are kept and how many the game hid.
+--- The status line: how many lines are kept, how many the game hid, and the client's logs.
 function UI.StatusText()
 	local db = CR.db
 	local chat, combat = CR.IsLogging()
-	return L["CHAT_STATUS"]:format(chat and L["CHAT_ON"] or L["CHAT_OFF"], combat and L["CHAT_ON"] or L["CHAT_OFF"],
-		GK.GroupDigits(#db.lines), GK.GroupDigits(db.hidden))
-		.. " " .. L["CHAT_DETAIL"]:format(GK.GroupDigits(db.peopleCount or 0))
+	return L["CHAT_STATUS"]:format(GK.GroupDigits(#db.lines), GK.GroupDigits(db.hidden),
+		chat and L["CHAT_ON"] or L["CHAT_OFF"], combat and L["CHAT_ON"] or L["CHAT_OFF"])
+end
+
+--- "Clear now" asks once: the first press arms it and says so, a second press within ten seconds clears.
+function UI.ClearPressed(now)
+	now = now or time()
+	if page and page.clearArmed and now - page.clearArmed <= 10 then
+		page.clearArmed = nil
+		local n = CR.Clear(CR.db)
+		page.clear:SetText(L["CHAT_CLEAR"])
+		GK.Print(L["CHAT_CLEARED"], GK.GroupDigits(n))
+		UI.Refresh()
+		UI.RunSearch()
+		return n
+	end
+	if page then
+		page.clearArmed = now
+		page.clear:SetText(L["CHAT_CLEAR_CONFIRM"])
+	end
+	return nil
 end
 
 function UI.Refresh()
@@ -94,7 +112,7 @@ function UI.RunSearch()
 	if not page then return {} end
 	local found, matched = CR.API.Search({
 		person = page.person:GetText(), channel = page.channel:GetText(), text = page.text:GetText(),
-		guild = page.guildFilter:GetChecked() and true or false, limit = RESULT_MAX,
+		limit = RESULT_MAX,
 	})
 	if #found == 0 then
 		page.count:SetText(L["CHAT_NO_RESULTS"])
@@ -127,54 +145,80 @@ local function Build()
 	if intro.SetWordWrap then intro:SetWordWrap(true) end
 	page.intro = intro
 
-	page.chatLog = Checkbox(page, L["CHAT_LOG"], nil, intro, INTRO_GAP, function() return s.chatLog end,
+	page.record = Checkbox(page, L["CHAT_RECORD"], L["CHAT_RECORD_TIP"], intro, INTRO_GAP,
+		function() return s.record end, function(v) s.record = v UI.Refresh() end)
+	page.officer = Checkbox(page, L["CHAT_OFFICER"], L["CHAT_OFFICER_TIP"], page.record, page.record.nextGap,
+		function() return s.officer end, function(v) s.officer = v UI.Refresh() end)
+
+	--- A number box with its label before it and its hint after it, below `anchor`.
+	local function NumberRow(labelKey, hintText, anchor, gap, get, set)
+		local label = GK.Style.Text(page, "LABEL", L[labelKey], nil, "ARTWORK")
+		label:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 4, -(4 + gap))
+		local box = EditBox(page, 80, boxH)
+		box:SetPoint("LEFT", label, "RIGHT", 14, 0)
+		box:SetNumeric(true)
+		box:SetScript("OnShow", function(self) self:SetText(tostring(get())) end)
+		box:SetScript("OnEnterPressed", function(self)
+			set(tonumber(self:GetText()))
+			self:SetText(tostring(get()))
+			self:ClearFocus()
+			UI.Refresh()
+		end)
+		box:SetText(tostring(get()))
+		local labelW = math.ceil(label.GetStringWidth and label:GetStringWidth() or 110)
+		local hint = GK.Style.Text(page, "HINT", nil, "tip", "ARTWORK")
+		hint:SetPoint("TOPLEFT", box, "TOPRIGHT", 12, -2)
+		hint:SetWidth(math.max(120, PAGE_W - 16 - (20 + labelW + 14 + 80 + 12)))
+		hint:SetJustifyH("LEFT")
+		if hint.SetWordWrap then hint:SetWordWrap(true) end
+		hint:SetText(hintText)
+		local hintH = math.ceil((hint.GetStringHeight and hint:GetStringHeight() or 0) + 2)
+		-- the next row anchors to the label; the extra is what a wrapped hint adds below the box
+		label.nextGap = math.max(0, hintH - boxH) + 4
+		return label, box, hint
+	end
+
+	page.daysLabel, page.days, page.daysHint = NumberRow("CHAT_DAYS",
+		L["CHAT_DAYS_HINT"]:format(CR.DAYS_MAX), page.officer, page.officer.nextGap,
+		function() return s.days end,
+		function(v) s.days = CR.ClampDays(v) CR.Trim(db) end)
+	page.capLabel, page.cap, page.capHint = NumberRow("CHAT_CAP",
+		L["CHAT_CAP_HINT"]:format(GK.GroupDigits(CR.CAP_MIN), GK.GroupDigits(CR.CAP_MAX)), page.daysLabel,
+		page.daysLabel.nextGap + 6, function() return s.cap end,
+		function(v) s.cap = CR.ClampCap(v) CR.Trim(db) end)
+
+	local logAnchor = GK.CreateFrame("Frame", nil, page)
+	logAnchor:SetSize(1, 1)
+	logAnchor:SetPoint("TOPLEFT", page.capLabel, "BOTTOMLEFT", -4, -(page.capLabel.nextGap + 4))
+	page.chatLog = Checkbox(page, L["CHAT_LOG"], L["CHAT_LOG_TIP"], logAnchor, 2, function() return s.chatLog end,
 		function(v) s.chatLog = v CR.ApplyLogging(db) UI.Refresh() end)
 	page.combatLog = Checkbox(page, L["CHAT_COMBAT_LOG"], nil, page.chatLog, page.chatLog.nextGap,
 		function() return s.combatLog end, function(v) s.combatLog = v CR.ApplyLogging(db) UI.Refresh() end)
-	page.buffer = Checkbox(page, L["CHAT_BUFFER"], nil, page.combatLog, page.combatLog.nextGap,
-		function() return s.buffer end, function(v) s.buffer = v UI.Refresh() end)
-	page.guildOnly = Checkbox(page, L["CHAT_GUILD_ONLY"], L["CHAT_GUILD_ONLY_TIP"], page.buffer, page.buffer.nextGap,
-		function() return s.guildOnly end, function(v) s.guildOnly = v UI.Refresh() end)
 
-	local capLabel = GK.Style.Text(page, "LABEL", L["CHAT_CAP"], nil, "ARTWORK")
-	capLabel:SetPoint("TOPLEFT", page.guildOnly, "BOTTOMLEFT", 4, -(4 + page.guildOnly.nextGap))
-	page.capLabel = capLabel
-	local cap = EditBox(page, 80, boxH)
-	cap:SetPoint("LEFT", capLabel, "RIGHT", 14, 0)
-	cap:SetNumeric(true)
-	cap:SetScript("OnShow", function(self) self:SetText(tostring(s.cap)) end)
-	cap:SetScript("OnEnterPressed", function(self)
-		s.cap = CR.ClampCap(tonumber(self:GetText()))
-		CR.Compact(db)
-		self:SetText(tostring(s.cap))
-		self:ClearFocus()
-		UI.Refresh()
-	end)
-	cap:SetText(tostring(s.cap))
-	page.cap = cap
-
-	local capLabelW = math.ceil(capLabel.GetStringWidth and capLabel:GetStringWidth() or 110)
-	local capHintW = math.max(120, PAGE_W - 16 - (20 + capLabelW + 14 + 80 + 12))
-	local capHint = GK.Style.Text(page, "HINT", nil, "tip", "ARTWORK")
-	capHint:SetPoint("TOPLEFT", cap, "TOPRIGHT", 12, -2)
-	capHint:SetWidth(capHintW)
-	capHint:SetJustifyH("LEFT")
-	if capHint.SetWordWrap then capHint:SetWordWrap(true) end
-	capHint:SetText(L["CHAT_CAP_HINT"]:format(GK.GroupDigits(CR.CAP_MIN), GK.GroupDigits(CR.CAP_MAX)))
-	page.capHint = capHint
-	local capHintH = math.ceil((capHint.GetStringHeight and capHint:GetStringHeight() or 0) + 2)
-	local capExtra = math.max(0, capHintH - boxH)
+	local clear = GK.CreateFrame("Button", nil, page, "UIPanelButtonTemplate")
+	clear:SetHeight(boxH)
+	clear:SetText(L["CHAT_CLEAR_CONFIRM"])
+	local clearFs = clear.GetFontString and clear:GetFontString()
+	local clearW = math.max(100, math.ceil((clearFs and clearFs.GetStringWidth and clearFs:GetStringWidth() or 0) + 22))
+	clear:SetWidth(clearW)
+	clear:SetText(L["CHAT_CLEAR"])
+	clear:SetPoint("TOPLEFT", page.combatLog, "BOTTOMLEFT", 4, -(page.combatLog.nextGap + 4))
+	clear:SetScript("OnClick", function() UI.ClearPressed() end)
+	page.clear = clear
 
 	local status = GK.Style.Text(page, "HINT", nil, nil, "ARTWORK")
-	status:SetPoint("TOP", cap, "BOTTOM", 0, -(4 + capExtra))
-	status:SetPoint("LEFT", page, "LEFT", 20, 0)
-	status:SetWidth(PAGE_W - 40)
+	status:SetPoint("TOPLEFT", clear, "TOPRIGHT", 12, -2)
+	status:SetWidth(PAGE_W - 40 - clearW - 12)
 	status:SetJustifyH("LEFT")
 	if status.SetWordWrap then status:SetWordWrap(true) end
 	page.status = status
+	local statusBelow = GK.CreateFrame("Frame", nil, page)
+	statusBelow:SetSize(1, 1)
+	statusBelow:SetPoint("TOPLEFT", clear, "BOTTOMLEFT", 0, -4)
+	page.statusBelow = statusBelow
 
 	local head = GK.Style.SectionHeader(page, L["CHAT_SEARCH"])
-	head:SetPoint("TOPLEFT", status, "BOTTOMLEFT", -4, -4)
+	head:SetPoint("TOPLEFT", statusBelow, "BOTTOMLEFT", -4, -4)
 	page.head = head
 
 	local find = GK.CreateFrame("Button", nil, page, "UIPanelButtonTemplate")
@@ -205,24 +249,8 @@ local function Build()
 	page.person, page.channel, page.text = fields.CHAT_PERSON, fields.CHAT_CHANNEL, fields.CHAT_TEXT
 	find:SetPoint("LEFT", fields.CHAT_TEXT, "RIGHT", 12, 0)
 
-	-- The quick Guild filter: one click limits the search to guild and officer chat.
-	local guildFilter = GK.CreateFrame("CheckButton", nil, page, "UICheckButtonTemplate")
-	guildFilter:SetSize(CHECK_SIZE, CHECK_SIZE)
-	guildFilter:SetPoint("TOPLEFT", page.person, "BOTTOMLEFT", -8, -4)
-	local gtext = guildFilter.Text
-	if gtext then
-		GK.Style.Apply(gtext, "LABEL")
-	else
-		gtext = GK.Style.Text(guildFilter, "LABEL", nil, nil, "ARTWORK")
-		gtext:SetPoint("LEFT", guildFilter, "RIGHT", 4, 0)
-	end
-	gtext:SetText(L["CHAT_GUILD_FILTER"])
-	guildFilter.label = gtext
-	guildFilter:SetScript("OnClick", function() UI.RunSearch() end)
-	page.guildFilter = guildFilter
-
 	local count = GK.Style.Text(page, "HINT", nil, nil, "ARTWORK")
-	count:SetPoint("TOPLEFT", guildFilter, "BOTTOMLEFT", 4, -4)
+	count:SetPoint("TOPLEFT", page.person, "BOTTOMLEFT", -4, -6)
 	count:SetWidth(PAGE_W - 40)
 	count:SetJustifyH("LEFT")
 	page.count = count
@@ -243,7 +271,7 @@ local function Build()
 
 	page:SetScript("OnShow", function() UI.Refresh() UI.RunSearch() end)
 	UI.Refresh()
-	for _, key in ipairs({ "chatLog", "combatLog", "buffer", "guildOnly", "cap", "find", "guildFilter",
+	for _, key in ipairs({ "record", "officer", "days", "cap", "chatLog", "combatLog", "clear", "find",
 		"person", "channel", "text", "status", "count", "results" }) do
 		widgets[key] = page[key]
 	end

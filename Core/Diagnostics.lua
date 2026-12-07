@@ -280,7 +280,7 @@ function Diagnostics.Surfaces()
 		sections = panel.sections, pages = panel.keys, overview = panel.overview,
 		census = (censusHealth and censusHealth.nextNumber ~= nil) and censusHealth or nil,
 		rosterCounts = rosterCounts, rosterWindow = rosterWindow,
-		chat = GK.Recorder and GK.IsActive("chat") and GK.Recorder.Status and GK.Recorder.Status() or nil,
+		chat = GK.Recorder and GK.Recorder.Status and GK.Recorder.Status() or nil,   -- every GuildKeeper (2026-12-06)
 	}
 end
 
@@ -312,8 +312,9 @@ function Diagnostics.Lines()
 	---@type table?
 	local chat = s.chat
 	if chat then
-		lines[#lines + 1] = format(L["DIAG_CHAT"], chat.lines, chat.cap, chat.chars, chat.hidden,
-			math.floor(chat.bytes / 1024), chat.adopted, chat.guildOnly and L["DIAG_ON"] or L["DIAG_OFF"])
+		lines[#lines + 1] = format(L["DIAG_CHAT"], chat.lines or 0, chat.cap or 0, chat.days or 0, chat.chars or 0, chat.hidden or 0,
+			math.floor((chat.bytes or 0) / 1024), chat.adopted or 0, chat.record and L["DIAG_ON"] or L["DIAG_OFF"],
+			chat.officer and L["DIAG_ON"] or L["DIAG_OFF"])
 	end
 	return lines
 end

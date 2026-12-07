@@ -1,28 +1,28 @@
 ## Interface: 16001
 ## Title: GuildKeeper
 ## Group: GuildKeeper
-## Notes: GuildKeeper for World of Warcraft: Forever: the guild's roster facts, the watch list, the settings window and setup strings from your guild lead. Add GuildKeeper Recruiter, Welcomer, Kicker, Promoter or Chat to switch those on.
-## Notes-deDE: GuildKeeper für World of Warcraft: Forever: Mitgliederdaten, Beobachtungsliste, Einstellungsfenster und Einrichtungstexte deiner Gildenleitung. GuildKeeper Recruiter, Welcomer, Kicker, Promoter oder Chat schalten diese Teile ein.
-## Notes-frFR: GuildKeeper pour World of Warcraft : Forever : les données des membres, la liste de surveillance, la fenêtre de réglages et les textes de configuration de votre chef de guilde. Ajoutez GuildKeeper Recruiter, Welcomer, Kicker, Promoter ou Chat pour les activer.
-## Notes-esES: GuildKeeper para World of Warcraft: Forever: los datos de los miembros, la lista de vigilancia, la ventana de ajustes y los textos de configuración de tu líder. Añade GuildKeeper Recruiter, Welcomer, Kicker, Promoter o Chat para activarlos.
-## Notes-ruRU: GuildKeeper для World of Warcraft: Forever: данные о составе, список наблюдения, окно настроек и строки настройки от главы гильдии. GuildKeeper Recruiter, Welcomer, Kicker, Promoter или Chat включают эти части.
+## Notes: GuildKeeper for World of Warcraft: Forever: the guild's roster facts, the watch list, the settings window and setup strings from your guild lead. Records guild chat, with trim options. Add GuildKeeper Recruiter, Welcomer, Kicker or Promoter to switch those on.
+## Notes-deDE: GuildKeeper für World of Warcraft: Forever: Mitgliederdaten, Beobachtungsliste, Einstellungsfenster und Einrichtungstexte deiner Gildenleitung. Zeichnet den Gildenchat auf, mit Kürzungsoptionen. GuildKeeper Recruiter, Welcomer, Kicker oder Promoter schalten die übrigen Teile ein.
+## Notes-frFR: GuildKeeper pour World of Warcraft : Forever : les données des membres, la liste de surveillance, la fenêtre de réglages et les textes de configuration de votre chef de guilde. Enregistre le canal de guilde, avec des options de nettoyage. Ajoutez GuildKeeper Recruiter, Welcomer, Kicker ou Promoter pour activer le reste.
+## Notes-esES: GuildKeeper para World of Warcraft: Forever: los datos de los miembros, la lista de vigilancia, la ventana de ajustes y los textos de configuración de tu líder. Graba el chat de hermandad, con opciones de recorte. Añade GuildKeeper Recruiter, Welcomer, Kicker o Promoter para activar el resto.
+## Notes-ruRU: GuildKeeper для World of Warcraft: Forever: данные о составе, список наблюдения, окно настроек и строки настройки от главы гильдии. Записывает чат гильдии, с настройками обрезки. GuildKeeper Recruiter, Welcomer, Kicker или Promoter включают остальные части.
 ## Author: Blades of Law
 ## Version: @project-version@
 ## X-Curse-Project-ID: 1836230
 ## OptionalDeps: MelloUI
-## SavedVariables: GuildKeeperDB, GuildCrierDB
+## SavedVariables: GuildKeeperDB, GuildCrierDB, GuildKeeperChat
 ## X-GuildKeeper-Core: 1
 ## X-GuildKeeper-Global: GuildKeeper
-## X-GuildKeeper-API: ChatRecorder
 ## X-GuildKeeper-SavedVariable: GuildKeeperDB
 ## X-SlashAliases: DEMOTER, GOLD
 ## X-Bindings: ROSTER
 ## IconTexture: Interface\AddOns\GuildKeeper\Media\BoLLogo
 
 # GuildKeeper is the one copy of every feature's code: recruiting, welcoming, the roster rules and standings,
-# kicking, promoting, demoting and the chat recorder. Each feature is DORMANT until an addon that names this one as a
+# kicking, promoting, demoting and the guild chat recorder. The recorder is ON in every GuildKeeper (2026-12-06; its
+# history is GuildKeeperChat, saved here). Every other feature is DORMANT until an addon that names this one as a
 # dependency switches it on (GuildKeeper.Activate, Core/Core.lua): GuildKeeper_Recruiter, _Welcomer, _Kicker,
-# _Promoter, _Chat, and the guild lead's own GuildKeeper_GM, which switches on all but chat. Design:
+# _Promoter, and the guild lead's own GuildKeeper_GM. Design:
 # docs/design/2026-11-28-guildkeeper-fat-core-thin-shells.md.
 # The saved data is GuildKeeperDB, the table every GuildKeeper before this one loaded (SavedVariables/GuildKeeper.lua).
 # It loads when GuildKeeper_GM has loaded (its guild's lines change the defaults), else at PLAYER_LOGIN (Core/Init.lua).
@@ -146,7 +146,8 @@ UI/ExceptionsFrame.lua
 UI/RosterSettings.lua
 UI/RosterCommands.lua
 
-# The chat recorder (capability "chat", switched on by GuildKeeper_Chat, which owns GuildKeeperChatDB).
+# The guild chat recorder: every GuildKeeper, its history in GuildKeeperChat (2026-12-06). GuildKeeper_Chat and
+# ChatRecorder are stubs whose old saved histories are copied in once (Chat/Recorder.lua).
 Chat/Recorder.lua
 Chat/API.lua
 UI/ChatFrame.lua

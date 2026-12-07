@@ -1,9 +1,9 @@
 select(2, ...).Loaded[#select(2, ...).Loaded + 1] = "Chat/API.lua" -- stamp
 -- API.lua
--- Layer: the chat recorder (capability "chat"). What other addons may read: ChatRecorder's API, version 1, agreed
--- with GuildKeeper on 2026-11-21 and kept word for word when the recorder moved into the core (2026-11-28), so the
--- whisper window, the queue's reply context, GuildWhispers and BoL Whispers read it as before. Published as
--- _G.ChatRecorder.API by Chat/Recorder.lua, only while chat is on.
+-- Layer: the chat recorder. ChatRecorder's API, version 1, agreed with GuildKeeper on 2026-11-21. NOT PUBLISHED since
+-- 2026-12-06: the recorder keeps guild chat only, so Conversation, Unanswered and Replied (whisper questions) would
+-- answer nothing, and a published API makes GuildKeeper's whisper window read it instead of the session's whispers.
+-- The Chat page's search (UI/ChatFrame.lua) is the one caller, through GK.Recorder.API.
 --
 --   ChatRecorder.API.version                       1
 --   ChatRecorder.API.Conversation(name[, since[, limit]])

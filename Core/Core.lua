@@ -288,7 +288,8 @@ end
 -- ---------------------------------------------------------------------------
 -- Every feature's code is in this folder, and every feature is DORMANT until an addon built on it switches it
 -- on: GuildKeeper_Recruiter (recruiting), GuildKeeper_Welcomer (welcoming), GuildKeeper_Kicker (kick),
--- GuildKeeper_Promoter (promote, demote), GuildKeeper_Chat (chat) and the guild lead's GuildKeeper_GM (all but chat). A module declared with a capability
+-- GuildKeeper_Promoter (promote, demote) and the guild lead's GuildKeeper_GM. The guild chat recorder has no capability:
+-- it runs in every GuildKeeper (2026-12-06, Chat/Recorder.lua). A module declared with a capability
 -- runs no phase -- so it registers no event, hook, timer, frame, word, menu entry or page -- until that capability
 -- is on. Design: docs/design/2026-11-28-guildkeeper-fat-core-thin-shells.md, sections 1 and 2.
 
@@ -306,6 +307,8 @@ GK.CAPABILITIES = {
 	kick = { "roster" },
 	promote = { "roster" },
 	demote = { "roster" },
+	-- No module needs it since 2026-12-06 (the recorder runs in every GuildKeeper). Kept so an old GuildKeeper_Chat
+	-- (before its 2026-12-06 stub) that still calls GuildKeeper.Activate("chat") is not warned about.
 	chat = {},
 }
 

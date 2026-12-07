@@ -1,79 +1,72 @@
 select(2, ...).Loaded[#select(2, ...).Loaded + 1] = "Chat/Recorder.lua" -- stamp
 -- Recorder.lua
--- Layer: the chat recorder (capability "chat", switched on by GuildKeeper_Chat). ChatRecorder 1.0.0's recorder,
--- moved into the core on 2026-11-28 (his words: "2: replace ChatRecorder with Guild-only toggle").
+-- Layer: the guild chat recorder, ON in every GuildKeeper by default (2026-12-06, his words: "i want to retire the
+-- sep addon, and i want the default to record gchat, but to have trim options"). Until then it was capability "chat",
+-- dormant until the GuildKeeper_Chat plugin switched it on, and a character without that plugin lost its guild chat.
 --
--- WHAT IS RECORDED, AND WHERE (Forever/Guides/AddonDevelopment.md §1w).
---   * Logs/WoWChatLog.txt and the combat log: written by the CLIENT, switched on here at every login with
---     LoggingChat(true) and LoggingCombat(true). They survive a crash, which a saved variable does not, and they
---     are the only copy of a line the game hides from addons.
---   * GuildKeeperChatDB.lines: every CHAT_MSG_* event this client fires (or, with "guild and officer chat only"
---     on, those channels' lines alone), observed and never filtered: no chat frame hook, no message filter.
+-- WHAT IS RECORDED. Guild chat, guild achievements and the guild's Discord lines, and officer chat (the game sends
+-- CHAT_MSG_OFFICER only to those whose rank can read it, so that gate is the game's; the "officer chat" switch only
+-- lets someone who can read it keep it out). Nothing else: whispers belong to BoL Whispers and GuildWhispers. The
+-- GuildKeeper_Chat plugin kept EVERY chat line, whispers included; that stops here, and no whisper API is published
+-- any more (GuildKeeper's whisper window falls back to this session's whispers, Core/Compat.lua GK.ChatRecorder).
 --
--- WHY ITS OWN SAVED FILE. GuildKeeperChatDB is declared by GuildKeeper_Chat's .toc, so it is written to
--- SavedVariables/GuildKeeper_Chat.lua, never into GuildKeeper.lua (5.9 MB already). A saved variables file is one
--- Lua chunk, and Lua 5.1 allows 262,143 unique constants per chunk (WIM's history broke on exactly that limit).
+-- WHERE. GuildKeeperChat, declared by GuildKeeper's own .toc, so it is saved in SavedVariables/GuildKeeper.lua beside
+-- GuildKeeperDB. A saved variables file is one Lua chunk and Lua 5.1 allows 262,143 unique constants in it (WIM's
+-- history broke on exactly that limit); GuildKeeper.lua held about 93,000 on his account on 2026-12-05, so the
+-- history is bounded BY DEFAULT for members who never open the settings: CR.DAYS_DEFAULT days and CR.CAP_DEFAULT
+-- lines, one constant each, trimmed at login and at logout and never in combat.
 --
 -- WHY ONE STRING PER LINE. A line stored as a table of eight fields costs up to eight constants; as one
 -- tab-separated string it costs one. The text is the LAST field, so a tab inside a message cannot shift the others.
--- The format is ChatRecorder's, unchanged, so the Mac archive tool (Tools/cs/ChatArchive) reads both files alike.
+-- The format is ChatRecorder's, unchanged, so the Mac archive tool (Tools/cs/ChatArchive) reads every file alike.
 --
--- THE OLD HISTORY (design section 5). ChatRecorder is now a stub that still declares ChatRecorderDB. When that
--- holds lines and no `movedTo` mark, they are taken in once: the whole table when GuildKeeperChatDB is empty, else
--- merged by time with each line's character mapped. ChatRecorderDB is then left a mark saying where they went.
--- Nothing is written until logout, so a crash before then leaves the old file as it was and the next login adopts again.
+-- THE OLD HISTORY (the GoldLedger pattern). GuildKeeper_Chat and ChatRecorder are stubs that still declare their
+-- saved variables (GuildKeeperChatDB, ChatRecorderDB) and do nothing else. Their GUILD lines are COPIED in once each,
+-- merged by time with each line's character mapped, and the old tables are left exactly as they were: the copy is
+-- marked here (GuildKeeperChat.adopted), never there. Nothing is written until logout, so a crash before then leaves
+-- every file as it was and the next login copies again.
 
 local _, GK = ...
 local L = GK.L
 
-local Recorder = GK.NewModule("Recorder", "chat")
+-- No capability: every GuildKeeper records guild chat (the "chat" capability stays declared, Core/Core.lua, so an
+-- old GuildKeeper_Chat that still calls GuildKeeper.Activate("chat") is not warned about).
+local Recorder = GK.NewModule("Recorder")
 
 local CR = Recorder
 CR.VERSION = 1            -- the API version (Chat/API.lua): unchanged, every v1 field means what it meant
 CR.SCHEMA = 2             -- 2 (2026-11-30): a line may carry a detail field (flag "x"); see Encode
-CR.PEOPLE_MAX = 5000      -- people remembered by GUID (class, race, realm), the longest unseen dropped first
-CR.CAP_DEFAULT, CR.CAP_MIN, CR.CAP_MAX = 20000, 1000, 100000
+CR.PEOPLE_MAX = 2000      -- people remembered by GUID (class, race, realm), the longest unseen dropped first
+-- At most this many lines. A busy guild night on his account was 849 guild lines (2026-12-05), so 10,000 holds a
+-- week of heavy chat; each is one constant and about 130 bytes, about 1.3 MB of the saved file at most.
+CR.CAP_DEFAULT, CR.CAP_MIN, CR.CAP_MAX = 10000, 500, 50000
+-- Kept for this many days; 0 keeps lines until the line limit drops them. Seven matches the Mac archive's own trim.
+CR.DAYS_DEFAULT, CR.DAYS_MAX = 7, 365
 CR.SEP = "\t"
-CR.SAVED = "GuildKeeperChatDB"   -- the chat plugin's saved variable
-CR.OLD = "ChatRecorderDB"        -- the ChatRecorder stub's
+CR.SAVED = "GuildKeeperChat"     -- GuildKeeper's own saved variable for the history (GuildKeeper.toc)
+-- The old saved variables, copied from in this order: GuildKeeper_Chat's, then ChatRecorder's (when that was not
+-- already moved into GuildKeeper_Chat's, in which case its lines are there).
+CR.SOURCES = { "GuildKeeperChatDB", "ChatRecorderDB" }
 
--- Every CHAT_MSG_* event in the Forever client's own generated API documentation
--- (Blizzard_APIDocumentationGenerated/ChatInfoDocumentation.lua and its neighbours, 1.60.1), less the
--- two that carry addon traffic rather than anything printed: CHAT_MSG_ADDON and CHAT_MSG_ADDON_LOGGED.
-CR.EVENTS = {
-	"CHAT_MSG_ACHIEVEMENT", "CHAT_MSG_AFK", "CHAT_MSG_BG_SYSTEM_ALLIANCE", "CHAT_MSG_BG_SYSTEM_HORDE",
-	"CHAT_MSG_BG_SYSTEM_NEUTRAL", "CHAT_MSG_BN", "CHAT_MSG_BN_INLINE_TOAST_ALERT",
-	"CHAT_MSG_BN_INLINE_TOAST_BROADCAST", "CHAT_MSG_BN_INLINE_TOAST_BROADCAST_INFORM",
-	"CHAT_MSG_BN_INLINE_TOAST_CONVERSATION", "CHAT_MSG_BN_WHISPER", "CHAT_MSG_BN_WHISPER_INFORM",
-	"CHAT_MSG_BN_WHISPER_PLAYER_OFFLINE", "CHAT_MSG_CHANNEL", "CHAT_MSG_CHANNEL_JOIN",
-	"CHAT_MSG_CHANNEL_LEAVE", "CHAT_MSG_CHANNEL_LEAVE_PREVENTED", "CHAT_MSG_CHANNEL_LIST",
-	"CHAT_MSG_CHANNEL_NOTICE", "CHAT_MSG_CHANNEL_NOTICE_USER", "CHAT_MSG_COLLECTED_APPEARANCE",
-	"CHAT_MSG_COMBAT_FACTION_CHANGE", "CHAT_MSG_COMBAT_HONOR_GAIN", "CHAT_MSG_COMBAT_MISC_INFO",
-	"CHAT_MSG_COMBAT_XP_GAIN", "CHAT_MSG_COMMUNITIES_CHANNEL", "CHAT_MSG_CURRENCY", "CHAT_MSG_DND",
-	"CHAT_MSG_EMOTE", "CHAT_MSG_FILTERED", "CHAT_MSG_GUILD", "CHAT_MSG_GUILD_ACHIEVEMENT",
-	"CHAT_MSG_GUILD_DISCORD", "CHAT_MSG_GUILD_ITEM_LOOTED", "CHAT_MSG_IGNORED", "CHAT_MSG_INSTANCE_CHAT",
-	"CHAT_MSG_INSTANCE_CHAT_LEADER", "CHAT_MSG_LOOT", "CHAT_MSG_MONEY", "CHAT_MSG_MONSTER_EMOTE",
-	"CHAT_MSG_MONSTER_PARTY", "CHAT_MSG_MONSTER_SAY", "CHAT_MSG_MONSTER_WHISPER", "CHAT_MSG_MONSTER_YELL",
-	"CHAT_MSG_OFFICER", "CHAT_MSG_OPENING", "CHAT_MSG_PARTY", "CHAT_MSG_PARTY_LEADER",
-	"CHAT_MSG_PET_BATTLE_COMBAT_LOG", "CHAT_MSG_PET_BATTLE_INFO", "CHAT_MSG_PET_INFO", "CHAT_MSG_PING",
-	"CHAT_MSG_RAID", "CHAT_MSG_RAID_BOSS_EMOTE", "CHAT_MSG_RAID_BOSS_WHISPER", "CHAT_MSG_RAID_LEADER",
-	"CHAT_MSG_RAID_WARNING", "CHAT_MSG_RESTRICTED", "CHAT_MSG_SAY", "CHAT_MSG_SKILL", "CHAT_MSG_SYSTEM",
-	"CHAT_MSG_TARGETICONS", "CHAT_MSG_TEXT_EMOTE", "CHAT_MSG_TRADESKILLS", "CHAT_MSG_VOICE_TEXT",
-	"CHAT_MSG_WHISPER", "CHAT_MSG_WHISPER_INFORM", "CHAT_MSG_YELL",
-}
-
---- The guild's own channels: what "guild and officer chat only" keeps (the event names without CHAT_MSG_).
+--- The guild's own channels (the event names without CHAT_MSG_): what is recorded, and what is copied in.
 CR.GUILD = { GUILD = true, OFFICER = true, GUILD_ACHIEVEMENT = true, GUILD_DISCORD = true }
 
--- Events where the line is his own words going out, whoever the second argument names.
+-- The events listened to: the guild's channels above, nothing else.
+CR.EVENTS = { "CHAT_MSG_GUILD", "CHAT_MSG_OFFICER", "CHAT_MSG_GUILD_ACHIEVEMENT", "CHAT_MSG_GUILD_DISCORD" }
+
+-- Events where the line is his own words going out, whoever the second argument names (kept for adopted lines'
+-- meaning; no such event is listened to now).
 local OUTBOUND = { WHISPER_INFORM = true, BN_WHISPER_INFORM = true }
 
--- The detail field (schema 2): short keys, "k=v" pairs joined by ";". What WIM keeps of a line is its time, words,
--- direction, the other side's name (a BattleTag for Battle.net) and class, and a GM mark; this keeps all of that and
--- what WIM drops: the chat flag the event carries (GM, DEV, AFK, DND), the channel's number and base name, the
--- language, the line ID, the Battle.net account and BattleTag, the second name an emote or whisper names, the
--- mobile mark and the zone channel. Only the keys with a value are written.
+-- The detail field (schema 2): short keys, "k=v" pairs joined by ";": the chat flag the event carries (GM, DEV, AFK,
+-- DND), the channel's number and base name, the language, the line ID, the Battle.net account and BattleTag, the
+-- second name an emote names, the mobile mark and the zone channel. Only the keys with a value are written.
 CR.META_KEYS = { "f", "n", "cb", "l", "t", "i", "p", "bt", "m", "z" }
+
+local function InCombat()
+	local api = GK.API
+	return type(api) == "table" and type(api.InCombatLockdown) == "function" and api.InCombatLockdown() and true or false
+end
 
 local function IsSecret(v)
 	local probe = rawget(_G, "issecretvalue")
@@ -123,21 +116,32 @@ function CR.ClampCap(n)
 	return n
 end
 
+function CR.ClampDays(n)
+	n = math.floor(tonumber(n) or CR.DAYS_DEFAULT)
+	if n < 0 then return 0 end
+	if n > CR.DAYS_MAX then return CR.DAYS_MAX end
+	return n
+end
+
 --- Reads a database, creating or completing it. Never discards a line it does not understand.
 function CR.LoadDB(saved)
 	local db = type(saved) == "table" and saved or {}
 	db.schema = db.schema or CR.SCHEMA
 	db.settings = type(db.settings) == "table" and db.settings or {}
 	local s = db.settings
-	if s.chatLog == nil then s.chatLog = true end
-	if s.combatLog == nil then s.combatLog = true end
-	if s.buffer == nil then s.buffer = true end
-	if s.guildOnly == nil then s.guildOnly = false end   -- everything, as ChatRecorder kept
+	if s.record == nil then s.record = true end        -- on by default (his decision, 2026-12-06)
+	if s.officer == nil then s.officer = true end       -- officer chat, for those the game shows it to
+	-- The client's own chat and combat logs are OFF unless asked for: they write files on the player's disk, and a
+	-- member who never opened the settings did not ask for that. An adopted GuildKeeper_Chat history brings its own.
+	if s.chatLog == nil then s.chatLog = false end
+	if s.combatLog == nil then s.combatLog = false end
 	s.cap = CR.ClampCap(s.cap or CR.CAP_DEFAULT)
+	s.days = CR.ClampDays(s.days or CR.DAYS_DEFAULT)
 	db.lines = type(db.lines) == "table" and db.lines or {}
 	db.chars = type(db.chars) == "table" and db.chars or {}
 	db.seq = tonumber(db.seq) or #db.lines
 	db.hidden = tonumber(db.hidden) or 0
+	db.adopted = type(db.adopted) == "table" and db.adopted or {}
 	-- schema 2: who each character is (realm, faction, class, client, guild) and who each sender was, by GUID
 	db.charInfo = type(db.charInfo) == "table" and db.charInfo or {}
 	db.people = type(db.people) == "table" and db.people or {}
@@ -184,6 +188,33 @@ function CR.Compact(db)
 	return extra
 end
 
+--- The trim options, applied: lines older than `days` days go (0 keeps them), then the oldest past the line limit.
+--- Never in combat (it rebuilds the table); returns how many lines went, or nil when it did not run.
+--- A line it cannot read has no time, so only the line limit can drop it.
+function CR.Trim(db, now)
+	if not db or InCombat() then return nil end
+	local dropped = 0
+	local days = db.settings.days or 0
+	if days > 0 then
+		local cutoff = (now or time()) - days * 86400
+		local kept = {}
+		for _, line in ipairs(db.lines) do
+			local t = type(line) == "string" and tonumber(line:match("^%d+\t(%d+)\t"))
+			if t and t < cutoff then dropped = dropped + 1 else kept[#kept + 1] = line end
+		end
+		if dropped > 0 then db.lines = kept end
+	end
+	return dropped + CR.Compact(db)
+end
+
+--- "Clear now": every line goes; the switches, the characters and who they are stay. Returns how many went.
+function CR.Clear(db)
+	if not db then return 0 end
+	local n = #db.lines
+	db.lines = {}
+	return n
+end
+
 --- One line as stored: seq, time, event (without CHAT_MSG_), character index, who, GUID, channel,
 --- flags, text. Flags: "s" when the game hid the words or the sender from addons, "o" when the line
 --- is his own words going out, "c" when the game marked the line censored, "x" when a detail field
@@ -220,11 +251,12 @@ function CR.Decode(line)
 	}
 end
 
---- Whether a line from `event` is kept under the current settings.
+--- Whether a line from `event` is kept under the current settings: guild channels only, officer chat by its switch.
 function CR.Keeps(db, event)
-	if not (db and db.settings.buffer) then return false end
-	if db.settings.guildOnly then return CR.GUILD[(event:gsub("^CHAT_MSG_", ""))] == true end
-	return true
+	if not (db and db.settings.record) then return false end
+	local short = event:gsub("^CHAT_MSG_", "")
+	if short == "OFFICER" then return db.settings.officer == true end
+	return CR.GUILD[short] == true
 end
 
 --- The detail of one event from the chat event's own arguments (CHAT_MSG_* payload order), each read only when
@@ -344,114 +376,113 @@ function CR.Record(db, event, text, who, channelName, guid, now, x)
 		who, guid, channelName, flags, text, meta)
 	local lines = db.lines
 	lines[#lines + 1] = line
-	if #lines > db.settings.cap + math.floor(db.settings.cap / 10) then CR.Compact(db) end
+	-- a tenth over the limit, the oldest go: outside combat only (the trim's rule); in combat it waits for the next line
+	if #lines > db.settings.cap + math.floor(db.settings.cap / 10) and not InCombat() then CR.Compact(db) end
 	if CR.OnLine then CR.OnLine(line) end
 	return line
 end
 
 -- ---------------------------------------------------------------------------
--- Bringing ChatRecorder's history over, once
+-- Copying the old histories' guild lines in, once each
 -- ---------------------------------------------------------------------------
 
---- Takes ChatRecorderDB's lines into `db` (GuildKeeperChatDB, already loaded) and returns how many were added
---- and the mark to leave in its place, or 0 and nil when there is nothing to take (no old table, an empty one,
---- or one already marked as moved).
+--- Copies the guild lines of `old` (GuildKeeperChatDB or ChatRecorderDB as loaded) into `db` and returns how many
+--- were added. `old` is NEVER changed: it is read through a copy of its fields, and the caller marks the copy in
+--- db.adopted. Returns 0 for nothing to take (no table, no lines, or ChatRecorderDB already moved into
+--- GuildKeeper_Chat's, whose lines are copied from there).
+---
+--- A merge: each old guild line re-encoded with its character mapped into this table's list, put in time order with
+--- the lines already here. A line already here is skipped only when every field but the sequence number matches
+--- (time, event, character, sender, GUID, channel, flags, words), and an old line is matched at most as many times
+--- as it is here: two identical lines in one second in the old history are two lines and both come over.
 function CR.Adopt(db, old)
-	if type(old) ~= "table" or old.movedTo ~= nil or type(old.lines) ~= "table" or #old.lines == 0 then
-		return 0, nil
+	if type(old) ~= "table" or old.movedTo ~= nil or type(old.lines) ~= "table" or #old.lines == 0 then return 0 end
+	local oldChars = type(old.chars) == "table" and old.chars or {}
+	local oldInfo = type(old.charInfo) == "table" and old.charInfo or {}
+	local oldPeople = type(old.people) == "table" and old.people or {}
+	local function Key(r, name)
+		-- the flags without schema 2's own marks (x detail, c censored, o from a GUID): an old line and the same
+		-- line recorded since must still match
+		return table.concat({ r.t, r.ev, name, r.who, r.guid, r.chan, (r.flags:gsub("[xco]", "")), r.text }, "\t")
 	end
-	old = CR.LoadDB(old)
-	local added
-	-- Only a store that has never run takes the old table whole. One with no lines but a character in it (guild and
-	-- officer only on a character in no guild, or the history switched off) has its own switches, and charInfo
-	-- indexed by its own character list: it is merged into, so neither is overwritten by ChatRecorder's.
-	if #db.lines == 0 and #db.chars == 0 then
-		-- The whole table: its lines, characters, sequence, hidden count, settings and the archive's export.
-		db.lines, db.chars, db.seq, db.hidden = old.lines, old.chars, old.seq, db.hidden + old.hidden
-		local guildOnly = db.settings.guildOnly
-		db.settings = old.settings
-		db.settings.guildOnly = guildOnly or false
-		if type(old.export) == "table" then db.export = old.export end
-		added = #db.lines
-	else
-		-- A merge: each old line re-encoded with its character mapped into this table's list. A line already here is
-		-- skipped only when every field but the sequence number matches (time, event, character, sender, GUID,
-		-- channel, flags, words), and an old line is matched at most as many times as it is here: the old history's
-		-- own repeats (one message in General and Trade in the same second, two hidden lines in one second) are real
-		-- lines and all come over. The result is put in time order, keeping the order lines had within a second.
-		local function Key(r, name)
-			-- the flags without schema 2's own marks (x detail, c censored, o from a GUID): an old line and the same
-			-- line recorded since must still match
-			return table.concat({ r.t, r.ev, name, r.who, r.guid, r.chan, (r.flags:gsub("[xco]", "")), r.text }, "\t")
+	local have, rows = {}, {}
+	for _, line in ipairs(db.lines) do
+		local r = CR.Decode(line)
+		if r then
+			local k = Key(r, db.chars[r.c] or "?")
+			have[k] = (have[k] or 0) + 1
 		end
-		local have, rows = {}, {}
-		local lastT = 0
-		for _, line in ipairs(old.lines) do
-			local r = CR.Decode(line)
-			if r then
-				rows[#rows + 1] = { t = r.t, r = r, old = true }
-				lastT = r.t
+		rows[#rows + 1] = { t = r and r.t or 0, line = line }
+	end
+	local added = 0
+	for _, line in ipairs(old.lines) do
+		local r = CR.Decode(line)
+		-- guild lines only: the rest of the old history (whispers, trade, system lines) stays in the old file
+		if r and CR.GUILD[r.ev] then
+			local name = oldChars[r.c] or "?"
+			local k = Key(r, name)
+			if (have[k] or 0) > 0 then
+				have[k] = have[k] - 1
 			else
-				-- a line it cannot read comes over as it is, beside the line before it (LoadDB's rule: never discarded;
-				-- the old table is replaced by the note below, so a line left behind would be gone)
-				rows[#rows + 1] = { t = lastT, line = line, raw = true }
-			end
-		end
-		for _, line in ipairs(db.lines) do
-			local r = CR.Decode(line)
-			if r then
-				local k = Key(r, db.chars[r.c] or "?")
-				have[k] = (have[k] or 0) + 1
-			end
-			rows[#rows + 1] = { t = r and r.t or 0, line = line }
-		end
-		added = 0
-		for _, row in ipairs(rows) do
-			if row.raw then
-				added = added + 1
-			elseif row.old then
-				local r = row.r
-				local name = old.chars[r.c] or "?"
-				local k = Key(r, name)
-				if (have[k] or 0) > 0 then
-					have[k] = have[k] - 1
-					row.skip = true
-				else
-					db.seq = db.seq + 1
-					row.line = CR.Encode(db.seq, r.t, r.ev, CR.CharIndex(db, name), r.who, r.guid, r.chan,
-							(r.flags:gsub("x", "")), r.text, r.metaText)
-					added = added + 1
+				local known = false
+				for i = 1, #db.chars do if db.chars[i] == name then known = true break end end
+				local c = CR.CharIndex(db, name)
+				if not known and type(oldInfo[r.c]) == "string" and db.charInfo[c] == nil then db.charInfo[c] = oldInfo[r.c] end
+				if r.guid ~= "" and db.people[r.guid] == nil and type(oldPeople[r.guid]) == "string" then
+					db.people[r.guid] = oldPeople[r.guid]
+					db.peopleCount = (db.peopleCount or 0) + 1
 				end
+				db.seq = db.seq + 1
+				rows[#rows + 1] = { t = r.t, line = CR.Encode(db.seq, r.t, r.ev, c, r.who, r.guid, r.chan,
+					(r.flags:gsub("x", "")), r.text, r.metaText) }
+				added = added + 1
 			end
 		end
-		for i, row in ipairs(rows) do row.i = i end
-		table.sort(rows, function(x, y)
-			if x.t ~= y.t then return x.t < y.t end
-			return x.i < y.i
-		end)
-		local lines = {}
-		for _, row in ipairs(rows) do
-			if not row.skip then lines[#lines + 1] = row.line end
-		end
-		db.lines = lines
-		db.hidden = db.hidden + old.hidden
-		if type(old.export) == "table" and type(db.export) ~= "table" then db.export = old.export end
 	end
-	-- the recorder's own rule, never a stricter one: nothing is dropped until the history runs a tenth over its cap
-	-- (ChatRecorder held 21,990 lines at a 20,000 cap, legitimately; adopting them must not cut 1,990)
-	if #db.lines > db.settings.cap + math.floor(db.settings.cap / 10) then CR.Compact(db) end
-	return added, { movedTo = CR.SAVED, movedAt = GK.Now(), moved = added }
+	if added == 0 then return 0 end
+	for i, row in ipairs(rows) do row.i = i end
+	table.sort(rows, function(x, y)
+		if x.t ~= y.t then return x.t < y.t end
+		return x.i < y.i
+	end)
+	local lines = {}
+	for i, row in ipairs(rows) do lines[i] = row.line end
+	db.lines = lines
+	-- the client's own logs: a history that had them on keeps them on (the plugin switched both on by default)
+	local s = type(old.settings) == "table" and old.settings or {}
+	if s.chatLog ~= false and next(db.adopted) == nil then db.settings.chatLog = true end
+	if s.combatLog ~= false and next(db.adopted) == nil then db.settings.combatLog = true end
+	if db.peopleCount and db.peopleCount > CR.PEOPLE_MAX + math.floor(CR.PEOPLE_MAX / 10) then CR.ForgetPeople(db) end
+	return added
+end
+
+--- Copies every old history in CR.SOURCES not yet copied, and marks each in db.adopted. Returns the total added.
+function CR.AdoptAll(db)
+	local total = 0
+	for _, source in ipairs(CR.SOURCES) do
+		local old = rawget(_G, source)
+		if db.adopted[source] == nil and type(old) == "table" and old.movedTo == nil
+			and type(old.lines) == "table" and #old.lines > 0 then
+			local added = CR.Adopt(db, old)
+			db.adopted[source] = { at = GK.Now(), lines = added }
+			total = total + added
+		end
+	end
+	return total
 end
 
 -- ---------------------------------------------------------------------------
 -- The client's logs
 -- ---------------------------------------------------------------------------
 
---- Switches the client's logs to match the settings. Called at login and from the settings page.
-function CR.ApplyLogging(db)
+--- Switches the client's logs to match the settings: from the settings page both ways; at login (`onlyOn`) only ON,
+--- so a member who typed /chatlog themselves and never touched these switches keeps their log.
+function CR.ApplyLogging(db, onlyOn)
 	local chat, combat = rawget(_G, "LoggingChat"), rawget(_G, "LoggingCombat")
-	if type(chat) == "function" then chat(db.settings.chatLog and true or false) end
-	if type(combat) == "function" then combat(db.settings.combatLog and true or false) end
+	if type(chat) == "function" and (db.settings.chatLog or not onlyOn) then chat(db.settings.chatLog and true or false) end
+	if type(combat) == "function" and (db.settings.combatLog or not onlyOn) then
+		combat(db.settings.combatLog and true or false)
+	end
 end
 
 function CR.IsLogging()
@@ -462,25 +493,30 @@ function CR.IsLogging()
 end
 
 -- ---------------------------------------------------------------------------
--- Lifecycle: nothing of this runs until GuildKeeper_Chat switches chat on
+-- Lifecycle: every GuildKeeper, from the store's start
 -- ---------------------------------------------------------------------------
 
 CR.registered = 0
 CR.adopted = 0
+CR.trimmed = 0
 CR.handlers = {}   -- event -> the handler OnInit registered, for OnDisable
 
---- Binds the store, brings the old history over and starts listening. At OnInit the saved variables of
---- GuildKeeper_Chat (and of the ChatRecorder stub, which it loads after) are in place: the store starts at
---- GuildKeeper_GM's load, which loads after GuildKeeper_Chat (its ## OptionalDeps), or at PLAYER_LOGIN.
+local function OnLogout()
+	local n = CR.Trim(CR.db)
+	if n then CR.trimmed = CR.trimmed + n end
+end
+
+--- Binds the store, copies the old histories in and starts listening. At OnInit every saved variable it reads is in
+--- place: the store starts at GuildKeeper_GM's load, which loads after GuildKeeper_Chat and ChatRecorder (its
+--- ## OptionalDeps), or at PLAYER_LOGIN, when every addon's saved variables are.
 function Recorder:OnInit()
 	local db = CR.LoadDB(rawget(_G, CR.SAVED))
-	rawset(_G, CR.SAVED, db)   -- the chat plugin's declared saved variable
+	rawset(_G, CR.SAVED, db)   -- GuildKeeper's declared saved variable
 	CR.db = db
-	local added, mark = CR.Adopt(db, rawget(_G, CR.OLD))
-	if mark then
-		rawset(_G, CR.OLD, mark)   -- the ChatRecorder stub's declared saved variable, now only a note
+	local added = CR.AdoptAll(db)
+	if added > 0 then
 		CR.adopted = added
-		GK.Print(L["CHAT_ADOPTED"], added)
+		GK.Print(L["CHAT_ADOPTED"], GK.GroupDigits(added))
 	end
 	for _, event in ipairs(CR.EVENTS) do
 		local name = event
@@ -498,13 +534,13 @@ function Recorder:OnInit()
 			CR.registered = CR.registered + 1
 		end
 	end
-	-- The read-only API other addons use (Chat/API.lua), published only while chat is on.
-	if CR.API then rawset(_G, "ChatRecorder", { API = CR.API, VERSION = CR.VERSION }) end
-	GK.Settings.AddPage({ key = "chat", label = "OPT_SECTION_CHAT", module = "ChatFrame", order = 120,
-		capability = "chat" })   -- under GuildKeeper Chat's own entry (2026-12-01)
+	GK.On("PLAYER_LOGOUT", OnLogout)
+	CR.handlers.PLAYER_LOGOUT = OnLogout
+	-- No _G.ChatRecorder: its API answers whisper questions (Conversation, Unanswered, Replied) and this history holds
+	-- no whispers, so publishing it would empty GuildKeeper's whisper window instead of letting it keep the session's.
+	GK.Settings.AddPage({ key = "chat", label = "OPT_SECTION_CHAT", module = "ChatFrame", order = 120 })
 	if GK.Settings.AddOverview then
-		GK.Settings.AddOverview({ order = 40, title = "OVERVIEW_CHAT_TITLE", body = "OVERVIEW_CHAT_BODY",
-			capability = "chat" })
+		GK.Settings.AddOverview({ order = 40, title = "OVERVIEW_CHAT_TITLE", body = "OVERVIEW_CHAT_BODY" })
 	end
 end
 
@@ -513,15 +549,15 @@ function Recorder:OnEnable()
 	local unitGUID = rawget(_G, "UnitGUID")
 	CR.playerGUID = type(unitGUID) == "function" and unitGUID("player") or nil
 	CR.DescribeChar(CR.db, CR.charIndex)
-	CR.ApplyLogging(CR.db)
+	CR.ApplyLogging(CR.db, true)
+	local n = CR.Trim(CR.db)   -- the trim at login
+	if n then CR.trimmed = CR.trimmed + n end
 end
 
---- Takes back what OnInit gave: every chat event's handler and the API, so a switched-off recorder records
---- nothing and other addons see no recorder. The store stays as it is (it is the chat plugin's saved file).
+--- Takes back what OnInit registered. The store stays as it is.
 function Recorder:OnDisable()
 	for event, fn in pairs(CR.handlers) do GK.Off(event, fn) end
 	CR.handlers, CR.registered = {}, 0
-	if rawget(_G, "ChatRecorder") and rawget(_G, "ChatRecorder").API == CR.API then rawset(_G, "ChatRecorder", nil) end
 end
 
 --- For /gk diag: what the recorder holds and does.
@@ -532,7 +568,7 @@ function CR.Status()
 	for _, line in ipairs(db.lines) do bytes = bytes + #line + 4 end
 	local people = 0
 	for _ in pairs(db.people) do people = people + 1 end
-	return { lines = #db.lines, cap = db.settings.cap, chars = #db.chars, hidden = db.hidden,
-		bytes = bytes, adopted = CR.adopted, guildOnly = db.settings.guildOnly == true, events = CR.registered,
-		people = people, schema = db.schema }
+	return { lines = #db.lines, cap = db.settings.cap, days = db.settings.days, chars = #db.chars, hidden = db.hidden,
+		bytes = bytes, adopted = CR.adopted, record = db.settings.record == true, officer = db.settings.officer == true,
+		events = CR.registered, people = people, schema = db.schema, trimmed = CR.trimmed }
 end

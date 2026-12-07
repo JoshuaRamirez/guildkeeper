@@ -451,8 +451,9 @@ function GK.ScrollBoxKit()
 end
 
 --- ChatRecorder's read-only API (version 1 or later), or nil when it is not
---- loaded (2.6.1). GuildKeeper keeps no chat of its own: conversations are
---- ChatRecorder's, read through this one place.
+--- loaded (2.6.1): conversations are read through this one place. GuildKeeper's
+--- own recorder keeps guild chat only since 2026-12-06 and does not publish it,
+--- so this is nil unless an addon that keeps whispers publishes one.
 function GK.ChatRecorder()
 	local addon = rawget(_G, "ChatRecorder")
 	local api = type(addon) == "table" and addon.API
