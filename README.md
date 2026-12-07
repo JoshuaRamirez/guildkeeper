@@ -169,6 +169,8 @@ and its Info button becomes **Flyer**, a one-whisper "take my flyer anyway" you 
 | `/gkeeper templates` | open the message editor |
 | `/gkeeper welcome` | open the Welcomes page: the greetings and when they go (GuildKeeper Welcomer) |
 | `/gkeeper bands` | open the level bands page |
+| `/gkeeper from <level>` | start the next search at the band holding that level (class by class, on the class it is on) |
+| `/gkeeper restart` | start the search over from the lowest band |
 | `/gkeeper stats` | open the results page |
 | `/gkeeper members [n]` | list members by how long they have been in the guild |
 | `/gkeeper rules` | list the promotion, demotion and kick rules |

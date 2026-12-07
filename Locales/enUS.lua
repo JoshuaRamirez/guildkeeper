@@ -411,6 +411,19 @@ GK.RegisterLocale("enUS", false, {
 	["LEVEL_NOT_FOUND"] = "%s didn't show up in /who, so their level is unknown. Skipped.",
 
 	["CMD_HELP_BANDS"] = "set up the level bands to search",
+	-- the sweep's place (2026-12-06)
+	["CMD_HELP_FROM"] = "start the next search at the band holding a level: from <level>",
+	["CMD_HELP_RESTART"] = "start the search over from the lowest band",
+	["SWEEP_FROM_USAGE"] = "Say which level: /gk from <level>, for example /gk from 30.",
+	["SWEEP_NO_BAND"] = "No band being searched holds level %d.",
+	["SWEEP_MOVED"] = "The next search starts at %s.",
+	["SWEEP_RESTARTED"] = "The search starts over from the bottom: %s.",
+	["SWEEP_NEXT"] = "Next: %s",
+	["BAND_FROM_HERE"] = "Search from here",
+	["BAND_FROM_HERE_TIP"] = "Select one band, then press this: the next search starts at that band. Searching class by class, it stays on the class it is on. No /who is spent.",
+	["TICKER_BACK"] = "Back one band",
+	["TICKER_FORWARD"] = "Forward one band",
+	["TICKER_STEP_TIP"] = "Moves where the search is. No /who is spent; the next press searches the new place.",
 
 	["TPL_POOL_PITCH"] = "Whispers",
 	["TPL_POOL_WELCOME"] = "Welcomes",

@@ -23,7 +23,7 @@ local L = GK.L
 
 local Ticker = GK.NewModule("Ticker", "recruiting")
 
-local bar, button, replyButton, queueButton, totals
+local bar, button, replyButton, queueButton, totals, backButton, forwardButton
 local inCombat = false
 
 local WIDTH_FULL, WIDTH_COMPACT, WIDTH_MAX, HEIGHT = 320, 148, 560, 32
@@ -31,6 +31,7 @@ local BUTTON_PAD_X = 28 -- 14px internal horizontal padding on each side
 local BAR_CHROME_X = 39 -- 5 left + 3 gap + 26 queueButton + 5 right
 local LINE_PAD_X   = 24 -- 12px horizontal margin on each side for the totals line
 local CLAMP_TRIM_X = 16 -- inner guard when truncating an over-WIDTH_MAX button label
+local STEP_W       = 20 -- the < and > buttons that move the sweep's place (2026-12-06)
 
 local BACKDROP_SPEC = {
 	bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
@@ -90,11 +91,20 @@ local function Refresh()
 		end
 	end
 
+	-- The line under the button: the session totals, and where the sweep is (2026-12-06, "Next: Warrior 30-34").
 	local extra = 0
+	local place = (not inCombat) and GK.Scheduler and GK.Scheduler.Place() or nil
+	local parts = {}
 	if GK.Config.Get("ui.tickerTotals") and not inCombat then
 		local session = GK.Stats.Session()
-		totals:SetText(format(L["TICKER_TOTALS"],
-			GK.Controller.Totals().whispers, session.joins or 0))
+		parts[#parts + 1] = format(L["TICKER_TOTALS"], GK.Controller.Totals().whispers, session.joins or 0)
+	end
+	-- Said only when the button does not already say it: a search on the button names the same group.
+	-- With the button switched to its compact verb (ui.tickerNext off) the bar stays compact and says neither.
+	local buttonSaysIt = action.kind == GK.Controller.SCAN
+	if place and wantsNext and not buttonSaysIt then parts[#parts + 1] = format(L["SWEEP_NEXT"], GK.Groups.Label(place)) end
+	if #parts > 0 then
+		totals:SetText(table.concat(parts, " · "))
 		totals:Show()
 		extra = extra + 14
 	else
@@ -115,12 +125,29 @@ local function Refresh()
 		else
 			replyButton:Hide()
 		end
-		button:ClearAllPoints()
-		button:SetPoint("TOPLEFT", bar, "TOPLEFT", 5, -5)
-		button:SetPoint("TOPRIGHT", bar, "TOPRIGHT", -(34 + replyExtraX), -5)
 	end
 
-	local chromeX = BAR_CHROME_X + replyExtraX
+	-- Back and forward one band, left of the reply and queue buttons; out of combat, with a sweep to move.
+	local stepExtraX = 0
+	if backButton and forwardButton then
+		if place then
+			forwardButton:ClearAllPoints()
+			forwardButton:SetPoint("TOPRIGHT", bar, "TOPRIGHT", -(34 + replyExtraX), -5)
+			backButton:ClearAllPoints()
+			backButton:SetPoint("TOPRIGHT", forwardButton, "TOPLEFT", -2, 0)
+			backButton:Show()
+			forwardButton:Show()
+			stepExtraX = 2 * STEP_W + 5
+		else
+			backButton:Hide()
+			forwardButton:Hide()
+		end
+	end
+	button:ClearAllPoints()
+	button:SetPoint("TOPLEFT", bar, "TOPLEFT", 5, -5)
+	button:SetPoint("TOPRIGHT", bar, "TOPRIGHT", -(34 + replyExtraX + stepExtraX), -5)
+
+	local chromeX = BAR_CHROME_X + replyExtraX + stepExtraX
 	local baseW = wantsNext and WIDTH_FULL or WIDTH_COMPACT
 	local bfs = button.GetFontString and button:GetFontString()
 	if bfs then
@@ -217,6 +244,28 @@ local function Build()
 	end)
 	replyButton:Hide()
 
+	-- Move the sweep's place one band back or forward (2026-12-06). No /who: the next press searches there.
+	local function StepButton(text, dir, title)
+		local b = GK.CreateFrame("Button", nil, bar, "UIPanelButtonTemplate")
+		b:SetSize(STEP_W, 22)
+		b:SetText(text)
+		b:SetScript("OnClick", function()
+			GK.Scheduler.Step(dir)
+			Refresh()
+		end)
+		b:SetScript("OnEnter", function(self)
+			GameTooltip:SetOwner(self, "ANCHOR_TOP")
+			GameTooltip:SetText(title)
+			GameTooltip:AddLine(L["TICKER_STEP_TIP"], 1, 1, 1, true)
+			GameTooltip:Show()
+		end)
+		b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+		b:Hide()
+		return b
+	end
+	backButton = StepButton("<", -1, L["TICKER_BACK"])
+	forwardButton = StepButton(">", 1, L["TICKER_FORWARD"])
+
 	button = GK.CreateFrame("Button", nil, bar, "UIPanelButtonTemplate")
 	button:SetPoint("TOPLEFT", bar, "TOPLEFT", 5, -5)
 	button:SetPoint("TOPRIGHT", bar, "TOPRIGHT", -34, -5)
@@ -289,6 +338,8 @@ function Ticker.Widgets()
 		replyButton  = replyButton,
 		queueButton  = queueButton,
 		totals       = totals,
+		back         = backButton,
+		forward      = forwardButton,
 	}
 end
 

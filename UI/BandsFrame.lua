@@ -54,7 +54,7 @@ local WIDTH, HEIGHT = 620, 560   -- 504, and the page's title (GK.Style.PageHead
 
 local frame, settingsPane, bandWidgets
 local rows, emptyText, lowBox, highBox, gapText, modeText, useBands, slider
-local selText, selButtons, fromBox, toBox, everyBox, undoButton
+local selText, selButtons, fromBox, toBox, everyBox, undoButton, fromHere
 local minLevelBox, maxLevelBox, maxLevelHint, unguildedBox, across, splitLevels, useBandsSettings
 local activeTab = 1
 
@@ -206,6 +206,32 @@ function UI.MakeBands(from, to, every)
 	return true, count
 end
 
+--- Search from here (2026-12-06): the next search starts at the one selected
+--- band. Class by class it stays on the class it is on (Scheduler.MoveToLevel).
+--- @return table|nil group
+function UI.SearchFromHere()
+	local keys, n = UI.Selected()
+	if n ~= 1 then return nil end
+	local key = next(keys)
+	for _, band in ipairs(GK.Groups.ManualBands()) do
+		if GK.Groups.BandKey(band) == key then
+			local level = math.max(band.low, GK.Config.Get("scan.minLevel") or 1)
+			local group, reason = GK.Scheduler.MoveToLevel(level)
+			if group then GK.Print(format(L["SWEEP_MOVED"], GK.Groups.Label(group)))
+			else GK.Warn(reason) end
+			return group
+		end
+	end
+	return nil
+end
+
+--- The band the sweep is on, as "low – high", and the group behind it.
+function UI.PlaceText()
+	local group = GK.Scheduler and GK.Scheduler.Place()
+	if not group then return nil, nil end
+	return format(L["SWEEP_NEXT"], format("%d – %d", group.low, group.high)), group
+end
+
 function UI.Undo()
 	local ok, count = GK.Groups.UndoBands()
 	if ok then
@@ -265,11 +291,14 @@ local function LayoutForTab()
 end
 
 local function RefreshBandsList(manual)
+	-- Where the sweep is (2026-12-06), after the mode: "Active  ·  Next: 30 – 34".
+	local placeText, place = UI.PlaceText()
+	local tail = placeText and ("  ·  " .. placeText) or ""
 	if manual then
-		modeText:SetText(L["BAND_STATUS_ACTIVE"])
+		modeText:SetText(L["BAND_STATUS_ACTIVE"] .. tail)
 		modeText:SetTextColor(1, 0.82, 0)
 	else
-		modeText:SetText(L["BAND_STATUS_AUTO"])
+		modeText:SetText(L["BAND_STATUS_AUTO"] .. tail)
 		modeText:SetTextColor(0.65, 0.65, 0.65)
 	end
 
@@ -299,6 +328,11 @@ local function RefreshBandsList(manual)
 			row.selected = selected[GK.Groups.BandKey(band)] and true or false
 			row.select:SetShown(row.selected)
 			row.enabled:SetChecked(not band.off)
+			-- The marker: the band the next search asks for. Only for searched
+			-- bands, and only when this list is what is searched.
+			row.isHere = (manual and place and not band.off
+				and band.low <= place.low and place.high <= band.high) and true or false
+			row.here:SetShown(row.isHere)
 			-- An off band stays in the list, greyed, so pausing one is never
 			-- mistaken for deleting it.
 			if band.off then
@@ -319,6 +353,17 @@ local function RefreshBandsList(manual)
 	selButtons.off:SetEnabled(count > 0)
 	selButtons.delete:SetEnabled(count > 0)
 	undoButton:SetEnabled(GK.Groups.CanUndoBands())
+	if fromHere then
+		local one = count == 1 and next(selected)
+		local on = false
+		if one then
+			for _, band in ipairs(bands) do
+				if GK.Groups.BandKey(band) == one and not band.off then on = true end
+			end
+		end
+		fromHere:SetShown(manual and activeTab == 2)
+		fromHere:SetEnabled(manual and on)
+	end
 
 	-- Gap warning is only shown and colored when manual mode is active on the
 	-- Level bands tab; in automatic mode the top status line already says so.
@@ -541,9 +586,18 @@ local function BuildListArea()
 		SetBandModeFromCheck, L["OPT_BAND_MODE"], L["OPT_BAND_MODE_TIP"]))
 	useBands:SetPoint("TOPLEFT", frame, "TOPLEFT", 10, ListTop() + 30)
 
+	-- Search from here (2026-12-06), at the row's right end: select one band, press it.
+	fromHere = GK.CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+	fromHere:SetSize(120, 22)
+	fromHere:SetPoint("RIGHT", frame, "TOPRIGHT", -12, ListTop() + 17)
+	fromHere:SetText(L["BAND_FROM_HERE"])
+	FitButtonWidth(fromHere, 120, 16)
+	fromHere:SetScript("OnClick", function() UI.SearchFromHere(); Refresh() end)
+	AttachTip(fromHere, L["BAND_FROM_HERE"], L["BAND_FROM_HERE_TIP"])
+
 	modeText = TrackBand(GK.Style.Text(frame, "HINT"))
 	modeText:SetPoint("LEFT", useBands.label, "RIGHT", 12, 0)
-	modeText:SetPoint("RIGHT", frame, "RIGHT", -14, 0)
+	modeText:SetPoint("RIGHT", fromHere, "LEFT", -8, 0)
 	modeText:SetJustifyH("LEFT")
 	modeText:SetWordWrap(false)
 	if modeText.SetMaxLines then modeText:SetMaxLines(1) end
@@ -602,6 +656,13 @@ local function BuildListArea()
 
 		row.width = GK.Style.Text(row, "MUTED")
 		row.width:SetPoint("LEFT", row.label, "RIGHT", 12, 0)
+
+		-- The sweep is here (2026-12-06): a gold arrow after the band's width.
+		row.here = row:CreateTexture(nil, "OVERLAY")
+		row.here:SetSize(16, 16)
+		row.here:SetPoint("LEFT", row.width, "RIGHT", 10, 0)
+		row.here:SetTexture("Interface\\ChatFrame\\ChatFrameExpandArrow")
+		row.here:Hide()
 
 		row.remove = GK.CreateFrame("Button", nil, row, "UIPanelCloseButton")
 		row.remove:SetSize(22, 22)
@@ -855,6 +916,8 @@ function UI.Widgets()
 		useBandsSettings = useBandsSettings,
 		useBands = useBands,
 		modeText = modeText,
+		fromHere = fromHere,
+		rows = rows,
 		emptyText = emptyText,
 		gapText = gapText,
 		low = lowBox,

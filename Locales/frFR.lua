@@ -397,6 +397,19 @@ GK.RegisterLocale("frFR", true, {
 	["LEVEL_NOT_FOUND"] = "%s n'apparaît pas dans /qui, son niveau est inconnu. Ignoré.",
 
 	["CMD_HELP_BANDS"] = "configurer les tranches de niveaux à rechercher",
+	-- the sweep's place (2026-12-06)
+	["CMD_HELP_FROM"] = "commencer la prochaine recherche à la tranche contenant un niveau : from <niveau>",
+	["CMD_HELP_RESTART"] = "recommencer la recherche depuis la tranche la plus basse",
+	["SWEEP_FROM_USAGE"] = "Indiquez un niveau : /gk from <niveau>, par exemple /gk from 30.",
+	["SWEEP_NO_BAND"] = "Aucune tranche recherchée ne contient le niveau %d.",
+	["SWEEP_MOVED"] = "La prochaine recherche commence à %s.",
+	["SWEEP_RESTARTED"] = "La recherche recommence depuis le bas : %s.",
+	["SWEEP_NEXT"] = "Suivant : %s",
+	["BAND_FROM_HERE"] = "Chercher d’ici",
+	["BAND_FROM_HERE_TIP"] = "Sélectionnez une tranche, puis appuyez : la prochaine recherche commence à cette tranche. En recherche classe par classe, elle reste sur la classe en cours. Aucun /who n’est dépensé.",
+	["TICKER_BACK"] = "Une tranche en arrière",
+	["TICKER_FORWARD"] = "Une tranche en avant",
+	["TICKER_STEP_TIP"] = "Déplace l’endroit de la recherche. Aucun /who n’est dépensé ; le prochain clic cherche au nouvel endroit.",
 
 	["TPL_POOL_PITCH"] = "Chuchotements",
 	["TPL_POOL_WELCOME"] = "Bienvenues",

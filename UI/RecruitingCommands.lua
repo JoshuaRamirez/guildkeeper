@@ -35,6 +35,17 @@ function Contribution:OnInit()
 		GK.Print(GK.Controller.Describe().label or "")
 	end)
 
+	-- The sweep's place (2026-12-06): "i should also be able to move where the cursor is at in the loop".
+	Register("from", L["CMD_HELP_FROM"], function(rest)
+		local group, reason = GK.Scheduler.MoveToLevel(rest)
+		if group then GK.Print(format(L["SWEEP_MOVED"], GK.Groups.Label(group))) else GK.Warn(reason) end
+	end)
+
+	Register("restart", L["CMD_HELP_RESTART"], function()
+		local group = GK.Scheduler.MoveToStart()
+		if group then GK.Print(format(L["SWEEP_RESTARTED"], GK.Groups.Label(group))) else GK.Warn(L["BTN_NO_GROUPS"]) end
+	end)
+
 	Register("bands", L["CMD_HELP_BANDS"], function()
 		if GK.BandsFrame.Show() then return end
 

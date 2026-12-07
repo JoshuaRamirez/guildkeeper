@@ -397,6 +397,19 @@ GK.RegisterLocale("deDE", true, {
 	["LEVEL_NOT_FOUND"] = "%s wurde bei /wer nicht gefunden, die Stufe ist unbekannt. Übersprungen.",
 
 	["CMD_HELP_BANDS"] = "Stufenbereiche für die Suche einrichten",
+	-- the sweep's place (2026-12-06)
+	["CMD_HELP_FROM"] = "die nächste Suche beim Bereich mit dieser Stufe beginnen: from <Stufe>",
+	["CMD_HELP_RESTART"] = "die Suche beim untersten Bereich neu beginnen",
+	["SWEEP_FROM_USAGE"] = "Gib eine Stufe an: /gk from <Stufe>, zum Beispiel /gk from 30.",
+	["SWEEP_NO_BAND"] = "Kein durchsuchter Bereich enthält Stufe %d.",
+	["SWEEP_MOVED"] = "Die nächste Suche beginnt bei %s.",
+	["SWEEP_RESTARTED"] = "Die Suche beginnt unten neu: %s.",
+	["SWEEP_NEXT"] = "Als Nächstes: %s",
+	["BAND_FROM_HERE"] = "Ab hier suchen",
+	["BAND_FROM_HERE_TIP"] = "Wähle einen Bereich und drücke dies: Die nächste Suche beginnt bei diesem Bereich. Bei der Suche Klasse für Klasse bleibt sie bei der aktuellen Klasse. Es wird kein /who verbraucht.",
+	["TICKER_BACK"] = "Einen Bereich zurück",
+	["TICKER_FORWARD"] = "Einen Bereich vor",
+	["TICKER_STEP_TIP"] = "Verschiebt, wo die Suche steht. Es wird kein /who verbraucht; der nächste Druck sucht an der neuen Stelle.",
 
 	["TPL_POOL_PITCH"] = "Flüstern",
 	["TPL_POOL_WELCOME"] = "Grüße",

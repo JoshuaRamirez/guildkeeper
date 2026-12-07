@@ -11,6 +11,18 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
 
 ### Added
 
+- **Changing the level bands starts the search at the bottom, and you can move where the search is** (the guild lead,
+  2026-12-06: "when i change the level bands it should start at the bottom. i should also be able to move where the
+  cursor is at in the loop"). Any change to what is searched (a band added, deleted, switched on or off, Make bands,
+  Undo, Copy auto layout, the min or max level, custom bands on or off, the search order, a pasted or pushed setup)
+  starts a new sweep at the lowest band and the first class; it used to carry on from its old index in the reshaped
+  list. Detected by a signature of those settings, so every way in counts (`Scheduler.FollowBands`). The Level bands
+  page marks the band the sweep is on with an arrow and says "Next: 30 – 39" in its status line; **Search from here**
+  starts the next search at the one selected band (class by class, on the current class); the recruiting bar's `<` and
+  `>` move one band back or forward without a /who, and its second line names the next search while a candidate holds
+  the button; `/gk from <level>` and `/gk restart`. Moving by hand clears what this sweep visited from the new place on
+  and never resets the learned splits. Tests: `Tests/sweep.lua` (67).
+
 - **Recruiters tell each other who they have whispered, so nobody is pitched twice**: every recruiter's GuildKeeper
   gets the same scan bands and the same Chat Watch, so the same "LF guild" line or `/who` page reached everyone and
   each copy, knowing only its own whispers, queued and pitched the same people. Now the moment a cold lead (a `/who`

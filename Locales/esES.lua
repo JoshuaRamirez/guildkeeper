@@ -397,6 +397,19 @@ GK.RegisterLocale("esES", true, {
 	["LEVEL_NOT_FOUND"] = "%s no aparece en /quien, así que su nivel es desconocido. Omitido.",
 
 	["CMD_HELP_BANDS"] = "configurar las franjas de nivel a buscar",
+	-- the sweep's place (2026-12-06)
+	["CMD_HELP_FROM"] = "empezar la próxima búsqueda en la franja que contiene un nivel: from <nivel>",
+	["CMD_HELP_RESTART"] = "empezar la búsqueda de nuevo desde la franja más baja",
+	["SWEEP_FROM_USAGE"] = "Indica un nivel: /gk from <nivel>, por ejemplo /gk from 30.",
+	["SWEEP_NO_BAND"] = "Ninguna franja buscada contiene el nivel %d.",
+	["SWEEP_MOVED"] = "La próxima búsqueda empieza en %s.",
+	["SWEEP_RESTARTED"] = "La búsqueda vuelve a empezar desde abajo: %s.",
+	["SWEEP_NEXT"] = "Siguiente: %s",
+	["BAND_FROM_HERE"] = "Buscar desde aquí",
+	["BAND_FROM_HERE_TIP"] = "Selecciona una franja y pulsa esto: la próxima búsqueda empieza en esa franja. Buscando clase por clase, se queda en la clase actual. No se gasta ningún /who.",
+	["TICKER_BACK"] = "Una franja atrás",
+	["TICKER_FORWARD"] = "Una franja adelante",
+	["TICKER_STEP_TIP"] = "Mueve dónde está la búsqueda. No se gasta ningún /who; la próxima pulsación busca en el nuevo sitio.",
 
 	["TPL_POOL_PITCH"] = "Susurros",
 	["TPL_POOL_WELCOME"] = "Bienvenidas",

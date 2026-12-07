@@ -44,6 +44,9 @@ local rewindTo
 -- bookkeeping it maintains.
 local Reconcile
 
+-- Forward declaration: every reader of the sweep's place checks the bands first.
+local FollowBands
+
 -- ---------------------------------------------------------------------------
 -- Selection
 -- ---------------------------------------------------------------------------
@@ -145,6 +148,7 @@ end
 --- @return table|nil group -- or nil when the query space is empty
 function Scheduler.Next()
 	if not state then return nil end
+	FollowBands()
 	CancelDrain()
 
 	local groups = GK.Groups.All()
@@ -183,6 +187,7 @@ end
 --- press's, and Next would drop it first all the same.
 function Scheduler.Peek()
 	if not state then return nil end
+	FollowBands()
 	CancelDrain()
 
 	local groups = GK.Groups.All()
@@ -193,6 +198,183 @@ function Scheduler.Peek()
 	if drainGroup and drain then return Slice(drainGroup, drain.slices[1]) end
 
 	return groups[Choose(groups)]
+end
+
+-- ---------------------------------------------------------------------------
+-- The sweep's place (2026-12-06)
+-- ---------------------------------------------------------------------------
+-- The guild lead, 2026-12-06: "when i change the level bands it should start at
+-- the bottom. i should also be able to move where the cursor is at in the loop".
+--
+-- The place is `cursor` and `lastKey`, an index into Groups.All() and the key
+-- found there, plus `seen`, what this sweep has visited. A change to the bands
+-- reshapes that list under the index, so the next search used to land somewhere
+-- in the middle of the new list. Now:
+--
+--   * A CHANGE TO WHAT IS SEARCHED STARTS A NEW SWEEP AT THE BOTTOM: the band
+--     mode, the level window, the search order, and (custom bands on) the bands
+--     that are switched on. Detected by comparing a signature of those settings
+--     rather than by hooking each editor, so every way in counts the same -- the
+--     page, /gk set, Undo, a pasted setup, an officer's push over the sync --
+--     including ways added later. Editing the custom list while custom bands are
+--     OFF changes nothing searched, so it does not move the place.
+--   * MOVING THE PLACE BY HAND moves only the cursor, and clears `seen` from the
+--     new place to the end of the list so those groups are searched again. It
+--     never resets the learned splits: that is what a new sweep does, not a move.
+
+--- What decides the list the sweep walks. Adaptive splits are left out on
+--- purpose: they are the sweep's own doing, not a setting.
+local function BandsSignature()
+	local parts = {
+		tostring(GK.Config.Get("scan.bandMode")), tostring(GK.Config.Get("scan.minLevel")),
+		tostring(GK.Groups.MaxLevel()), tostring(GK.Config.Get("scan.order")),
+	}
+	if not GK.Groups.IsAdaptive() then
+		parts[#parts + 1] = GK.Groups.HasManualBands() and "list" or "none"
+		for _, band in ipairs(GK.Groups.ManualBands()) do
+			parts[#parts + 1] = band.low .. "-" .. band.high
+		end
+	end
+	return table.concat(parts, "|")
+end
+
+--- Starts a new sweep at the bottom: the lowest band and the first class, with
+--- nothing visited, no drain, and (adaptive) one range per class again. The
+--- finished sweeps' count and the last sweep's figures are kept.
+function Scheduler.Restart()
+	if not state then return false end
+	GK.Groups.ResetToWhole()
+	state.cursor = 0
+	state.lastKey = nil
+	state.seen = {}
+	state.seenCount = 0
+	state.drain = nil
+	state.timeouts = nil
+	state.sweep = nil
+	state.bandsSig = BandsSignature()
+	rewindTo = nil
+	return true
+end
+
+--- Restarts the sweep when what it searches has changed since it last looked.
+--- @return boolean whether it restarted
+FollowBands = function()
+	local sig = BandsSignature()
+	if state.bandsSig == sig then return false end
+	local first = state.bandsSig == nil
+	state.bandsSig = sig
+	if first then return false end   -- a database from before this rule: nothing to compare
+	Scheduler.Restart()
+	GK.Debug("bands changed: the sweep starts again at the bottom")
+	return true
+end
+
+Scheduler.FollowBands = function() return state ~= nil and FollowBands() end
+
+--- Where the sweep stands, as an index into `groups`: a drain's own group, or
+--- where Choose goes next.
+local function PlaceIndex(groups)
+	local drain = state.drain
+	if drain and type(drain.slices) == "table" and #drain.slices > 0 then
+		for i = 1, #groups do
+			if groups[i].key == drain.key then return i end
+		end
+	end
+	return Choose(groups)
+end
+
+--- The group the next search asks for, its index, and the list.
+--- @return table|nil group, number|nil index, table groups
+function Scheduler.Place()
+	if not state then return nil, nil, {} end
+	FollowBands()
+	CancelDrain()
+	local groups = GK.Groups.All()
+	if #groups == 0 then return nil, nil, groups end
+	local index = PlaceIndex(groups)
+	return groups[index], index, groups
+end
+
+--- Puts the place at groups[target]: the next search asks for it. A drain
+--- under way belongs to the place being left and is dropped (its group stays
+--- unvisited, so the sweep comes back to it). Everything from the target to
+--- the end of the list is marked unvisited.
+local function MoveTo(groups, target)
+	state.drain = nil
+	state.timeouts = nil
+	rewindTo = nil
+	local seen = state.seen or {}
+	for i = target, #groups do seen[groups[i].key] = nil end
+	local count = 0
+	for _ in pairs(seen) do count = count + 1 end
+	state.seen, state.seenCount = seen, count
+	state.cursor = target - 1
+	state.lastKey = target > 1 and groups[target - 1].key or nil
+	GK.Bus.Publish("changed")
+	return groups[target]
+end
+
+--- Whether the list is walked a band at a time across every class.
+local function Across()
+	return GK.Config.Get("scan.order") == "level"
+end
+
+--- Moves the place back to the bottom: the first group, with this sweep's
+--- visits cleared. The learned splits stay.
+--- @return table|nil the group the next search asks for
+function Scheduler.MoveToStart()
+	if not state then return nil end
+	local _, _, groups = Scheduler.Place()
+	if #groups == 0 then return nil end
+	return MoveTo(groups, 1)
+end
+
+--- Moves the place to the band holding `level`. Class by class, that is the
+--- current class's band; across all classes, the first class in that band.
+--- @return table|nil group, string|nil reason
+function Scheduler.MoveToLevel(level)
+	if not state then return nil, L["BTN_NO_GROUPS"] end
+	level = tonumber(level)
+	local current, _, groups = Scheduler.Place()
+	if not current then return nil, L["BTN_NO_GROUPS"] end
+	if not level then return nil, L["SWEEP_FROM_USAGE"] end
+	level = math.floor(level)
+	for i = 1, #groups do
+		local g = groups[i]
+		if level >= g.low and level <= g.high and (Across() or g.classToken == current.classToken) then
+			return MoveTo(groups, i)
+		end
+	end
+	return nil, format(L["SWEEP_NO_BAND"], level)
+end
+
+--- Moves the place one band forward (+1) or back (-1), wrapping at the ends.
+--- Class by class, that is the class's next band; across all classes, the
+--- first class of the next band.
+--- @return table|nil group
+function Scheduler.Step(dir)
+	if not state then return nil end
+	local current, at, groups = Scheduler.Place()
+	if not current then return nil end
+	local count = #groups
+	if not Across() then
+		return MoveTo(groups, (at - 1 + (dir < 0 and -1 or 1)) % count + 1)
+	end
+	-- Across: the list is sorted by where each range starts, so a band is a run
+	-- of equal `low`s.
+	local function RowStart(i)
+		while i > 1 and groups[i - 1].low == groups[i].low do i = i - 1 end
+		return i
+	end
+	if dir < 0 then
+		local start = RowStart(at)
+		local prev = start > 1 and start - 1 or count
+		return MoveTo(groups, RowStart(prev))
+	end
+	for i = at + 1, count do
+		if groups[i].low ~= current.low then return MoveTo(groups, i) end
+	end
+	return MoveTo(groups, 1)
 end
 
 -- ---------------------------------------------------------------------------
@@ -370,6 +552,9 @@ end
 --- @return boolean whether this answer completed the sweep
 function Scheduler.Settle(group, truncated, info)
 	if not state or not group then return "visited", false end
+	-- A band change since the last look is older than this answer: the new sweep
+	-- starts first, so what the answer starts (a split, a drain) belongs to it.
+	FollowBands()
 	info = info or {}
 	local sweep = SweepStats()
 	sweep.startedAt = sweep.startedAt or GK.API.GetTime()
@@ -475,6 +660,7 @@ end
 --- Cycle number and how far through the current one the sweep is.
 function Scheduler.Progress()
 	if not state then return { cycles = 0, seen = 0, total = 0, fraction = 0 } end
+	FollowBands()
 	CancelDrain()   -- a drain the switch turned off is not "slices waiting"
 
 	local groups = GK.Groups.All()
@@ -621,12 +807,10 @@ function Scheduler:OnEnable()
 	local recent = type(state.lastAnswerAt) == "number"
 		and (time() - state.lastAnswerAt) < Scheduler.RESUME_SECONDS
 		and type(state.sweep) == "table"   -- a sweep with answers in it, not yet finished
-	if recent then return end
+	if recent then
+		FollowBands()   -- a resumed sweep still restarts if its bands changed since
+		return
+	end
 
-	GK.Groups.ResetToWhole()
-	state.drain = nil
-	state.timeouts = nil
-	state.sweep = nil
-	state.seen = {}
-	state.seenCount = 0
+	Scheduler.Restart()
 end
