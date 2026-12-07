@@ -358,6 +358,8 @@ function Share.Export(key)
 		-- the removals (2026-12-04, Data/Departures.lua): names, when, version, cleared -- so a helper whose
 		-- ledger is empty never asks anyone back whom the guild removed
 		kicked = GK.Departures and GK.Departures.ShareSection(guild) or nil,
+		-- the trim limits recommended (2026-12-06, Data/Trim.lua): taken as ceilings, never as the helper's own
+		trim = GK.Trim and GK.Trim.Recommended() or nil,
 	})
 	if not text then return nil, L["SHARE_COLLECT_FAILED"]:format("?") end
 	return text
@@ -404,6 +406,10 @@ function Share.Import(text)
 	if type(payload.kicked) == "table" and GK.Departures then
 		local kickChanged, kickBlocked = GK.Departures.TakeShare(payload.kicked, guild)
 		out[#out + 1] = format(L["SHARE_KICKED_TAKEN"], kickBlocked, kickChanged)
+	end
+	-- a setup from before 2026-12-06 has no trim limits: nothing is said about them
+	if type(payload.trim) == "table" and GK.Trim then
+		out[#out + 1] = format(L["SHARE_TRIM_TAKEN"], GK.Trim.TakeRecommended(payload.trim, payload.from))
 	end
 	-- the permission check: the rights the role's work takes, said plainly when this rank lacks one
 	local rights = Share.Rights()

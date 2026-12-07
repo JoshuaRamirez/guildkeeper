@@ -472,6 +472,18 @@ Schema.DEFAULTS = {
 	-- guilds = { [guildKey] = { topics, clock, applied } } }, its shape checked where it is read (Sync.Saved).
 	courier = {},
 
+	-- Trim options (2026-12-06, Data/Trim.lua and the Data page). Add-only like savedQueues. Each is days or entries,
+	-- 0 for no limit. Contacts are never trimmed inside the recontact window nor when their door is closed; the
+	-- guild's chat has its own two (GuildKeeperChat.settings). trimPushed holds the guild lead's recommended limits
+	-- (a push or a setup string), each a ceiling over the person's own; trimLast says what the last trim removed.
+	trim = {
+		contactsDays = 90,
+		departedDays = 365,
+		departedMax  = 1500,
+		infoDays     = 180,
+	},
+	trimPushed = {},
+
 	-- Shared across guilds, per §9.1: templates are a pool with optional
 	-- tagging, and scheduler learning is one realm-wide pool.
 	templates = {},

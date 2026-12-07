@@ -158,6 +158,10 @@ Config.RULES = {
 	["scheduler.timeBucketsEnabled"] = { type = "boolean" },
 	["scheduler.shrinkageStrength"]  = { type = "number", min = 0, max = 1000 },
 
+	["trim.contactsDays"]       = { type = "number", integer = true, min = 0, max = 3650 },
+	["trim.departedDays"]       = { type = "number", integer = true, min = 0, max = 3650 },
+	["trim.departedMax"]        = { type = "number", integer = true, min = 0, max = 100000 },
+	["trim.infoDays"]           = { type = "number", integer = true, min = 0, max = 365 },
 	["ledger.detailEntries"]    = { type = "number", integer = true, min = 50, max = 500000 },
 	["ledger.maxEntries"]       = { type = "number", integer = true, min = 100, max = 500000 },
 	["ledger.recontactDays"]    = { type = "number", integer = true, min = 1, max = 3650 },

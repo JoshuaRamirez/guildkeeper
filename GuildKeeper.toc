@@ -68,6 +68,8 @@ Data/Ledger.lua
 Data/WatchList.lua
 # Who was removed from the guild and who left it, so Recruiting never asks them back by itself (2026-12-04).
 Data/Departures.lua
+# Trim options on everything GuildKeeper saves, and the Data page that shows them (2026-12-06).
+Data/Trim.lua
 Data/WatchListSeed.lua
 Data/DiscordClaimsSeed.lua
 
@@ -88,6 +90,7 @@ UI/Minimap.lua
 UI/SlashCommands.lua
 UI/ShareFrame.lua
 UI/SyncFrame.lua
+UI/DataFrame.lua
 
 # Recruiting (capability "recruiting", switched on by GuildKeeper_Recruiter or GuildKeeper_GM). Templates, Actions and
 # TemplatesFrame are capability "messages" (2026-11-30): the pools, sending in order and the Messages pages, which

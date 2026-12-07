@@ -177,9 +177,17 @@ function CR.CharIndex(db, name)
 	return #db.chars
 end
 
+--- A limit in force: this person's own setting, or the guild lead's pushed one when that is lower (Data/Trim.lua).
+--- Only for the store GuildKeeper's own Recorder writes; a table handed in by a test or a copy keeps its own.
+local function InForce(db, path, own)
+	if db ~= CR.db or not (GK.Trim and GK.Trim.Lower) then return own end
+	local pushed = GK.Trim.Pushed()[path]
+	return GK.Trim.Lower(own, pushed)
+end
+
 --- Drops the oldest lines past the cap, in one pass (table.remove(t, 1) per line is O(n) each).
 function CR.Compact(db)
-	local lines, cap = db.lines, db.settings.cap
+	local lines, cap = db.lines, InForce(db, "chat.cap", db.settings.cap)
 	local extra = #lines - cap
 	if extra <= 0 then return 0 end
 	local kept = {}
@@ -194,7 +202,7 @@ end
 function CR.Trim(db, now)
 	if not db or InCombat() then return nil end
 	local dropped = 0
-	local days = db.settings.days or 0
+	local days = InForce(db, "chat.days", db.settings.days or 0)
 	if days > 0 then
 		local cutoff = (now or time()) - days * 86400
 		local kept = {}

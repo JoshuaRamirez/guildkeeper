@@ -9,6 +9,22 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
 
 ## [Unreleased]
 
+### Added
+
+- **Trim options on everything GuildKeeper saves, and a Data page** (the guild lead, 2026-12-06: "i want trim options
+  on all the data to be responsible for the other officers"). `Data/Trim.lua` lists every store with a size readout;
+  four are trimmed by limits in `GuildKeeperDB.trim` (new, add-only): contacts by age (`contactsDays` 90, never inside
+  `ledger.recontactDays` + 1, never a closed door: joined, declined, guilded or a waiting reply, which are shed to
+  markers instead), members who left by age and count (`departedDays` 365, `departedMax` 1,500; current members never),
+  Info and flyers sent (`infoDays` 180, still never past a year), and guild chat (the Chat page's own `days` and
+  `cap`). Seven are named exempt with the reason: kicks and quits (already bounded, synced), kick exceptions, the watch
+  list, current members, the courier's copies (removals kept 60 days), search learning, and the guild lead's gold, bank
+  and guild records (already capped). Trims run 30 s after login in steps of 400 removals, at logout in one go, never
+  in combat (a step waits); "Trim now" on the page. A guild lead's limits arrive by the courier's settings feature
+  `gk.trim` or a setup string's `trim` section and are kept in `GuildKeeperDB.trimPushed` as ceilings
+  (`Trim.Effective` = the lower of own and pushed, 0 = none); the Chat page's trim obeys them too. New page
+  `UI/DataFrame.lua`, five locales; suite `Tests/trim.lua` (76 checks); the UI audit walks the page.
+
 ### Changed
 
 - **The Roster bar and the recruiting bar stay still in combat** (the guild lead, 2026-12-06: "the roster bar doesn't

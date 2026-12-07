@@ -543,6 +543,29 @@ end
 
 Ledger.Demote = Demote
 
+--- Removes one entry, keeping the count, the full count and the lookups right. Returns 1, or 0 when it is not there.
+--- The trim's (Data/Trim.lua): the caller decides who may go.
+function Ledger.Remove(bucket, key)
+	local entry = bucket and bucket.entries[key]
+	if entry == nil then return 0 end
+	if type(entry) == "table" and (entry.tier or FULL) == FULL and bucket.fullCount then
+		bucket.fullCount = math.max(0, bucket.fullCount - 1)
+	end
+	UnindexEntry(indices[bucket], key, entry)
+	bucket.entries[key] = nil
+	bucket.count = math.max(0, (bucket.count or 1) - 1)
+	return 1
+end
+
+--- Sheds one entry's story, keeping who and whether the door is closed (a marker). Returns 1 when it shed any.
+function Ledger.Shed(bucket, key)
+	local entry = bucket and bucket.entries[key]
+	if type(entry) ~= "table" or (entry.tier or FULL) ~= FULL then return 0 end
+	Demote(entry)
+	if bucket.fullCount then bucket.fullCount = math.max(0, bucket.fullCount - 1) end
+	return 1
+end
+
 --- Brings a bucket back within its two thresholds.
 ---
 --- `detailEntries` is where the *story* starts being shed; `maxEntries` is
@@ -738,10 +761,11 @@ function Ledger.ForgetInfoSent(candidate, since)
 	return dropped
 end
 
---- Drops records older than INFO_KEEP_SECONDS from one bucket. Returns how many went.
-function Ledger.PruneInfoSent(bucket, now)
+--- Drops records older than `keep` seconds (INFO_KEEP_SECONDS when not given, the trim's own days when it is)
+--- from one bucket. Returns how many went.
+function Ledger.PruneInfoSent(bucket, now, keep)
 	local dropped = 0
-	local cutoff = (now or time()) - Ledger.INFO_KEEP_SECONDS
+	local cutoff = (now or time()) - math.min(tonumber(keep) or Ledger.INFO_KEEP_SECONDS, Ledger.INFO_KEEP_SECONDS)
 	for _, field in pairs(INFO_KINDS) do
 		local sent = type(bucket) == "table" and bucket[field]
 		if type(sent) == "table" then
