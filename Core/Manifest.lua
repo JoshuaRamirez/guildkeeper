@@ -79,6 +79,7 @@ GK.Manifest = {
 		"Roster/Rules.lua",
 		"Roster/RuleGrammar.lua",
 		"Roster/Policy.lua",
+		"Roster/ExceptionRules.lua",
 		"Roster/Roster.lua",
 		"Roster/Demote.lua",
 		"Roster/RosterSetup.lua",

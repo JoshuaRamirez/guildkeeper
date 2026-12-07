@@ -186,6 +186,8 @@ and its Info button becomes **Flyer**, a one-whisper "take my flyer anyway" you 
 | `/gkeeper plan exceptions` | the kick exceptions: the file (`Data/KickExceptions.lua`) and the ones added in game, each name, date added, reason, whether in the guild and time left |
 | `/gkeeper exempt <name> <days\|perm> [reason]` | add someone to the kick exceptions for a number of days (or for good), or change the time of someone already on them; guildmates' GuildKeepers receive it (3.1.0-build.6) |
 | `/gkeeper unexempt <name>` | take someone off the in-game kick exceptions (3.1.0-build.6) |
+| `/gkeeper exempt rule add "<name>" <conditions> [reason "text"] [ends 30d] [off]` | a kick exception by rule, guild-wide: everyone matching all of `class mage,warrior`, `level 50-60` (or `>=50`, `<=20`), `rank Officer,Veteran` (or `>=Veteran`), `note "text"`, `onote "text"`, `online 14d`, `zone "name"`, `altof "Main,Other"`, `joined 14d` is never removed (3.2.1) |
+| `/gkeeper exempt rule list` / `remove <name>` / `on <name>` / `off <name>` | list the exception rules with what each spares now; delete one; switch one on or off |
 | `/gkeeper exceptions` | list the kick exceptions with their time left (3.1.0-build.6) |
 | `/gkeeper plan marked` | the kick list: everyone marked by hand on Remove Members, who marked them, when, the reason, and whether in the guild (2.12.0) |
 | `/gkeeper why <name>` | one member's standing and the reason for it |

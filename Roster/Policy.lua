@@ -266,20 +266,91 @@ local function ExceptionIndex()
 	return index
 end
 
-function Policy.KickException(name)
+--- The exception rule (Roster/ExceptionRules.lua) that spares a census record now, as a kick-exceptions entry
+--- (`origin = "rule"`, `rule` = the rule), or nil.
+function Policy.RuleException(record, now)
+	local rules = GK.ExceptionRules
+	if not (rules and type(record) == "table") then return nil end
+	now = now or GK.Now()
+	local rule
+	if exceptionCache then
+		exceptionCache.rules = exceptionCache.rules or {}
+		local k = record.fullName or record.name
+		local hit = k and exceptionCache.rules[k]
+		if hit == nil then
+			rule = rules.Spares(record, now)
+			if k then exceptionCache.rules[k] = rule or false end
+		else
+			rule = hit or nil
+		end
+	else
+		rule = rules.Spares(record, now)
+	end
+	if not rule then return nil end
+	return {
+		name = record.name or record.fullName,
+		reason = rule.reason,
+		rule = rule,
+		expiresAt = (rule.ends or 0) > 0 and rule.ends or nil,
+		addedBy = rule.addedBy,
+		origin = "rule",
+	}
+end
+
+--- The census record for a name: a current member, else the latest departed one of that name (whose last known
+--- class, level and rank the exception rules still read, so a re-invite block honours them).
+local function RecordFor(name)
+	local census = GK.Census
+	if not (census and census.Find) then return nil end
+	local record = census.Find(name)
+	if record then return record end
 	local key = ExceptionKey(name)
+	for _, rec in ipairs(census.Departed and census.Departed() or {}) do
+		if ExceptionKey(rec.fullName or rec.name) == key then return rec end
+	end
+	return nil
+end
+
+--- The kick exception for a name, or nil: a line of the file, a helper's setup or the in-game list first, then an
+--- exception rule that spares the member of that name. `record` (optional) is the census record, when the caller has it.
+function Policy.KickException(name, record)
+	local key = ExceptionKey(name or (record and (record.fullName or record.name)))
 	if not key then return nil end
+	local entry
 	if exceptionCache then
 		if not exceptionCache.index then exceptionCache.index = ExceptionIndex() end
-		return exceptionCache.index[key]
+		entry = exceptionCache.index[key]
+	else
+		entry = ExceptionIndex()[key]
 	end
-	return ExceptionIndex()[key]
+	if entry then return entry end
+	if not GK.ExceptionRules then return nil end
+	return Policy.RuleException(record or RecordFor(name))
+end
+
+--- Every census member (current and departed) an exception rule spares now, as kick-exceptions entries.
+function Policy.RuleExceptions(now)
+	local out = {}
+	if not (GK.ExceptionRules and GK.Census) then return out end
+	now = now or GK.Now()
+	if #GK.ExceptionRules.Active(now) == 0 then return out end
+	for _, list in ipairs({ GK.Census.Current(), GK.Census.Departed() }) do
+		for _, record in ipairs(list) do
+			local entry = Policy.RuleException(record, now)
+			if entry then out[#out + 1] = entry end
+		end
+	end
+	return out
 end
 
 --- "on the kick exceptions list (asked by mail)", for a verdict or a refusal.
 function Policy.KickExceptionText(entry)
 	local text
-	if entry and entry.reason then
+	if entry and entry.origin == "rule" and entry.rule then
+		-- spared by an exception rule: which one, and its reason (3.2.1)
+		text = entry.reason and format(L["ROSTER_KICK_EXCEPTION_RULE_WHY"], entry.rule.name, entry.reason)
+			or format(L["ROSTER_KICK_EXCEPTION_RULE"], entry.rule.name)
+	elseif entry and entry.reason then
 		text = format(L["ROSTER_KICK_EXCEPTION_WHY"], entry.reason)
 	else
 		text = L["ROSTER_KICK_EXCEPTION"]
@@ -608,6 +679,7 @@ local function SparingRule(record, context)
 	end
 	return nil
 end
+Policy.SparingRule = SparingRule
 
 --- Whom the kick-exceptions file kept off the removal list, for the pass's
 --- summary (2.9.3): `{ rule = <the removal rule that matched>, exception =
@@ -616,7 +688,7 @@ end
 --- rule's reach for another reason (the keep tag, a named exemption, you).
 function Policy.Spared(record, context)
 	if not context.rules or not GK.Config.Get("roster.kickEnabled") then return nil end
-	local exception = Policy.KickException(record.name)
+	local exception = Policy.KickException(record.name, record)
 	if not exception then return nil end
 	if Policy.ExclusionReason(record, context) then return nil end
 	local rule = SparingRule(record, context)
@@ -691,7 +763,7 @@ function Policy.Evaluate(record, context)
 	-- at all, and the rule that WOULD have removed them is remembered, so the
 	-- list can say who the file kept and why. Demotion and promotion go on
 	-- as for anyone else: the file is about removal only.
-	local exception = Policy.KickException(record.name)
+	local exception = Policy.KickException(record.name, record)
 	local spared = nil
 
 	for _, action in ipairs({ KICK, DEMOTE, PROMOTE }) do
@@ -873,7 +945,7 @@ function Policy.Trial(rule, guildKey, now)
 		-- A removal rule's dry run leaves out the kick-exceptions file's
 		-- people, as the pass does (2.9.3).
 		if not excluded and rule.action == KICK then
-			local exception = Policy.KickException(record.name)
+			local exception = Policy.KickException(record.name, record)
 			if exception then excluded = Policy.KickExceptionText(exception) end
 		end
 		if excluded then

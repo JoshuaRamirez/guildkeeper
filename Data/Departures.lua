@@ -467,6 +467,11 @@ function Departures.ExceptionIndex()
 		local key = Departures.Key(entry.name)
 		if key then index[key] = true end
 	end
+	-- and everyone an exception rule spares (3.2.1, Roster/ExceptionRules.lua): never blocked from re-invite either
+	for _, entry in ipairs(policy.RuleExceptions and policy.RuleExceptions() or {}) do
+		local key = Departures.Key(entry.name)
+		if key then index[key] = true end
+	end
 	return index
 end
 

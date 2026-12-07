@@ -30,6 +30,10 @@ local COLUMNS = {
 }
 
 local ORIGIN_WORDS = { file = "EXEMPT_FROM_FILE", setup = "EXEMPT_FROM_SETUP" }
+local TABS = { "people", "rules" }
+local tab = "people"
+local rulesView
+local selectedRule = nil
 
 local function Fit(button, minWidth, pad)
 	local fs = button.GetFontString and button:GetFontString()
@@ -101,6 +105,7 @@ end
 --- Redraws the list and the buttons (who may change it, whether the name is on it).
 function UI.Refresh()
 	if not frame then return end
+	if UI.RefreshRules then UI.RefreshRules() end
 	local rows = UI.Rows()
 	view:SetData(rows)
 	local can = GK.Exceptions.CanEdit()
@@ -183,13 +188,33 @@ function UI.Choose(days)
 	ShowChoice()
 end
 
+local BuildRules
+
 local function Build(parent)
 	frame = GK.CreateFrame("Frame", "GuildKeeperExceptions", parent or UIParent)
 	frame:SetSize(WIDTH, 540)
-	widgets = { presets = {} }
+	widgets = { presets = {}, tabs = {} }
+	local root = frame
+
+	-- Two tabs (3.2.1): the people, one by one, and the rules that spare everyone matching them.
+	local prevTab
+	for _, key in ipairs(TABS) do
+		local b = Button(root, L[key == "people" and "EXRULE_TAB_PEOPLE" or "EXRULE_TAB_RULES"], 80)
+		Fit(b, 80, 24)
+		b.key = key
+		if prevTab then b:SetPoint("LEFT", prevTab, "RIGHT", 4, 0) else b:SetPoint("TOPLEFT", root, "TOPLEFT", 14, -8) end
+		b:SetScript("OnClick", function() UI.SelectTab(key) end)
+		widgets.tabs[key] = b
+		prevTab = b
+	end
+	local pane = GK.CreateFrame("Frame", nil, root)
+	pane:SetPoint("TOPLEFT", root, "TOPLEFT", 0, -32)
+	pane:SetPoint("BOTTOMRIGHT", root, "BOTTOMRIGHT", 0, 0)
+	widgets.people = pane
+	frame = pane
 
 	local intro = GK.Style.Text(frame, "HINT", L["EXEMPT_INTRO"])
-	intro:SetPoint("TOPLEFT", frame, "TOPLEFT", 14, -10)
+	intro:SetPoint("TOPLEFT", frame, "TOPLEFT", 14, -6)
 	intro:SetWidth(WIDTH - 28)
 	intro:SetJustifyH("LEFT")
 	intro:SetWordWrap(true)
@@ -277,7 +302,313 @@ local function Build(parent)
 	view.frame:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -14, 10)
 	widgets.list = view
 
+	frame = root
+	BuildRules(root)
 	frame:SetScript("OnShow", function() UI.Refresh() end)
+	UI.SelectTab(tab)
+end
+
+-- ---------------------------------------------------------------------------
+-- The Rules tab (3.2.1): kick exceptions by rule, guild-wide (Roster/ExceptionRules.lua)
+-- ---------------------------------------------------------------------------
+
+local RULE_COLUMNS = {
+	{ key = "name",   label = "EXRULE_COL_NAME",   x = 8,   w = 150 },
+	{ key = "state",  label = "EXRULE_COL_ON",     x = 162, w = 44 },
+	{ key = "when",   label = "EXRULE_COL_WHEN",   x = 210, w = 300 },
+	{ key = "spares", label = "EXRULE_COL_SPARES", x = 514, w = 60 },
+	{ key = "ends",   label = "EXRULE_COL_ENDS",   x = 578, w = 100 },
+}
+
+--- Shows one tab ("people" or "rules").
+function UI.SelectTab(key)
+	tab = key == "rules" and "rules" or "people"
+	if not widgets then return tab end
+	widgets.people:SetShown(tab == "people")
+	widgets.rules:SetShown(tab == "rules")
+	for k, b in pairs(widgets.tabs) do
+		if k == tab then b:LockHighlight() else b:UnlockHighlight() end
+	end
+	UI.Refresh()
+	return tab
+end
+
+function UI.Tab() return tab end
+
+--- Every exception rule as a row: { name, state, when, spares, ends, rule }.
+function UI.RuleRows(now)
+	now = now or GK.Now()
+	local out = {}
+	local rules = GK.ExceptionRules
+	for _, rule in ipairs(rules and rules.All() or {}) do
+		local live = rules.IsLive(rule, now)
+		out[#out + 1] = {
+			name = rule.name,
+			state = live and L["EXRULE_ON"] or (rule.on == false and L["EXRULE_OFF"] or L["EXEMPT_ENDED"]),
+			when = rules.Render(rule.when, true),
+			spares = tostring(rules.Preview(rule, nil, now).spares),
+			ends = rules.EndsText(rule, now),
+			why = rule.reason or "",
+			by = rule.by,
+			rule = rule,
+		}
+	end
+	return out
+end
+
+local function RuleStatus(text)
+	if widgets and widgets.ruleStatus then widgets.ruleStatus:SetText(text or "") end
+end
+
+--- The rule the boxes describe: `{ name, when, reason, on, ends }` (ends as a time), or nil and why.
+function UI.RuleDraft(now)
+	if not widgets then return nil, "" end
+	local rules = GK.ExceptionRules
+	local parsed, why = rules.Parse(widgets.ruleWhen:GetText() or "", GK.RuleGrammar.RankLookup())
+	if not parsed then return nil, why end
+	local name = (widgets.ruleName:GetText() or ""):gsub("^%s+", ""):gsub("%s+$", "")
+	local endsText = widgets.ruleEnds:GetText() or ""
+	local ends = parsed.ends or 0
+	if endsText ~= "" then
+		ends = GK.Exceptions.ParseDays(endsText)
+		if not ends then return nil, format(L["EXRULE_BAD_DAYS"], rules.DAYS_MAX) end
+	end
+	local reason = widgets.ruleReason:GetText() or ""
+	if reason == "" then reason = parsed.reason end
+	local old = rules.Get(name)
+	return {
+		name = name, when = parsed.when, reason = reason,
+		on = old == nil and parsed.on or old.on ~= false,
+		ends = ends > 0 and (now or GK.Now()) + ends * GK.Exceptions.DAY or 0,
+	}
+end
+
+--- The preview line: what the rule in the boxes would spare now, before it is saved.
+function UI.PreviewRule()
+	if not widgets then return nil end
+	if (widgets.ruleWhen:GetText() or "") == "" then
+		RuleStatus(L["EXRULE_HINT_EMPTY"])
+		return nil
+	end
+	local draft, why = UI.RuleDraft()
+	if not draft then
+		RuleStatus(why)
+		return nil
+	end
+	local p = GK.ExceptionRules.Preview(draft)
+	RuleStatus(format(L["EXRULE_PREVIEW"], p.spares, p.kept))
+	return p
+end
+
+--- Redraws the rules list and the buttons.
+function UI.RefreshRules()
+	if not (widgets and widgets.rules and rulesView) then return end
+	local rows = UI.RuleRows()
+	rulesView:SetData(rows)
+	local can = GK.Exceptions.CanEdit()
+	local name = widgets.ruleName:GetText() or ""
+	local rule = name ~= "" and GK.ExceptionRules.Get(name) or nil
+	widgets.ruleSave:SetEnabled(can)
+	widgets.ruleDelete:SetEnabled(can and rule ~= nil)
+	widgets.ruleToggle:SetEnabled(can and rule ~= nil)
+	widgets.ruleToggle:SetText(rule and rule.on == false and L["EXRULE_SWITCH_ON"] or L["EXRULE_SWITCH_OFF"])
+	Fit(widgets.ruleToggle, 90)
+	if not can then
+		RuleStatus(L["EXEMPT_READ_ONLY"])
+	elseif (widgets.ruleWhen:GetText() or "") ~= "" then
+		UI.PreviewRule()
+	elseif #rows == 0 then
+		RuleStatus(L["EXRULE_NONE_YET"])
+	else
+		RuleStatus(format(L["EXRULE_COUNT"], #rows))
+	end
+end
+
+local function Said(text)
+	local note = GK.Exceptions.LocalOnlyNote()
+	if note then text = text .. " " .. note end
+	GK.Print(text)
+	return text
+end
+
+--- Saves the rule in the boxes (a new one, or the one of that name replaced).
+function UI.SaveRule()
+	local draft, why = UI.RuleDraft()
+	if not draft then
+		GK.Warn(why)
+		RuleStatus(why)
+		return false
+	end
+	local ok, what, rule = GK.ExceptionRules.Put(draft)
+	if not ok then
+		GK.Warn(what)
+		RuleStatus(what)
+		return false
+	end
+	local text = Said(format(L["EXRULE_SAVED"], rule.name, GK.ExceptionRules.Preview(rule).spares))
+	selectedRule = rule.name
+	UI.RefreshRules()
+	RuleStatus(text)
+	return true, what, rule
+end
+
+--- Switches the rule named in the box on or off.
+function UI.ToggleRule()
+	local name = widgets.ruleName:GetText() or ""
+	local rule = GK.ExceptionRules.Get(name)
+	if not rule then return false end
+	local ok, what, saved = GK.ExceptionRules.SetOn(name, rule.on == false)
+	if not ok then
+		GK.Warn(what)
+		RuleStatus(what)
+		return false
+	end
+	local text = Said(format(L[saved.on and "EXRULE_SWITCHED_ON" or "EXRULE_SWITCHED_OFF"], saved.name))
+	UI.RefreshRules()
+	RuleStatus(text)
+	return true
+end
+
+--- Deletes the rule named in the box.
+function UI.DeleteRule()
+	local name = widgets.ruleName:GetText() or ""
+	local ok, rule = GK.ExceptionRules.Remove(name)
+	if not ok then
+		GK.Warn(rule)
+		RuleStatus(rule)
+		return false
+	end
+	local text = Said(format(L["EXRULE_REMOVED"], rule.name))
+	UI.ClearRule()
+	RuleStatus(text)
+	return true
+end
+
+--- Empties the boxes for a new rule.
+function UI.ClearRule()
+	selectedRule = nil
+	for _, key in ipairs({ "ruleName", "ruleReason", "ruleWhen", "ruleEnds" }) do widgets[key]:SetText("") end
+	UI.RefreshRules()
+end
+
+--- Puts a saved rule into the boxes to change it.
+function UI.LoadRule(name)
+	local rule = GK.ExceptionRules.Get(name)
+	if not rule then return false end
+	selectedRule = rule.name
+	widgets.ruleName:SetText(rule.name)
+	widgets.ruleReason:SetText(rule.reason or "")
+	widgets.ruleWhen:SetText(GK.ExceptionRules.Render(rule.when, true))
+	local left = (rule.ends or 0) > 0 and math.max(1, math.ceil((rule.ends - GK.Now()) / GK.Exceptions.DAY)) or nil
+	widgets.ruleEnds:SetText(left and tostring(left) or "")
+	UI.RefreshRules()
+	return true
+end
+
+function UI.SelectedRule() return selectedRule end
+
+function BuildRules(root)
+	local pane = GK.CreateFrame("Frame", nil, root)
+	pane:SetPoint("TOPLEFT", root, "TOPLEFT", 0, -32)
+	pane:SetPoint("BOTTOMRIGHT", root, "BOTTOMRIGHT", 0, 0)
+	widgets.rules = pane
+
+	local intro = GK.Style.Text(pane, "HINT", L["EXRULE_INTRO"])
+	intro:SetPoint("TOPLEFT", pane, "TOPLEFT", 14, -6)
+	intro:SetWidth(WIDTH - 28)
+	intro:SetJustifyH("LEFT")
+	intro:SetWordWrap(true)
+	widgets.ruleIntro = intro
+
+	local nameLabel = GK.Style.Text(pane, "LABEL", L["EXRULE_NAME_LABEL"])
+	nameLabel:SetPoint("TOPLEFT", intro, "BOTTOMLEFT", 0, -12)
+	local nameW = math.ceil(nameLabel.GetStringWidth and nameLabel:GetStringWidth() or 60)
+	local name = Box("GuildKeeperExceptionRuleName", pane, 180, "EXRULE_NAME_HINT")
+	name:SetMaxLetters(GK.ExceptionRules.NAME_MAX)
+	name:SetPoint("LEFT", nameLabel, "LEFT", nameW + 10, 0)
+	name:SetScript("OnTextChanged", function(self)
+		self.hint:SetShown((self:GetText() or "") == "")
+		if widgets.ruleSave then UI.RefreshRules() end
+	end)
+	local reasonLabel = GK.Style.Text(pane, "LABEL", L["EXEMPT_REASON_LABEL"])
+	reasonLabel:SetPoint("LEFT", name, "RIGHT", 16, 0)
+	local reasonLabelW = math.ceil(reasonLabel.GetStringWidth and reasonLabel:GetStringWidth() or 60)
+	local reasonW = math.max(120, (WIDTH - 28) - nameW - 10 - 180 - 16 - reasonLabelW - 10)
+	local reason = Box("GuildKeeperExceptionRuleReason", pane, reasonW, "EXRULE_REASON_HINT")
+	reason:SetPoint("LEFT", reasonLabel, "LEFT", reasonLabelW + 10, 0)
+
+	local whenLabel = GK.Style.Text(pane, "LABEL", L["EXRULE_WHEN_LABEL"])
+	whenLabel:SetPoint("TOPLEFT", nameLabel, "BOTTOMLEFT", 0, -18)
+	local whenW = math.ceil(whenLabel.GetStringWidth and whenLabel:GetStringWidth() or 60)
+	local when = Box("GuildKeeperExceptionRuleWhen", pane, (WIDTH - 28) - whenW - 10, "EXRULE_WHEN_HINT")
+	when:SetMaxLetters(240)
+	when:SetPoint("LEFT", whenLabel, "LEFT", whenW + 10, 0)
+	when:SetScript("OnTextChanged", function(self)
+		self.hint:SetShown((self:GetText() or "") == "")
+		if widgets.ruleSave then UI.PreviewRule() end
+	end)
+	local keys = GK.Style.Text(pane, "HINT", L["EXRULE_KEYWORDS"], "muted")
+	keys:SetPoint("TOPLEFT", whenLabel, "BOTTOMLEFT", 0, -10)
+	keys:SetWidth(WIDTH - 28)
+	keys:SetJustifyH("LEFT")
+	keys:SetWordWrap(true)
+
+	local endsLabel = GK.Style.Text(pane, "LABEL", L["EXRULE_ENDS_LABEL"])
+	endsLabel:SetPoint("TOPLEFT", keys, "BOTTOMLEFT", 0, -14)
+	local endsW = math.ceil(endsLabel.GetStringWidth and endsLabel:GetStringWidth() or 40)
+	local ends = Box("GuildKeeperExceptionRuleEnds", pane, 70, "EXRULE_ENDS_HINT")
+	ends:SetMaxLetters(5)
+	ends:SetPoint("LEFT", endsLabel, "LEFT", endsW + 10, 0)
+	widgets.ruleName, widgets.ruleReason, widgets.ruleWhen, widgets.ruleEnds = name, reason, when, ends
+
+	local save = Button(pane, L["EXRULE_SAVE"], 80)
+	Fit(save, 80)
+	save:SetPoint("LEFT", ends, "RIGHT", 14, 0)
+	save:SetScript("OnClick", function() UI.SaveRule() end)
+	local toggle = Button(pane, L["EXRULE_SWITCH_OFF"], 90)
+	Fit(toggle, 90)
+	toggle:SetPoint("LEFT", save, "RIGHT", 6, 0)
+	toggle:SetScript("OnClick", function() UI.ToggleRule() end)
+	local delete = Button(pane, L["EXRULE_DELETE"], 80)
+	Fit(delete, 80)
+	delete:SetPoint("LEFT", toggle, "RIGHT", 6, 0)
+	delete:SetScript("OnClick", function() UI.DeleteRule() end)
+	local new = Button(pane, L["EXRULE_NEW"], 70)
+	Fit(new, 70)
+	new:SetPoint("LEFT", delete, "RIGHT", 6, 0)
+	new:SetScript("OnClick", function() UI.ClearRule() end)
+	widgets.ruleSave, widgets.ruleToggle, widgets.ruleDelete, widgets.ruleNew = save, toggle, delete, new
+	for _, box in ipairs({ name, reason, when, ends }) do box:SetScript("OnEnterPressed", function() UI.SaveRule() end) end
+
+	local status = GK.Style.Text(pane, "HINT")
+	status:SetPoint("TOPLEFT", endsLabel, "BOTTOMLEFT", 0, -14)
+	status:SetPoint("RIGHT", pane, "RIGHT", -14, 0)
+	status:SetJustifyH("LEFT")
+	if status.SetWordWrap then status:SetWordWrap(false) end
+	widgets.ruleStatus = status
+
+	local cols = {}
+	for _, col in ipairs(RULE_COLUMNS) do
+		cols[#cols + 1] = { key = col.key, label = L[col.label], x = col.x, w = col.w,
+			font = GK.Style.ROLES[(col.key == "state" or col.key == "spares") and "LABEL" or "BODY"].font,
+			text = function(rec) return rec[col.key] end }
+	end
+	rulesView = GK.ListView.New(pane, {
+		columns = cols,
+		rowHeight = GK.Style.LinesHeight(1, "BODY", ROW_H),
+		tooltip = function(rec)
+			local lines = { { rec.name, 1, 0.82, 0 }, { rec.when, 1, 1, 1 } }
+			if rec.why ~= "" then lines[#lines + 1] = { rec.why, 0.8, 0.8, 0.8 } end
+			if rec.by then lines[#lines + 1] = { format(L["EXRULE_BY"], rec.by), 0.7, 0.7, 0.7 } end
+			return lines
+		end,
+		onClick = function(rec) UI.LoadRule(rec.name) end,
+		build = function(row) row:SetWidth(WIDTH - 48) end,
+	})
+	rulesView.frame:SetPoint("TOPLEFT", status, "BOTTOMLEFT", 0, -10)
+	rulesView.frame:SetPoint("BOTTOMRIGHT", pane, "BOTTOMRIGHT", -14, 10)
+	widgets.ruleList = rulesView
+	pane:Hide()
 end
 
 --- The pane the Roster window mounts on its Exceptions tab.

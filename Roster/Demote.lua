@@ -337,7 +337,11 @@ local function NewList(action)
 			if not GK.API.CanGuildRemove() then return false, "REMOVE_WHY_RANK" end
 			-- On the kick-exceptions file (2.9.3): never removed, so never
 			-- ticked, and the row says why.
-			if GK.Policy.KickException(rec.full or rec.name) then return false, "REMOVE_WHY_EXCEPTION" end
+			local exception = GK.Policy.KickException(rec.full or rec.name)
+			if exception then
+				-- spared by an exception rule (3.2.1): said apart, and the tooltip names the rule
+				return false, exception.origin == "rule" and "REMOVE_WHY_EXCEPTION_RULE" or "REMOVE_WHY_EXCEPTION"
+			end
 		elseif action == "promote" then
 			if not GK.API.CanGuildPromote() then return false, "PROMOTE_WHY_RANK" end
 		elseif not GK.API.CanGuildDemote() then
@@ -759,5 +763,13 @@ function Demote.SetWhy(rec, inactive, marks)
 	rec.why = why
 	rec.whyOrder = why and WHY[why].order or nil
 	rec.whyText = why and (WHY[why].color .. L[WHY[why].key] .. "|r") or ""
+	-- on the kick exceptions, by name or by a rule (3.2.1): the column says which rule spared them
+	local exception = GK.Policy.KickException(rec.full or rec.name)
+	rec.spared = exception
+	if exception and not why then
+		rec.whyOrder = 3
+		rec.whyText = "|cff80c0ff" .. (exception.origin == "rule" and exception.rule
+			and format(L["REMOVE_WHY_SPARED_RULE"], exception.rule.name) or L["REMOVE_WHY_SPARED"]) .. "|r"
+	end
 	return rec
 end

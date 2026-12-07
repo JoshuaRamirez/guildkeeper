@@ -1051,6 +1051,8 @@ local function NewPage(spec)
 				-- Remove (2.12.0): why they are on the list.
 				if rec.marked then lines[#lines + 1] = { GK.Demote.MarkText(rec.marked), demoteC[1], demoteC[2], demoteC[3] } end
 				if rec.inactive then lines[#lines + 1] = { L["KICKLIST_TIP_INACTIVE"], goldC[1], goldC[2], goldC[3] } end
+				-- which exception keeps them (3.2.1): the rule's name and reason, or the list's line
+				if rec.spared then lines[#lines + 1] = { GK.Policy.KickExceptionText(rec.spared), 0.5, 0.75, 1 } end
 				-- The whole reason: the column cuts a long one short.
 				if rec.promotionFull then lines[#lines + 1] = { rec.promotionFull, 1, 1, 1 } end
 				return lines

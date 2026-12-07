@@ -11,6 +11,21 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
 
 ### Added
 
+- **Kick exceptions by rule: class, level, rank and more, for the whole guild** (the guild lead, 2026-12-06: "i want
+  to be able to setup kick exceptions that are rule based such as class, level, rank, etc as global rules"). A rule is
+  a set of conditions, all of which must hold: `class`, `level` (at least, at most, between), `rank` (a list, or at or
+  above one), `note` (public note contains), `onote` (officer note contains), `online` (last online within N days),
+  `zone`, `altof` (the listed mains, and anyone whose public or officer note names one as a whole word) and `joined`
+  (joined within N days; a join date that is only a floor never counts as recent). Each has a name, a reason, on/off
+  and an end. Profession is not a condition: the guild roster does not carry one on this client. A member matching a
+  rule in force is a kick exception everywhere a name on the list is (`Policy.KickException`): never proposed, never
+  ticked or marked on Remove, never blocked from re-invite (`Departures.ExceptionIndex`); the verdict, the Remove
+  page's Why column and its tooltip name the rule. Set on Roster > Exceptions > **Rules** (a preview says "Spares 14
+  members now" before Save) or `/gk exempt rule add|list|remove|on|off`. Guild-wide through the courier sync, topic
+  `gk.exrules`, trust "trusted": only the Guild Master's and officers' writes are believed, the later stamp wins,
+  a removal is a tombstone. `Roster/ExceptionRules.lua`. Tests: `Tests/exrules.lua` (108) and the courier suite's
+  "exception rules" section (10).
+
 - **Changing the level bands starts the search at the bottom, and you can move where the search is** (the guild lead,
   2026-12-06: "when i change the level bands it should start at the bottom. i should also be able to move where the
   cursor is at in the loop"). Any change to what is searched (a band added, deleted, switched on or off, Make bands,

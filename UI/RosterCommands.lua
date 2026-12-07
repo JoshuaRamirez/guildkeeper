@@ -279,7 +279,67 @@ function Contribution:OnInit()
 	end
 	Commands.ParseExempt = ParseExempt
 
+	-- THE EXCEPTION RULES (3.2.1, Roster/ExceptionRules.lua): "/gk exempt rule add "Raiders" rank >=Veteran level 60",
+	-- list, remove, on, off. A word after "rule" that is none of these falls through to a person named Rule.
+	local RULE_WORDS = { add = true, list = true, remove = true, on = true, off = true }
+
+	--- `"Name" rest` or `Name` -> name, rest.
+	local function RuleName(text)
+		text = (text or ""):gsub("^%s+", "")
+		local quoted, rest = text:match('^"([^"]*)"%s*(.*)$')
+		if quoted then return quoted, rest end
+		return text:gsub("%s+$", ""), ""
+	end
+
+	local function Said(text)
+		local note = GK.Exceptions.LocalOnlyNote()
+		GK.Print(note and (text .. " " .. note) or text)
+	end
+
+	local function ExemptRule(word, rest)
+		local Rules = GK.ExceptionRules
+		if word == "list" then
+			local now = GK.Now()
+			local all = Rules.All()
+			GK.Print(format(L["EXRULE_LIST_HEADER"], #all))
+			for _, rule in ipairs(all) do
+				local state = Rules.IsLive(rule, now) and L["EXRULE_ON"] or (rule.on == false and L["EXRULE_OFF"] or L["EXEMPT_ENDED"])
+				GK.Print(format(L["EXRULE_LIST_LINE"], rule.name, state, Rules.Render(rule.when, true),
+					Rules.Preview(rule, nil, now).spares, Rules.EndsText(rule, now),
+					rule.reason and (" -- " .. rule.reason) or ""))
+			end
+			if #all == 0 then GK.Print(L["EXRULE_LIST_EMPTY"]) end
+			return
+		end
+		local name, tail = RuleName(rest)
+		if name == "" then GK.Warn(L["EXRULE_USAGE"]) return end
+		if word == "add" then
+			local parsed, why = Rules.Parse(tail, GK.RuleGrammar.RankLookup())
+			if not parsed then GK.Warn(why) return end
+			local ok, what, rule = Rules.Put({ name = name, when = parsed.when, reason = parsed.reason, on = parsed.on,
+				ends = parsed.ends > 0 and GK.Now() + parsed.ends * GK.Exceptions.DAY or 0 })
+			if not ok then GK.Warn(what) return end
+			Said(format(L["EXRULE_SAVED"], rule.name, Rules.Preview(rule).spares))
+		elseif word == "remove" then
+			local ok, rule = Rules.Remove(name)
+			if not ok then GK.Warn(rule) return end
+			Said(format(L["EXRULE_REMOVED"], rule.name))
+		else
+			local ok, what, rule = Rules.SetOn(name, word == "on")
+			if not ok then GK.Warn(what) return end
+			Said(format(L[rule.on and "EXRULE_SWITCHED_ON" or "EXRULE_SWITCHED_OFF"], rule.name))
+		end
+	end
+	Commands.ExemptRule = ExemptRule
+
 	Register("exempt", L["CMD_HELP_EXEMPT"], function(rest)
+		local first, after = (rest or ""):match("^%s*(%S+)%s*(.*)$")
+		if first and first:lower() == "rule" then
+			local word, tail = (after or ""):match("^(%S+)%s*(.*)$")
+			word = word and word:lower()
+			if word and RULE_WORDS[word] then return ExemptRule(word, tail) end
+			if not word then GK.Warn(L["EXRULE_USAGE"]) return end
+		end
 		local name, days, reason = ParseExempt(rest)
 		if not name then GK.Warn(L["EXEMPT_USAGE"]) return end
 		local ok, what, rec = GK.Exceptions.Put(name, days, reason)
