@@ -5,5 +5,11 @@ package-as: GuildKeeper
 
 ignore:
   - .github
+  - RELEASE-NOTES.md
 
 enable-nolib-creation: no
+
+# The per-file changelog on CurseForge: cf-release.sh writes it from the RELEASE file (release-notes.sh --changelog).
+manual-changelog:
+  filename: RELEASE-NOTES.md
+  markup-type: markdown

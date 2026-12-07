@@ -6,10 +6,15 @@ select(2, ...).Loaded[#select(2, ...).Loaded + 1] = "UI/Ticker.lua" -- stamp
 -- screen, so its content CHANGES WITH CONTEXT rather than being one fixed
 -- layout.
 --
---   out of combat  button plus what it will do next
---   in combat      button alone -- the screen is busiest and recruiting is
---                  not what the player is doing
+--   button plus what it will do next
 --   inbound lead   modified chrome, unmissable at a glance
+--
+-- COMBAT CHANGES NOTHING ON IT (2026-12-06, with the Roster bar: "the roster bar doesn't need to change during
+-- combat"). It used to collapse to a verb in combat and grow back after, so the bar jumped twice a pull. Now entering
+-- and leaving combat leave its size, place, text and buttons as they were; a redraw asked for in combat (a whisper
+-- arriving, the queue changing) is held, and one redraw happens when combat ends. Its buttons are not secure and
+-- still work in combat, so a press of its own (the action button, < and >) still redraws at once, as does the bar being
+-- shown: the label must keep saying what the next press does.
 --
 -- Every element is individually toggleable; what varies above is the default.
 --
@@ -55,19 +60,22 @@ local function MeasureText(fs)
 	return fs.GetStringWidth and fs:GetStringWidth() or 0
 end
 
-local function Refresh()
+--- Draws the bar. In combat only his own doing (`pressed` true: a press on the bar, or the bar being shown) redraws;
+--- anything else is held for the end of combat.
+local function Refresh(pressed)
 	if not bar or not bar:IsShown() then return end
+	if inCombat and pressed ~= true then return end
 
 	local action = GK.Controller.Describe()
 	local pendingReplies = GK.QueueFrame and GK.QueueFrame.PendingReplyCount
 		and GK.QueueFrame.PendingReplyCount() or 0
 	local inbound = GK.Queue.InboundCount() > 0 or pendingReplies > 0
 
-	-- In combat the label collapses to a verb. Out of combat it names the
-	-- target, because §7.2 requires the button to announce what it will do
-	-- before it does it -- and this bar is now the only place that press
-	-- happens, so it is the only place that promise can be kept.
-	local wantsNext = GK.Config.Get("ui.tickerNext") and not inCombat
+	-- The label names the target, because §7.2 requires the button to
+	-- announce what it will do before it does it -- and this bar is now the
+	-- only place that press happens, so it is the only place that promise can
+	-- be kept. ui.tickerNext off collapses it to a verb, in and out of combat.
+	local wantsNext = GK.Config.Get("ui.tickerNext")
 
 	if wantsNext then
 		button:SetText(action.label or "")
@@ -93,9 +101,9 @@ local function Refresh()
 
 	-- The line under the button: the session totals, and where the sweep is (2026-12-06, "Next: Warrior 30-34").
 	local extra = 0
-	local place = (not inCombat) and GK.Scheduler and GK.Scheduler.Place() or nil
+	local place = GK.Scheduler and GK.Scheduler.Place() or nil
 	local parts = {}
-	if GK.Config.Get("ui.tickerTotals") and not inCombat then
+	if GK.Config.Get("ui.tickerTotals") then
 		local session = GK.Stats.Session()
 		parts[#parts + 1] = format(L["TICKER_TOTALS"], GK.Controller.Totals().whispers, session.joins or 0)
 	end
@@ -113,7 +121,7 @@ local function Refresh()
 
 	local replyExtraX = 0
 	if replyButton then
-		if pendingReplies > 0 and not inCombat then
+		if pendingReplies > 0 then
 			replyButton:SetText(format(L["TICKER_REPLY_COUNT"], pendingReplies))
 			local rfs = replyButton.GetFontString and replyButton:GetFontString()
 			local replyW = math.max(36, math.ceil(MeasureText(rfs) + 14))
@@ -251,7 +259,7 @@ local function Build()
 		b:SetText(text)
 		b:SetScript("OnClick", function()
 			GK.Scheduler.Step(dir)
-			Refresh()
+			Refresh(true)
 		end)
 		b:SetScript("OnEnter", function(self)
 			GameTooltip:SetOwner(self, "ANCHOR_TOP")
@@ -273,7 +281,7 @@ local function Build()
 	button:SetScript("OnClick", function()
 		local ok, reason = GK.Controller.Press()
 		if not ok and reason then GK.Warn(reason) end
-		Refresh()
+		Refresh(true)
 	end)
 
 	totals = bar:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
@@ -294,15 +302,13 @@ local function Wire()
 	wired = true
 	Build()
 	inCombat = GK.API.InCombatLockdown() and true or false
-	GK.On("PLAYER_REGEN_DISABLED", function()
-		inCombat = true
-		Refresh()
-	end)
+	-- entering combat changes nothing on the bar; leaving it does the one redraw
+	GK.On("PLAYER_REGEN_DISABLED", function() inCombat = true end)
 	GK.On("PLAYER_REGEN_ENABLED", function()
 		inCombat = false
 		Refresh()
 	end)
-	GK.Bus.Subscribe("changed", Refresh)
+	GK.Bus.Subscribe("changed", function() Refresh() end)
 	-- MelloUI's dressing, where it is on, for a bar built after login
 	if GK.MelloSkin and GK.MelloSkin.Sync then pcall(GK.MelloSkin.Sync) end
 end
@@ -311,10 +317,10 @@ function Ticker.Toggle()
 	if not bar then
 		Wire()
 		bar:Show()
-		Refresh()
+		Refresh(true)
 		return
 	end
-	if bar:IsShown() then bar:Hide() else bar:Show() Refresh() end
+	if bar:IsShown() then bar:Hide() else bar:Show() Refresh(true) end
 end
 
 --- Shows or hides the bar to match ui.ticker, building it the first time it is switched on.
@@ -325,7 +331,7 @@ function Ticker.Apply()
 	end
 	Wire()
 	bar:Show()
-	Refresh()
+	Refresh(true)
 	return true
 end
 
@@ -353,5 +359,5 @@ function Ticker:OnEnable()
 
 	Wire()
 
-	Refresh()
+	Refresh(true)
 end

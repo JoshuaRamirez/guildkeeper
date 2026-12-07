@@ -1197,7 +1197,6 @@ GK.RegisterLocale("frFR", true, {
 	["ROSTERBAR_OFFLINE"] = "%s · %s",
 	["ROSTERBAR_CLEAR"] = "Roster à jour",
 	["ROSTERBAR_NO_GUILD"] = "Pas dans une guilde",
-	["ROSTERBAR_COMBAT"] = "En combat : le bouton du roster attend",
 	["ROSTERBAR_TIP"] = "Clic gauche : la fenêtre Roster. Clic droit : menu. Faites glisser la barre pour la déplacer.",
 	["ROSTERBAR_ACTION_TIP"] = "Un clic agit sur cette seule personne, puis le bouton attend que le roster le montre.",
 	["ROSTERBAR_HIDE"] = "Masquer la barre du roster",

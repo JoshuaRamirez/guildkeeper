@@ -9,6 +9,16 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
 
 ## [Unreleased]
 
+### Changed
+
+- **The Roster bar and the recruiting bar stay still in combat** (the guild lead, 2026-12-06: "the roster bar doesn't
+  need to change during combat"). The Roster bar no longer shows a combat line, grows 14 px or hides its button: a
+  secure attribute driver (`"[combat] nil; macro"`) clears the button's action type for the fight, so a press does
+  nothing and `AfterPress` marks nobody; redraws asked for in combat are held and one is done on `PLAYER_REGEN_ENABLED`.
+  The recruiting bar (`UI/Ticker.lua`) no longer collapses to its verb or hides its totals, reply and step buttons in
+  combat; background redraws wait for the end of combat, a press of its own still redraws. `ROSTERBAR_COMBAT` is gone
+  from every locale.
+
 ### Added
 
 - **Kick exceptions by rule: class, level, rank and more, for the whole guild** (the guild lead, 2026-12-06: "i want

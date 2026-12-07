@@ -1197,7 +1197,6 @@ GK.RegisterLocale("ruRU", true, {
 	["ROSTERBAR_OFFLINE"] = "%s · %s",
 	["ROSTERBAR_CLEAR"] = "Состав в порядке",
 	["ROSTERBAR_NO_GUILD"] = "Не в гильдии",
-	["ROSTERBAR_COMBAT"] = "В бою: кнопка состава ждёт",
 	["ROSTERBAR_TIP"] = "ЛКМ: окно состава. ПКМ: меню. Перетащите панель, чтобы переместить.",
 	["ROSTERBAR_ACTION_TIP"] = "Один клик действует на одного человека, затем кнопка ждёт, пока состав это покажет.",
 	["ROSTERBAR_HIDE"] = "Скрыть панель состава",

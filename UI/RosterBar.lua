@@ -21,8 +21,14 @@ select(2, ...).Loaded[#select(2, ...).Loaded + 1] = "UI/RosterBar.lua" -- stamp
 --
 -- THE ORDER, fixed: removals, then promotions, then demotions (kicking before promoting, per the guild lead
 -- 2026-12-03). Within each: the people ticked on that page first (his own picks), then whom the rules propose, then
--- (removals) his kick list. In combat the secure state driver hides the button, so a press can never run a command the
--- label no longer shows; it comes back when combat ends.
+-- (removals) his kick list.
+--
+-- IN COMBAT THE BAR STAYS EXACTLY AS IT IS (the guild lead, 2026-12-06: "the roster bar doesn't need to change during
+-- combat"): no combat text, no resize, nothing shown or hidden, no redraw. It keeps the last thing it showed. The
+-- button simply does not respond: a secure attribute driver clears its action type for the whole of combat ("[combat]
+-- nil; macro"; the client's resolveDriver turns "nil" into no value, and a secure click with no type performs
+-- nothing), so a press can never run a command, and never the same one twice while the label cannot move. Any redraw
+-- asked for in combat is held, and one redraw happens when combat ends (PLAYER_REGEN_ENABLED).
 
 local _, GK = ...
 local L = GK.L
@@ -37,6 +43,7 @@ local function OnSettingWritten() if enabled then RosterBar.Sync() end end
 local current = nil           -- what the button will do: { action, name, rec, index, total, label }
 local stats = { refreshes = 0, presses = 0, settled = 0 }
 local inCombat = false
+local heldInCombat = false     -- a redraw was asked for in combat; done once when combat ends
 
 local WIDTH_MIN, WIDTH_MAX, HEIGHT = 220, 560, 32
 local CHROME_X = 44           -- 5 left + 3 gap + 26 R + 5 right + 5 spare
@@ -207,17 +214,17 @@ function RosterBar.Invalidate()
 	cachedAt = nil
 end
 
---- Works out the next click and draws the bar. Not in combat: the button is hidden by its state driver then.
+--- Works out the next click and draws the bar. Not in combat: then the bar keeps what it shows, and the redraw is
+--- held for the end of combat.
 function RosterBar.Refresh()
 	if not bar or not bar:IsShown() then return end
-	local started = GK.ClockMs()
-	stats.refreshes = stats.refreshes + 1
 	if GK.API.InCombatLockdown() or inCombat then
-		status:SetText(L["ROSTERBAR_COMBAT"])
-		status:Show()
-		bar:SetHeight(HEIGHT + 14)
+		heldInCombat = true
 		return
 	end
+	heldInCombat = false
+	local started = GK.ClockMs()
+	stats.refreshes = stats.refreshes + 1
 	local gapWait
 	local clock = GK.Now()
 	if not cachedAt or clock - cachedAt >= CACHE_SECONDS or clock < cachedAt or (cacheUntil and clock >= cacheUntil)
@@ -288,10 +295,12 @@ local function RequestRoster() GK.API.GuildRoster() end
 --- After the secure click ran its macro: the person is pressed on the page's list, the button locks, and the roster
 --- is asked for, so the change can be seen. Exposed for the suite (the secure macro itself is the client's).
 function RosterBar.AfterPress()
-	-- in combat too: a click that got in before the state driver hid the button ran its command, so the person is
-	-- marked pressed all the same (only the attribute writes wait, and SetAction guards those)
+	-- the click ran its macro only if the button had its action type then: in combat the attribute driver clears it,
+	-- so a press then did nothing. A click that got in as combat started (before the driver ran) did run its command,
+	-- so the person is marked pressed all the same (only the attribute writes wait, and SetAction guards those)
 	local did = current
 	if not did or did.locked or not did.rec then return false end
+	if action and action:GetAttribute("type") ~= "macro" then return false end
 	local started = GK.ClockMs()
 	stats.presses = stats.presses + 1
 	local list = did.list
@@ -449,8 +458,8 @@ local function Build()
 		GameTooltip:Show()
 	end)
 	action:SetScript("OnLeave", function() GameTooltip:Hide() end)
-	-- hidden by the secure state driver for the whole of combat: never a command the label no longer shows
-	GK.RegisterStateDriver(action, "visibility", "[combat] hide; show")
+	-- no action type for the whole of combat: the button stays where and as it is, and a press does nothing
+	GK.RegisterAttributeDriver(action, "type", "[combat] nil; macro")
 	-- a press on a page's button (or this one) empties this button's command in the same click: the two secure
 	-- buttons work the same lists and must never both hold the same command
 	for _, spec in ipairs(ORDER) do
@@ -508,7 +517,7 @@ end
 function RosterBar.Status()
 	if not bar then return nil end
 	return { shown = bar:IsShown() == true, label = current and current.label or nil,
-		refreshes = stats.refreshes, presses = stats.presses, settled = stats.settled }
+		refreshes = stats.refreshes, presses = stats.presses, settled = stats.settled, held = heldInCombat }
 end
 
 -- reach-audit: queried by unit tests, audit scripts, and optional styling.
@@ -531,10 +540,9 @@ function RosterBar:OnEnable()
 	GK.Config.Watch("ui.rosterButton", OnSettingWritten)
 	busHandler = function() if bar and bar:IsShown() then RosterBar.Refresh() end end
 	rosterHandler = function() if bar and bar:IsShown() then RosterBar.Settle() end end
-	combatHandler = function()
-		inCombat = true
-		if bar and bar:IsShown() then RosterBar.Refresh() end
-	end
+	-- entering combat changes nothing on the bar; leaving it does the one redraw (Sync, which also catches a setting
+	-- written in combat)
+	combatHandler = function() inCombat = true end
 	regenHandler = function()
 		inCombat = false
 		cachedAt = nil

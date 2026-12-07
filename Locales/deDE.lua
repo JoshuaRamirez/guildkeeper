@@ -1197,7 +1197,6 @@ GK.RegisterLocale("deDE", true, {
 	["ROSTERBAR_OFFLINE"] = "%s · %s",
 	["ROSTERBAR_CLEAR"] = "Kader erledigt",
 	["ROSTERBAR_NO_GUILD"] = "In keiner Gilde",
-	["ROSTERBAR_COMBAT"] = "Im Kampf: die Kadertaste wartet",
 	["ROSTERBAR_TIP"] = "Linksklick: Kaderfenster. Rechtsklick: Menü. Leiste ziehen zum Verschieben.",
 	["ROSTERBAR_ACTION_TIP"] = "Ein Klick wirkt auf diese eine Person; danach wartet die Taste, bis der Kader es zeigt.",
 	["ROSTERBAR_HIDE"] = "Kaderleiste ausblenden",

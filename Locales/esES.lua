@@ -1197,7 +1197,6 @@ GK.RegisterLocale("esES", true, {
 	["ROSTERBAR_OFFLINE"] = "%s · %s",
 	["ROSTERBAR_CLEAR"] = "Plantilla al día",
 	["ROSTERBAR_NO_GUILD"] = "Sin hermandad",
-	["ROSTERBAR_COMBAT"] = "En combate: el botón de plantilla espera",
 	["ROSTERBAR_TIP"] = "Clic izquierdo: la ventana Plantilla. Clic derecho: menú. Arrastra la barra para moverla.",
 	["ROSTERBAR_ACTION_TIP"] = "Un clic actúa sobre esta persona y luego el botón espera a que la plantilla lo muestre.",
 	["ROSTERBAR_HIDE"] = "Ocultar la barra de plantilla",

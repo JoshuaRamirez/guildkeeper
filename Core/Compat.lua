@@ -759,6 +759,16 @@ function GK.RegisterStateDriver(frame, state, values)
 	return ok == true
 end
 
+--- Silent-guarded wrapper around Blizzard's RegisterAttributeDriver: the client sets `attribute` from a macro
+--- conditional on every state change, in combat too. The value "nil" clears the attribute (SecureStateDriver.lua,
+--- resolveDriver).
+function GK.RegisterAttributeDriver(frame, attribute, values)
+	local fn = rawget(_G, "RegisterAttributeDriver")
+	if type(fn) ~= "function" or not frame then return false end
+	local ok = pcall(fn, frame, attribute, values)
+	return ok == true
+end
+
 --- Silent-guarded wrapper around Blizzard's UnregisterStateDriver.
 function GK.UnregisterStateDriver(frame, state)
 	local fn = rawget(_G, "UnregisterStateDriver")
