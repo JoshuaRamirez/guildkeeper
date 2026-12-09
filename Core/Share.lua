@@ -179,12 +179,48 @@ function Share.FromBase64(text)
 	return table.concat(out)
 end
 
---- Adler-32 of a string, as eight hex digits.
-function Share.Checksum(bytes)
+--- Adler-32 of a string, as eight hex digits, one byte at a time: the definition, kept so the suite can prove the fast
+--- one below gives the same digits for every string.
+function Share.ChecksumPlain(bytes)
 	local a, b = 1, 0
 	for i = 1, #bytes do
 		a = (a + bytes:byte(i)) % 65521
 		b = (b + a) % 65521
+	end
+	return format("%08x", b * 65536 + a)
+end
+
+-- 3.2.1 (2026-12-08, "script ran too long" in the courier's scan): the same Adler-32, about five times faster. Eight
+-- bytes are read per call and the remainder is taken once every block of up to 5,552 bytes (zlib's NMAX) instead of
+-- twice per byte. Exact: between remainders a stays under 65,521 + 5,552 * 255 and b under 2^34, far inside a
+-- double's 2^53, and Adler's sums are the same whether the remainder is taken per byte or per block.
+local NMAX = 5552
+local byte = string.byte
+
+--- Adler-32 of a string, as eight hex digits.
+function Share.Checksum(bytes)
+	local a, b = 1, 0
+	local n, i = #bytes, 1
+	while i <= n do
+		local stop = math.min(n, i + NMAX - 1)
+		local last8 = stop - 7
+		while i <= last8 do
+			local c1, c2, c3, c4, c5, c6, c7, c8 = byte(bytes, i, i + 7)
+			a = a + c1; b = b + a
+			a = a + c2; b = b + a
+			a = a + c3; b = b + a
+			a = a + c4; b = b + a
+			a = a + c5; b = b + a
+			a = a + c6; b = b + a
+			a = a + c7; b = b + a
+			a = a + c8; b = b + a
+			i = i + 8
+		end
+		while i <= stop do
+			a = a + byte(bytes, i); b = b + a
+			i = i + 1
+		end
+		a, b = a % 65521, b % 65521
 	end
 	return format("%08x", b * 65536 + a)
 end

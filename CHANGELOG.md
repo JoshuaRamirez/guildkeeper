@@ -9,6 +9,26 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
 
 ## [Unreleased]
 
+### Fixed
+
+- **"script ran too long" from the courier's scan, and no sync work in combat or PvP** (the guild lead, 2026-12-08
+  20:49, in PvP: `Core/Share.lua:187: script ran too long`, from `Courier.Scan` -> `ValueHash` -> `Share.Checksum`;
+  then "while i was pvping"). His saved file held 30,747 shared contacts (`gk.contacts`), and every scan encoded and
+  hashed all of them in one frame (about 125 ms on the Mac, more in the client). Now: every scan, round and follow-up
+  hello is a job of `Sync.NewRunner`, a coroutine resumed once a frame that gives way (`Courier` `o.breathe`) after 5 ms
+  or 250 records (`Sync.SLICE_MS`, `Sync.SLICE_UNITS`); the digest a hello needs is built a bucket at a time, and built
+  again if a write lands while it gave way. A scan that gives way leaves to the next scan any key a guildmate's record
+  changed meanwhile (`c.scanning`), so an older snapshot never overwrites it or takes it for a removal. An unchanged
+  value's hash comes from a per-session cache (`c.encoded`, `c.hashed`): a scan of unchanged data hashes nothing.
+  `Share.Checksum` is the same Adler-32, three times faster (eight bytes a call, the remainder once per 5,552 bytes;
+  `Share.ChecksumPlain` is the definition the suite checks it against). **None of it runs while `Sync.Busy`**: in
+  combat (`InCombatLockdown`) or inside a battleground or an arena (`IsInInstance`, new binding). Jobs wait,
+  guildmates' courier messages are held (up to 400) and taken in order after, and the transport holds hellos and
+  catch-up pages (`Net.Hold`, priority HELLO and BULK; the urgent and the immediate still go). It goes on at
+  `PLAYER_REGEN_ENABLED`, on leaving the instance, or at the next look (3 s). `/gk diag`'s sync status carries the
+  slices. Suite `Tests/courier-slices.lua` (35 checks; `GK_LIVE_SV=<copy>` also scans the contacts of a copy of his
+  file: 30,831 over 168 frames).
+
 ### Added
 
 - **Trim options on everything GuildKeeper saves, and a Data page** (the guild lead, 2026-12-06: "i want trim options

@@ -1,7 +1,6 @@
-## 0.5.1: Roster Rules uses the whole window
+## 0.5.2: no more "script ran too long" from the sync, and no sync work in combat or PvP
 
 ### Bug fixes
 
-- **The Roster Rules list was six rows tall with half the window empty under it.** The rules list (Options > AddOns > GuildKeeper > Roster Rules) now fills the window down to the help text and the Undo button at the bottom, and its scroll bar shows only when the rules really don't fit.
-- **Long rule conditions ended in "...".** Each rule's condition now uses the full width beside its name and wraps onto a second line when it needs one, so the whole condition shows.
-- **A rank no rule touches took a full row to say so.** That rank is now a short row, with "no rule touches this rank" small and grey beside its name. Its + button is still there.
+- **The game stopped GuildKeeper with "script ran too long", even mid-fight.** An officer who had whispered tens of thousands of recruits saw the error from Core/Share.lua while playing, because GuildKeeper compared every shared contact with the guild's copy in a single moment. That work is now done a little at a time, a few milliseconds per frame, and contacts that have not changed are not checked again.
+- **Guild sync no longer works while you are fighting.** In combat, in a battleground or in an arena, GuildKeeper's sync now waits: it checks nothing, sends no catch-up messages, and holds what guildmates send. It carries on by itself when combat ends or when you leave the battleground or arena.

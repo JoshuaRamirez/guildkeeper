@@ -505,6 +505,9 @@ API.GetNormalizedRealmName = function()
 	return API._RawGetNormalizedRealmName()
 end
 Bindings[#Bindings + 1] = { "InCombatLockdown", { "InCombatLockdown" }, function() return false end }
+-- 3.2.1: the courier's background work waits inside a battleground or an arena (Core/SyncCatalog.lua, Sync.Busy).
+-- IsInInstance() -> inInstance, instanceType ("none", "pvp", "arena", "party", "raid", "scenario").
+Bindings[#Bindings + 1] = { "IsInInstance", { "IsInInstance" }, function() return false, "none" end }
 Bindings[#Bindings + 1] = { "GetTime", { "GetTime" }, function() return os and os.clock() or 0 end }
 Bindings[#Bindings + 1] = { "PlaySound", { "PlaySound" } }
 Bindings[#Bindings + 1] = { "IsMacClient", { "IsMacClient" }, function() return false end }

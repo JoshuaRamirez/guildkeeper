@@ -312,7 +312,150 @@ Sync.ANSWERERS = 3             -- guildmates who answer a newcomer's hello about
 
 local live, generation, attempts = nil, 0, 0
 local scanQueued, lastScan = false, -math.huge
-local onChanged
+local onChanged, runner
+
+-- ---------------------------------------------------------------------------
+-- 3.2.1: the courier's work in slices, and never in combat or PvP
+-- ---------------------------------------------------------------------------
+-- The guild lead, 2026-12-08, while in PvP: "Core/Share.lua:187: script ran too long", from the scan (Courier.Scan,
+-- ValueHash) of his 30,747 shared contacts in one frame. Now every scan, round and follow-up of the courier is a job of
+-- the runner: a coroutine resumed once a frame, which gives way (Courier o.breathe) after Sync.SLICE_MS or
+-- Sync.SLICE_UNITS records, whichever comes first. And none of it runs while Sync.Busy (in combat, in a battleground
+-- or an arena): the jobs, the guildmates' courier messages (held, then taken in order) and the transport's background
+-- traffic (Net.Hold) wait, and go on after PLAYER_REGEN_ENABLED or on leaving the instance (his 6 Dec words, "the
+-- roster bar doesn't need to change during combat", in the same spirit).
+Sync.SLICE_MS = 5           -- milliseconds of work per frame, at most (about; one record or bucket may finish it)
+Sync.SLICE_UNITS = 250      -- records per frame, at most (the same bound where the client has no clock to read)
+Sync.BUSY_RETRY = 3         -- seconds between looks while busy (the events below wake it at once)
+Sync.HELD_MAX = 400         -- guildmates' courier messages held while busy; past this they are left (hellos catch up)
+
+--- Whether the courier's background work waits: in combat, or inside a battleground or an arena.
+function Sync.Busy()
+	local api = GK.API
+	if type(api) ~= "table" then return false end
+	if type(api.InCombatLockdown) == "function" and api.InCombatLockdown() then return true end
+	if type(api.IsInInstance) == "function" then
+		local inside, kind = api.IsInInstance()
+		if inside and (kind == "pvp" or kind == "arena") then return true end
+	end
+	return false
+end
+
+--- A runner of jobs in slices. `opts`:
+---   after(delay, fn)  a timer (GK.After)              busy() -> true while jobs wait (Sync.Busy)
+---   ms() -> clock     milliseconds (GK.ClockMs; 0 where there is none: only `units` bounds a slice)
+---   sliceMs, units    a slice's budget                retry   seconds between looks while busy
+---   onError(err)      a job that raised (the client's error handler, live)
+--- Returns the runner: Add(fn, key) queues a job (a key already queued is not queued twice), Breathe(units) is the
+--- jobs' way of giving way (a no-op outside a job), Wake() looks again at once, and counters for the suite and /gk diag.
+function Sync.NewRunner(opts)
+	local r = { jobs = {}, queued = {}, slices = 0, maxUnits = 0, maxMs = 0, waits = 0, done = 0, failed = 0 }
+	local co, spent, started, token, scheduled = nil, 0, 0, 0, false
+	local Step
+
+	local function Schedule(delay)
+		if scheduled then return end
+		scheduled = true
+		token = token + 1
+		local mine = token
+		opts.after(delay, function()
+			if mine ~= token then return end
+			scheduled = false
+			Step()
+		end)
+	end
+
+	function Step()
+		if opts.busy() then
+			r.waits = r.waits + 1
+			Schedule(opts.retry)
+			return
+		end
+		if not co then
+			local job = table.remove(r.jobs, 1)
+			if not job then return end
+			if job.key then r.queued[job.key] = nil end
+			co = coroutine.create(job.fn)
+		end
+		spent, started = 0, opts.ms()
+		local ok, err = coroutine.resume(co)
+		local took = opts.ms() - started
+		r.slices = r.slices + 1
+		if spent > r.maxUnits then r.maxUnits = spent end
+		if took > r.maxMs then r.maxMs = took end
+		if not ok then
+			co = nil
+			r.failed = r.failed + 1
+			if opts.onError then opts.onError(err) end
+		elseif coroutine.status(co) == "dead" then
+			co = nil
+			r.done = r.done + 1
+		end
+		if co or #r.jobs > 0 then Schedule(0) end
+	end
+
+	--- Gives way when this slice's budget is spent. Only inside a job's own coroutine: anywhere else (an event, a
+	--- message, a test calling the courier directly) it does nothing.
+	function r.Breathe(units)
+		if not co or coroutine.running() ~= co then return end
+		spent = spent + (units or 1)
+		if spent >= opts.units or opts.ms() - started >= opts.sliceMs then coroutine.yield() end
+	end
+
+	function r.Add(fn, key)
+		if key and r.queued[key] then return false end
+		if key then r.queued[key] = true end
+		r.jobs[#r.jobs + 1] = { fn = fn, key = key }
+		Schedule(0)
+		return true
+	end
+
+	--- Looks again now (combat ended, an instance left) instead of at the next retry.
+	function r.Wake()
+		if not (co or #r.jobs > 0) then return end
+		scheduled = false
+		token = token + 1
+		Schedule(0)
+	end
+
+	--- Whether a job is part-way through or waiting.
+	function r.Pending() return co ~= nil or #r.jobs > 0 end
+
+	return r
+end
+
+local function ReportError(err)
+	local handler = rawget(_G, "geterrorhandler")
+	if type(handler) == "function" then handler()(err) else GK.Warn("%s", tostring(err)) end
+end
+
+local function Runner()
+	runner = runner or Sync.NewRunner({
+		after = GK.After, busy = Sync.Busy, ms = GK.ClockMs or function() return 0 end,
+		sliceMs = Sync.SLICE_MS, units = Sync.SLICE_UNITS, retry = Sync.BUSY_RETRY, onError = ReportError,
+	})
+	return runner
+end
+Sync.Runner = Runner
+
+--- Wraps a courier subscription: while busy the message is held (up to Sync.HELD_MAX) and taken by a job after.
+local held = {}
+local function Holding(fn)
+	return function(...)
+		if not Sync.Busy() then return fn(...) end
+		if #held >= Sync.HELD_MAX then return true end
+		held[#held + 1] = { fn = fn, n = select("#", ...), args = { ... } }
+		Runner().Add(function()
+			while #held > 0 do
+				local m = table.remove(held, 1)
+				m.fn(unpack(m.args, 1, m.n))
+				Runner().Breathe(1)
+			end
+		end, "held")
+		return true
+	end
+end
+Sync.Holding = Holding
 
 --- The live courier, or nil when it is not running.
 function Sync.Live() return live end
@@ -347,7 +490,7 @@ local function ScanSoon(id)
 		topicQueued[id] = true
 		GK.After(1, function()
 			topicQueued[id] = nil
-			if live then live.Scan(id) end
+			if live then Runner().Add(function() if live then live.Scan(id) end end, "scan:" .. id) end
 		end)
 		return
 	end
@@ -358,7 +501,7 @@ local function ScanSoon(id)
 		scanQueued = false
 		if not live then return end
 		lastScan = Clock()
-		live.Scan()
+		Runner().Add(function() if live then live.Scan() end end, "scan")
 	end)
 end
 
@@ -367,12 +510,17 @@ function Sync.Touch(id) ScanSoon(id) end
 
 local function Round(gen)
 	if gen ~= generation or not live then return end
-	live.Collect()
-	live.Scan()
-	-- the guild master's first round on this version: his settings now go out without a ticked box, and he is told
-	if live.DefaultPushNotice() then GK.Print(L["SYNC_GM_PUSH_DEFAULT"]) end
-	live.ResolveSettings()
-	live.Hello("GUILD")
+	-- a job of the runner (3.2.1): in slices, and not while busy
+	Runner().Add(function()
+		if gen ~= generation or not live then return end
+		live.Collect()
+		live.Scan()
+		if gen ~= generation or not live then return end
+		-- the guild master's first round on this version: his settings now go out without a ticked box, and he is told
+		if live.DefaultPushNotice() then GK.Print(L["SYNC_GM_PUSH_DEFAULT"]) end
+		live.ResolveSettings()
+		live.Hello("GUILD")
+	end, "round")
 end
 
 local function Periodic(gen)
@@ -409,7 +557,7 @@ function Sync.Start()
 			online = function(name) return GK.Net.Online(name) end,
 			Subscribe = function(kind, fn)
 				kinds[#kinds + 1] = kind
-				return GK.Net.Subscribe(kind, fn)
+				return GK.Net.Subscribe(kind, Holding(fn))
 			end,
 		},
 		me = GK.Share.Me(), guildKey = function() return GK.Ledger.GuildKey() end,
@@ -417,7 +565,9 @@ function Sync.Start()
 		trustRank = function() return tonumber(GK.Config.Get("roster.trustRank")) or 1 end,
 		note = GK.Diagnostics and GK.Diagnostics.Note,
 		taken = function(id) ScanSoon(id) end,
-		after = GK.After,
+		-- a follow-up hello is a job too: never sent in combat or PvP, and its digest built in slices
+		after = function(delay, fn) GK.After(delay, function() Runner().Add(fn) end) end,
+		breathe = function(units) Runner().Breathe(units) end,
 	})
 	live.kinds = kinds
 	-- a change here (a roster update among them): scan soon, and judge the pushes again at once, so a pusher's
@@ -434,6 +584,7 @@ end
 
 function Sync.Stop()
 	generation = generation + 1
+	held = {}   -- messages for the courier that is stopping
 	if onChanged then GK.Bus.Unsubscribe("changed", onChanged) end
 	onChanged = nil
 	if live then
@@ -443,7 +594,16 @@ function Sync.Stop()
 	live = nil
 end
 
+--- Combat over, or an instance left: what waited goes on now.
+local function Wake()
+	if runner then runner.Wake() end
+end
+
 function Live:OnInit()
+	GK.Net.Hold = Sync.Busy
+	GK.On("PLAYER_REGEN_ENABLED", Wake)
+	GK.OnIfPresent("ZONE_CHANGED_NEW_AREA", Wake)
+	GK.On("PLAYER_ENTERING_WORLD", Wake)
 	Sync.Register(Sync.WATCH)
 	Sync.Register(Sync.CENSUS)
 	Sync.Register(Sync.MARKS)
@@ -471,7 +631,10 @@ end
 --- A data topic's Sync box. Switched back on, the guild's copy is written in first.
 function Sync.SetData(id, on)
 	Set("data", id, on and true or false)
-	if on and live then live.Reapply(id) end
+	if on and live then
+		live.Reapply(id, true)
+		Runner().Add(function() if live then live.Scan(id) end end, "scan:" .. id)
+	end
 end
 --- A settings feature's Push box (off withdraws my push).
 function Sync.SetPush(id, on)
@@ -536,6 +699,10 @@ function Sync.Status()
 	local net, queued = GK.Net.Stats()
 	local carried = 0
 	for id in pairs(live.state.topics) do if not topics[id] then carried = carried + 1 end end
+	local r = runner
 	return { courier = live.stats, net = net, queued = queued or 0, myRank = live.MyRank(), carried = carried,
-		skew = live.clock.skew }
+		skew = live.clock.skew,
+		-- 3.2.1: the slices so far, the most work and the longest one, how often it waited for combat or PvP to end
+		slices = r and { slices = r.slices, maxUnits = r.maxUnits, maxMs = r.maxMs, waits = r.waits, held = #held,
+			busy = Sync.Busy() } or nil }
 end

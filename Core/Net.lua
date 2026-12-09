@@ -62,6 +62,7 @@ Net.CHANNELS = { GUILD = true, PARTY = true, RAID = true, WHISPER = true }
 -- sync sends at NOW, so a claim at NOW could wait a minute behind a catch-up (2026-12-05 review). It still takes a
 -- token like any chunk, so nothing goes faster than the throttle allows.
 Net.PRIORITY = { URGENT = 0, NOW = 1, HELLO = 2, BULK = 3 }
+Net.HOLD_RETRY = 2   -- seconds between looks while background traffic is held (opts.hold)
 Net.DROP_REASONS = { "non-guild", "wrong-guild", "untrusted-rank", "bad-checksum", "malformed", "duplicate",
 	"timeout", "self", "wrong-prefix", "too-large", "send-failed", "unknown-kind", "offline",
 	-- an untrusted peer's summary inside the sync's gap (Core/ExceptionSync.lua, 2026-12-04)
@@ -118,6 +119,7 @@ end
 --   opts.random    fn(lo, hi) -> integer                     (the first message id)
 --   opts.online    fn(target) -> false when the roster shows the target offline (nil = not known: sent)
 --   opts.whispered fn(target)                                (a whisper left: Net.HideEcho may hide its echo)
+--   opts.hold      fn() -> true while background traffic waits   (3.2.1: in combat, a battleground or an arena)
 
 function Net.NewEndpoint(opts)
 	local ep = {
@@ -138,6 +140,7 @@ function Net.NewEndpoint(opts)
 		stats = NewStats(),
 		online = opts.online,
 		whispered = opts.whispered,
+		hold = opts.hold,
 	}
 
 	local function Drop(reason)
@@ -170,7 +173,14 @@ function Net.NewEndpoint(opts)
 	function ep.Pump()
 		Refill()
 		local went = 0
+		-- background traffic (hellos and catch-up pages, Net.PRIORITY.HELLO and BULK) waits while `hold` says so; the
+		-- queue is in priority order, so once its head waits everything behind it does
+		local held = false
 		while #ep.queue > 0 and ep.tokens >= 1 do
+			if ep.hold and (ep.queue[1].prio or 1) >= Net.PRIORITY.HELLO and ep.hold() then
+				held = true
+				break
+			end
 			local item = table.remove(ep.queue, 1)
 			if item.channel == "WHISPER" and ep.online and ep.online(item.target) == false then
 				Drop("offline")    -- logged off while it waited: not sent, no token spent
@@ -194,7 +204,7 @@ function Net.NewEndpoint(opts)
 		end
 		if #ep.queue > 0 and ep.schedule and not ep.pumping then
 			ep.pumping = true
-			ep.schedule(1 / Net.REFILL, function()
+			ep.schedule(held and Net.HOLD_RETRY or 1 / Net.REFILL, function()
 				ep.pumping = false
 				ep.Pump()
 			end)
@@ -438,6 +448,8 @@ function Net.Live()
 		random = math.random,
 		online = Net.Online,
 		whispered = Net.Whispered,
+		-- set by the courier (Core/SyncCatalog.lua: Sync.Busy), read at each pump
+		hold = function() return type(Net.Hold) == "function" and Net.Hold() == true end,
 	})
 	return live
 end

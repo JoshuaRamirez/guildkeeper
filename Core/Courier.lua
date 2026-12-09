@@ -171,6 +171,11 @@ end
 --   o.version    this GuildKeeper's version
 --   o.note       optional fn(op, ms) -> the diagnostics' timings
 --   o.after      optional fn(delay, fn) -> a timer (GK.After live, the world's virtual clock in the simulation)
+--   o.breathe    optional fn(units) called between records of a long scan or digest, with the work done since the last
+--                call (records, or a bucket's keys). The live one (Core/SyncCatalog.lua, Sync.Runner) yields the
+--                coroutine the scan runs in once a frame's budget is spent, so no frame does more than a slice
+--                (3.2.1: one scan of 30,747 contacts ran past the client's limit, "script ran too long"). Never called
+--                inside a pcall. Absent: nothing gives way (the simulation, and every call outside a slice).
 
 function Courier.New(o)
 	local state = o.state
@@ -198,6 +203,14 @@ function Courier.New(o)
 	local stats = c.stats
 	local note = o.note or function(_, _) end
 	local ms = GK.ClockMs or function() return 0 end
+	local breathe = o.breathe or function(_) end
+	-- 3.2.1: what a scan already knows about each record of a topic, this session only (never saved): the bytes the
+	-- value encoded to and their hash, so an unchanged value is not hashed again (most of a scan's work, before)
+	c.encoded = {}    -- topic -> { [key] = bytes }
+	c.hashed = {}     -- topic -> { [key] = hash of those bytes }
+	-- 3.2.1: while a scan of a topic gives way between frames, the keys a guildmate's records (or a collection) changed
+	-- meanwhile: its snapshot is older than those, so they are left to the next scan
+	c.scanning = {}   -- topic -> { [key] = true }
 
 	-- -----------------------------------------------------------------------
 	-- Preferences (the Sync screen's checkboxes)
@@ -304,22 +317,21 @@ function Courier.New(o)
 	c.Topic = Topic
 
 	local function Dirty(id, key)
+		local touched = key and c.scanning[id]
+		if touched then touched[key] = true end
 		local d = c.digests[id]
 		if not d then return end
 		if key then d.buckets[Courier.Bucket(key)] = nil else c.digests[id] = nil end
+		d.gen = (d.gen or 0) + 1
 		d.root = nil
 	end
 	c.Dirty = Dirty
 
-	--- The 32 bucket hashes, the root hash and the record count of a topic (cached; a write marks its bucket).
-	local function Digest(id)
+	--- Builds a digest's missing buckets and its root. Gives way (o.breathe) after each bucket: false when a write came
+	--- in meanwhile (the digest was dropped or a bucket marked), and the caller builds again.
+	local function Build(id, d)
 		local st = Topic(id)
-		local d = c.digests[id]
-		if not d then
-			d = { buckets = {}, keys = nil }
-			c.digests[id] = d
-		end
-		if d.root then return d end
+		local gen = d.gen
 		local lists = {}
 		local count = 0
 		local rep = st and st.rep or {}
@@ -336,13 +348,28 @@ function Courier.New(o)
 				table.sort(keys)
 				local parts = {}
 				for i, key in ipairs(keys) do parts[i] = key .. "=" .. Courier.Version(rep[key]) end
-				d.buckets[b] = #keys == 0 and "0" or Hash(table.concat(parts, ";"))
+				local h = #keys == 0 and "0" or Hash(table.concat(parts, ";"))
+				breathe(#keys)
+				if c.digests[id] ~= d or d.gen ~= gen then return false end
+				d.buckets[b] = h
 			end
 			roots[b] = d.buckets[b]
 		end
 		d.lists, d.count = lists, count
 		d.root = count == 0 and "0" or Hash(table.concat(roots, ","))
-		return d
+		return true
+	end
+
+	--- The 32 bucket hashes, the root hash and the record count of a topic (cached; a write marks its bucket).
+	local function Digest(id)
+		while true do
+			local d = c.digests[id]
+			if not d then
+				d = { buckets = {}, keys = nil, gen = 0 }
+				c.digests[id] = d
+			end
+			if d.root or Build(id, d) then return d end
+		end
 	end
 	c.Digest = Digest
 
@@ -1022,70 +1049,113 @@ function Courier.New(o)
 		return ok and tonumber(at) or nil
 	end
 
+	--- A copy of the value (Copy), read back from the bytes already made.
+	local function Fresh(v, bytes)
+		if type(v) ~= "table" then return v end
+		return bytes and GK.Share.Decode(bytes) or nil
+	end
+
+	--- One key of an addon's snapshot against its record (Diff): stamps it as mine when it is new or changed, and adds
+	--- it to `changed` when it does.
+	local function DiffOne(id, spec, st, key, v, x, size, bytes, changed)
+		local rec = st.rep[key]
+		if not x or size > Courier.RECORD_MAX then
+			Drop("too-large", id)
+		elseif rec and rec.k and not rec.d and rec.x ~= x then
+			-- kept before: the addon's own value is the one it kept (nothing to do), or it changed it since,
+			-- which is a change of mine like any other
+			if x ~= rec.k then
+				Stamp(st, key, Fresh(v, bytes), x)
+				changed[#changed + 1] = key
+			end
+		elseif rec and (rec.a or rec.u) and not rec.d and rec.x ~= x then
+			-- the addon holds something else than the record I wrote in (or it refused it): mine only when its
+			-- own rule says mine is strictly better (a better join date, more price samples), so two copies
+			-- never overwrite each other back and forth
+			if spec.better and spec.better(v, rec.v) then
+				Stamp(st, key, Fresh(v, bytes), x)
+				changed[#changed + 1] = key
+			else
+				-- the addon keeps its own and it is no better: the record stays the guild's, its stamp AND its
+				-- value's hash, so its version is the same as every guildmate's and the hellos stop asking.
+				-- `k` (kept) holds the hash of the value the addon kept, so the next scan knows that value is
+				-- not a change of mine, and any other one (an edit, a removal) is.
+				rec.a, rec.u, rec.w, rec.k = nil, nil, nil, x
+			end
+		elseif rec and (rec.a or rec.u or rec.k) then
+			rec.a, rec.u, rec.w, rec.k = nil, nil, nil, nil
+		elseif (not rec or rec.d or rec.x ~= x) and not (not rec and st.held and st.held[key] == x) then
+			-- (a row held back below a floor and unchanged, HoldBelow, is still not synced)
+			-- first seen: at the data's own change time (held back when that is below a floor known: it may
+			-- be a removal the guild has forgotten); changed since I stamped it: now
+			-- (a held row the addon changed is changed now: a kick mark's reason edits without moving its time)
+			local at = not rec and not (st.held and st.held[key]) and Since(spec, key, v) or nil
+			if at and math.floor(at) < FloorKnown(st) then
+				st.held = st.held or {}
+				st.held[key] = x
+			else
+				if st.held then st.held[key] = nil end
+				Stamp(st, key, Fresh(v, bytes), x, at)
+				changed[#changed + 1] = key
+			end
+		end
+	end
+
+	--- The removal half of Diff: every record the snapshot no longer holds. Walks the replica's keys taken first:
+	--- records may be written into it while this gives way, and a table may not gain keys while pairs walks it.
+	local function DiffGone(st, snap, touched, cache, changed)
+		local keys = {}
+		for key in pairs(st.rep) do keys[#keys + 1] = key end
+		for i, key in ipairs(keys) do
+			if i % 10 == 0 then breathe(1) end
+			local rec = st.rep[key]
+			if snap[key] == nil then cache.encoded[key], cache.hashed[key] = nil, nil end
+			-- (a record gone meanwhile, or changed by a guildmate since the snapshot, is the next scan's)
+			if rec and not touched[key] then
+				if snap[key] == nil and rec.a and not rec.d then
+					rec.a, rec.u = nil, true   -- written in, but the addon does not hold it: not a removal of mine
+				elseif snap[key] == nil and not rec.d and (rec.k or (not rec.p and not rec.u)) then
+					-- gone from the addon: a removal of mine (a kept value too: the addon held its own and removed it)
+					Stamp(st, key, nil)
+					changed[#changed + 1] = key
+				elseif snap[key] == nil and rec.d then
+					rec.a, rec.k = nil, nil
+				end
+			end
+		end
+	end
+
 	--- Compares an addon's snapshot with the replica: a new or changed value is stamped as mine, a value gone is a
 	--- removal. Returns the keys stamped.
+	--- (3.2.1) Gives way between records (o.breathe): a key a guildmate's record or a collection changed meanwhile is
+	--- left to the next scan, since this snapshot is older than that change. An unchanged value's hash comes from the
+	--- session's cache (c.encoded, c.hashed) instead of being worked out again.
 	local function Diff(id, spec, st, snap)
 		local changed = {}
+		local outer = c.scanning[id]
+		local touched = {}
+		c.scanning[id] = touched
+		local encoded = c.encoded[id] or {}
+		local hashed = c.hashed[id] or {}
+		c.encoded[id], c.hashed[id] = encoded, hashed
 		for key, v in pairs(snap) do
-			if type(key) == "string" and #key <= 120 then
-				local x, size = Courier.ValueHash(v)
-				local rec = st.rep[key]
-				if not x or size > Courier.RECORD_MAX then
-					Drop("too-large", id)
-				elseif rec and rec.k and not rec.d and rec.x ~= x then
-					-- kept before: the addon's own value is the one it kept (nothing to do), or it changed it since,
-					-- which is a change of mine like any other
-					if x ~= rec.k then
-						Stamp(st, key, Copy(v), x)
-						changed[#changed + 1] = key
-					end
-				elseif rec and (rec.a or rec.u) and not rec.d and rec.x ~= x then
-					-- the addon holds something else than the record I wrote in (or it refused it): mine only when its
-					-- own rule says mine is strictly better (a better join date, more price samples), so two copies
-					-- never overwrite each other back and forth
-					if spec.better and spec.better(v, rec.v) then
-						Stamp(st, key, Copy(v), x)
-						changed[#changed + 1] = key
-					else
-						-- the addon keeps its own and it is no better: the record stays the guild's, its stamp AND its
-						-- value's hash, so its version is the same as every guildmate's and the hellos stop asking.
-						-- `k` (kept) holds the hash of the value the addon kept, so the next scan knows that value is
-						-- not a change of mine, and any other one (an edit, a removal) is.
-						rec.a, rec.u, rec.w, rec.k = nil, nil, nil, x
-					end
-				elseif rec and (rec.a or rec.u or rec.k) then
-					rec.a, rec.u, rec.w, rec.k = nil, nil, nil, nil
-				elseif (not rec or rec.d or rec.x ~= x) and not (not rec and st.held and st.held[key] == x) then
-					-- (a row held back below a floor and unchanged, HoldBelow, is still not synced)
-					-- first seen: at the data's own change time (held back when that is below a floor known: it may
-					-- be a removal the guild has forgotten); changed since I stamped it: now
-					-- (a held row the addon changed is changed now: a kick mark's reason edits without moving its time)
-					local at = not rec and not (st.held and st.held[key]) and Since(spec, key, v) or nil
-					if at and math.floor(at) < FloorKnown(st) then
-						st.held = st.held or {}
-						st.held[key] = x
-					else
-						if st.held then st.held[key] = nil end
-						Stamp(st, key, Copy(v), x, at)
-						changed[#changed + 1] = key
-					end
+			breathe(1)
+			if type(key) == "string" and #key <= 120 and not touched[key] then
+				-- the value's hash and size, from the cache when it encodes to the same bytes as last time
+				local bytes = GK.Share.Encode(v)
+				local x = bytes and (encoded[key] == bytes and hashed[key] or nil)
+				if bytes and not x then
+					x = Hash(bytes)
+					encoded[key], hashed[key] = bytes, x
 				end
+				DiffOne(id, spec, st, key, v, x, bytes and #bytes or 0, bytes, changed)
 			end
 		end
 		for key in pairs(st.held or {}) do
 			if snap[key] == nil then st.held[key] = nil end
 		end
-		for key, rec in pairs(st.rep) do
-			if snap[key] == nil and rec.a and not rec.d then
-				rec.a, rec.u = nil, true   -- written in, but the addon does not hold it: not a removal of mine
-			elseif snap[key] == nil and not rec.d and (rec.k or (not rec.p and not rec.u)) then
-				-- gone from the addon: a removal of mine (a kept value too: the addon held its own and removed it)
-				Stamp(st, key, nil)
-				changed[#changed + 1] = key
-			elseif snap[key] == nil and rec.d then
-				rec.a, rec.k = nil, nil
-			end
-		end
+		DiffGone(st, snap, touched, { encoded = encoded, hashed = hashed }, changed)
+		c.scanning[id] = outer
 		return changed
 	end
 
@@ -1371,13 +1441,13 @@ function Courier.New(o)
 	end
 
 	--- A topic's records are taken back into its addon after its Sync box comes on (the guild's copy wins), then
-	--- what is here only is stamped.
-	function c.Reapply(id)
+	--- what is here only is stamped. `later`: the caller scans it in slices itself (Sync.SetData, 3.2.1).
+	function c.Reapply(id, later)
 		local spec = Spec(id)
 		if not (Topic(id) and spec) then return 0 end
 		local n = WriteWaiting(id, spec, true)
 		c.able[id] = true
-		c.Scan(id)
+		if not later then c.Scan(id) end
 		return n
 	end
 
