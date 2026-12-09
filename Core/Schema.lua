@@ -484,6 +484,10 @@ Schema.DEFAULTS = {
 	},
 	trimPushed = {},
 
+	-- The "what's new" window (2026-12-08, Core/WhatsNew.lua). Add-only like courier: addon folder -> the version whose
+	-- notes this account has seen (Got it or the X). Per account, so each update is shown once, not once per character.
+	whatsNew = {},
+
 	-- Shared across guilds, per §9.1: templates are a pool with optional
 	-- tagging, and scheduler learning is one realm-wide pool.
 	templates = {},

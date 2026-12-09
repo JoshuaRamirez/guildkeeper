@@ -1,6 +1,11 @@
-## 0.5.2: no more "script ran too long" from the sync, and no sync work in combat or PvP
+## 0.6.0: a "what's new" window after each update
 
-### Bug fixes
+### New features
 
-- **The game stopped GuildKeeper with "script ran too long", even mid-fight.** An officer who had whispered tens of thousands of recruits saw the error from Core/Share.lua while playing, because GuildKeeper compared every shared contact with the guild's copy in a single moment. That work is now done a little at a time, a few milliseconds per frame, and contacts that have not changed are not checked again.
-- **Guild sync no longer works while you are fighting.** In combat, in a battleground or in an arena, GuildKeeper's sync now waits: it checks nothing, sends no catch-up messages, and holds what guildmates send. It carries on by itself when combat ends or when you leave the battleground or arena.
+- **A "what's new" window after each update.** The first time you log in after an update, a window says what is new in Blades of Law Core and in each Blades of Law plugin you have installed (Recruiter, Welcomer, Kicker, Promoter), one at a time, with "1 of 3" beside the button when there are several. **Got it** or the X puts each away for good. It never opens in combat: it waits until the fight is over, and a window a fight interrupts comes back afterwards. It shows once per update for your whole account, not once per character, and a fresh install shows nothing.
+- **See it again any time.** Type /gk new for every installed addon's notes, or /gk new recruiter (welcomer, kicker, promoter, core) for one.
+- **It follows MelloUI.** With MelloUI's Gilded Slate look the window takes its panel, border and gold; with MelloUI's default look or without MelloUI it keeps its own dark panel and gold title bar.
+
+### Known issues
+
+- **The picture of the Sync page is in English in every language.** The words around it are in yours.

@@ -31,6 +31,19 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
 
 ### Added
 
+- **A "what's new" window after each update** (the guild lead, 2026-12-08, with a picture of a "New in ..." window: "i like
+  this for my addons"). A dark panel with a gold title bar reading "New in <addon> <version>", a red close X, gold
+  section headings, lines with their key words in gold, a small framed picture where the addon ships one
+  (`Media/WhatsNewSync.tga`, the Sync page as the simulator draws it) and a red Got it. Shown once per version PER
+  ACCOUNT (`GuildKeeperDB.whatsNew`, add-only, no schema bump): a first install records quietly, an upgrade shows it,
+  Got it or the X records it. Never in combat: the login check (6 s after login) waits for `PLAYER_REGEN_ENABLED`,
+  and a window a fight interrupts is put back and shown after it, not counted as seen. Several addons with new notes
+  are queued, one window at a time with "1 of N". `/gk new [addon]` reopens. One implementation, `Core/WhatsNew.lua`
+  (rules) and `UI/WhatsNewFrame.lua` (window), dressed under MelloUI by `UI/MelloSkin.lua`; any addon feeds it
+  through `GuildKeeper.WhatsNew.Register(key, spec)` (README, "What's new window"). GuildKeeper's and its four plugins'
+  notes for their current releases are `Data/ReleaseNotes.lua`, five locales. Suite `Tests/whatsnew.lua`, 18 mutants,
+  the simulator walks the window for every installed addon in every language and under MelloUI.
+
 - **Trim options on everything GuildKeeper saves, and a Data page** (the guild lead, 2026-12-06: "i want trim options
   on all the data to be responsible for the other officers"). `Data/Trim.lua` lists every store with a size readout;
   four are trimmed by limits in `GuildKeeperDB.trim` (new, add-only): contacts by age (`contactsDays` 90, never inside

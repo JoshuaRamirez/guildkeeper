@@ -61,6 +61,9 @@ Core/Courier.lua
 Core/SyncCatalog.lua
 # The guild's removals kept the same on every guildmate's GuildKeeper that recruits or works the roster (2026-12-04).
 Core/DepartureSync.lua
+# The "what's new" window's rules (2026-12-08): once per version per account, never in combat, queued; any addon feeds it
+# through GuildKeeper.WhatsNew.Register.
+Core/WhatsNew.lua
 
 # Data -- persistent state and configuration rules. The two seeds are MechaBot's (gitignored, real people).
 Data/Config.lua
@@ -70,6 +73,8 @@ Data/WatchList.lua
 Data/Departures.lua
 # Trim options on everything GuildKeeper saves, and the Data page that shows them (2026-12-06).
 Data/Trim.lua
+# What GuildKeeper and each plugin show in the "what's new" window for their current release (2026-12-08).
+Data/ReleaseNotes.lua
 Data/WatchListSeed.lua
 Data/DiscordClaimsSeed.lua
 
@@ -91,6 +96,7 @@ UI/SlashCommands.lua
 UI/ShareFrame.lua
 UI/SyncFrame.lua
 UI/DataFrame.lua
+UI/WhatsNewFrame.lua
 
 # Recruiting (capability "recruiting", switched on by GuildKeeper_Recruiter or GuildKeeper_GM). Templates, Actions and
 # TemplatesFrame are capability "messages" (2026-11-30): the pools, sending in order and the Messages pages, which

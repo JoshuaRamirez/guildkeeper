@@ -593,3 +593,60 @@ function RosterMelloSkin:OnDisable()
 		ApplyRosterFrame(mello, true)
 	end
 end
+
+-- ---------------------------------------------------------------------------
+-- The What's new window (2026-12-08, UI/WhatsNewFrame.lua): every install's, no capability
+-- ---------------------------------------------------------------------------
+-- Dressed each time it is shown, since it is shown once a session at most: Gilded Slate's panel and border in
+-- place of its own dark fill and gold edge, the title bar in the inner panel's colour with the title in the selected trim's gold,
+-- the line under it and the picture's frame in trim. No rim or shade band: on a window this size the simulator drew
+-- MelloUI's feathered band as a gold ring across the whole window. The X and the red Got it stay the game's own: the red button
+-- is the picture's. Under MelloUI's "default" skin (or without MelloUI) the window keeps its own colours.
+
+local whatsNewSkin = nil
+
+local function EnsureWhatsNew(wn)
+	if whatsNewSkin and whatsNewSkin.frame == wn.frame then return whatsNewSkin end
+	local fill = wn.frame:CreateTexture(nil, "BACKGROUND", nil, -7)
+	fill:SetPoint("TOPLEFT", wn.frame, "TOPLEFT", 1, -1)
+	fill:SetPoint("BOTTOMRIGHT", wn.frame, "BOTTOMRIGHT", -1, 1)
+	whatsNewSkin = {
+		frame = wn.frame,
+		fill = fill,
+		edges = BuildEdges(wn.frame, 2),
+	}
+	return whatsNewSkin
+end
+
+--- Dresses the What's new window for MelloUI; true when it is now in Gilded Slate, false when it keeps its own look.
+function GK.WhatsNewMello(wn)
+	if type(wn) ~= "table" or not wn.frame then return false end
+	local mello = GetMello()
+	if not mello then return false end
+	local ws = EnsureWhatsNew(wn)
+	local modern = not IsDefaultSkin(mello)
+	local own = GK.WhatsNewFrame
+	if modern then
+		wn.frame:SetBackdropBorderColor(0, 0, 0, 0)
+		PaintFill(mello, ws.fill, "mainWindow", 1)
+		PaintEdges(mello, ws.edges, "border", 1)
+		PaintFill(mello, wn.bar, "innerPanel", 1)
+		PaintFill(mello, wn.rule, "trim", 0.75)
+		-- the picture's frame takes the colour only: MelloUI's own paint over it tinted the picture inside it
+		local tr, tg, tb = ResolveColor(mello, "trim")
+		for _, edge in ipairs(wn.pictureEdges) do edge:SetColorTexture(tr, tg, tb, 1) end
+		local r, g, b = ResolveColor(mello, "selectedTrim")
+		wn.title:SetTextColor(r, g, b, 1)
+	elseif own then
+		wn.frame:SetBackdropBorderColor(own.EDGE[1], own.EDGE[2], own.EDGE[3], own.EDGE[4])
+		wn.bar:SetColorTexture(own.BAR[1], own.BAR[2], own.BAR[3], own.BAR[4])
+		wn.rule:SetColorTexture(own.RULE[1], own.RULE[2], own.RULE[3], own.RULE[4])
+		for _, edge in ipairs(wn.pictureEdges) do edge:SetColorTexture(own.FRAME[1], own.FRAME[2], own.FRAME[3], own.FRAME[4]) end
+		GK.Style.Apply(wn.title, "SECTION_HEADER", "gold")
+	end
+	ws.fill:SetShown(modern)
+	if wn.fill then wn.fill:SetShown(not modern) end
+	SetEdgesShown(ws.edges, modern)
+	ws.modern = modern
+	return modern
+end

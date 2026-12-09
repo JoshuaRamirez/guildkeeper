@@ -211,6 +211,7 @@ and its Info button becomes **Flyer**, a one-whisper "take my flyer anyway" you 
 | `/gkeeper remove [name]` | open Remove in the Roster window, or arm removing one named member |
 | `/gkeeper keep <name> [for 30d] [until YYYY-MM-DD] [because <reason>]` | exempt a member from every roster rule, with a reason and an expiry; bare, it toggles |
 | `/gkeeper trialrank <n>` | set which rank promotions consider |
+| `/gkeeper new [addon]` | show again what is new in this update, for every installed addon or one (`recruiter`, `welcomer`, `kicker`, `promoter`, `core`) |
 | `/gkeeper diag` | print everything a bug report needs, in one paste |
 | `/gkeeper config` | open the options panel |
 | `/gkeeper set <name> <value>` | change one setting directly |
@@ -220,6 +221,35 @@ and its Info button becomes **Flyer**, a one-whisper "take my flyer anyway" you 
 | `/gkeeper import` | open the Helpers page to paste a setup or results string (3.0.0) |
 | `/gkeeper helper [on\|off]` | say whether this is a helper's GuildKeeper and what this rank may do; `on` or `off` switches helper mode (3.0.0) |
 | `/gkeeper helpers` | the helpers whose results this GuildKeeper has taken in, with what each did (3.0.0) |
+
+### What's new window
+
+After an update, the first login shows a window with what changed in GuildKeeper and in each GuildKeeper plugin you
+have installed, one at a time. **Got it** or the X puts it away; it is not shown again for that version on any of your
+characters (the record is account-wide, `GuildKeeperDB.whatsNew`). It never opens in combat. `/gk new` shows every
+installed addon's notes again, `/gk new recruiter` (or welcomer, kicker, promoter, core) one addon's.
+
+**Any other addon can use the same window** (BoL Whispers, BoL Deals, BoL Calendar, GuildPolls: each already lists
+GuildKeeper in `## OptionalDeps`, so it loads after GuildKeeper). At file load:
+
+```lua
+local GK = rawget(_G, "GuildKeeper")
+if GK and GK.WhatsNew then
+	GK.WhatsNew.Register("BoL_Whispers", {
+		name = "BoL Whispers",           -- the title reads "New in BoL Whispers 0.3.0"
+		version = "0.3.0",               -- the release these notes describe; a new version shows them again
+		fresh = BoLWhispersDB == nil,    -- this addon's own first install: record quietly, show nothing
+		sections = {
+			{ heading = "Whispers", items = { "**Shift-click** a name to whisper them." } },
+		},
+	})
+end
+```
+
+`**word**` is drawn in gold. A section may add `picture = { texture = "Interface\\AddOns\\BoL_Whispers\\Media\\Shot",
+width = 384, height = 192 }`, a texture the addon ships (a power-of-two TGA); anything outside `Interface\AddOns\` is
+refused. The addon's own slash command can reopen its notes with `GK.WhatsNew.Open("BoL_Whispers")`. Without
+GuildKeeper the window does not appear.
 
 ### If you do not play in English
 
