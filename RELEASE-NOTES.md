@@ -1,12 +1,7 @@
-## 0.5.0: the guild master's settings go to officers automatically
+## 0.5.1: Roster Rules uses the whole window
 
-### New features
+### Bug fixes
 
-- **A guild master's settings now reach officers without ticking anything.** On the guild master's own copy, every Push box on the Sync page (Options > AddOns > GuildKeeper > Sync) starts ticked, so recruiting, searching, welcoming, roster, remove, promote, demote, message of the day, trim limits and the role setups go to every lower rank whose Take box is ticked. Untick a box to keep that one to yourself. Every other rank still pushes only what it ticks. The first time the guild master logs in after the update, chat says: "Your settings now go to officers automatically: /gk sync to choose."
-- **The Sync page says what happened to each push.** Under each setting you push, a line says when it was last sent and who took it, for example "Pushed 2026-12-07 01:30; taken by 2: Bob, Mira." A guildmate's copy tells yours when it takes a push.
-
-### Known issues
-
-- **An officer who logs in while the guild master is offline gets the guild master's settings only once the guild master is online.** Another officer can carry them, but they are held until the guild master confirms them, so nobody can pass off their own settings as the guild master's.
-- **The recruiter's message pools are too large to push** (about 12,300 bytes; a push may be at most 12,000). The Sync page says so on that row. Give officers a setup string for them instead, as before.
-- **A push never carries name lists.** The remove, promote and demote lists, kick exceptions, and helper mode still go by setup string only.
+- **The Roster Rules list was six rows tall with half the window empty under it.** The rules list (Options > AddOns > GuildKeeper > Roster Rules) now fills the window down to the help text and the Undo button at the bottom, and its scroll bar shows only when the rules really don't fit.
+- **Long rule conditions ended in "...".** Each rule's condition now uses the full width beside its name and wraps onto a second line when it needs one, so the whole condition shows.
+- **A rank no rule touches took a full row to say so.** That rank is now a short row, with "no rule touches this rank" small and grey beside its name. Its + button is still there.

@@ -27,6 +27,11 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
 
 ### Changed
 
+- **Roster Rules uses the whole page** (the guild lead, 2026-12-08: "this waste of space is silly"). The ladder was six
+  fixed rows with the bottom half of the page empty under it; it now runs down to the help text and buttons at the
+  page's foot, as the Watch List and Templates lists do, and scrolls only when the ladder does not fit. Each rule's
+  condition has the row's full width beside its name and wraps onto more lines instead of ending in "...". A rank no
+  rule touches is a short row, its note small and grey beside the rank's name; its + stays. `UI/RulesFrame.lua`.
 - **The guild master's settings go to officers without ticking each Push box** (the guild lead, 2026-12-06: "did the
   thing get setup to transfer my settings automatically?"). On the guild master's own copy every Push box is on until
   unticked; every other rank still pushes only what it ticks. The first round after the update prints "Your settings
@@ -242,6 +247,15 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
   will seem to skip that number.
 
 ## [3.1.0] - not yet released
+
+**What you do.** Your own game already has every GuildKeeper folder linked, so after an update a `/reload` is enough.
+A helper who installs a plugin for the first time restarts the game fully (a new folder is only found at start-up) and
+ticks it in the AddOns list. **Giving a helper their part:** they install GuildKeeper and one plugin (Recruiter for
+recruiting; Kicker for removing; Promoter for promoting and demoting). You open `/gk share`, press the button for their
+job (**Recruiter setup**, **Kicker setup**, **Promoter setup**, or **Roster setup** for both), copy the string and send
+it on Discord (it is too long for a whisper). They open `/gk share`, paste it and press **Import**. When they have done
+some work, they press **My results** and send you that string; you paste it on your own Helpers page and press
+**Import**, and your ledger takes in everyone they contacted, removed, promoted or demoted.
 
 ### Changed
 

@@ -43,8 +43,19 @@ local L = GK.L
 
 local UI = GK.NewModule("RulesFrame", "roster")
 
-local ROW_HEIGHT = 22
-local VISIBLE_ROWS = 6
+-- THE LADDER FILLS THE PAGE (core 3.2.1, the guild lead, 2026-12-08: "this waste of space is silly"). It
+-- was six fixed rows with the bottom half of the page empty, each rule's condition cut at "...", and a whole
+-- row per rank nothing touches. Now the list runs from under the permissions line down to the help text and
+-- buttons at the page's foot, like the Watch List's and the Templates' lists; it scrolls only when the
+-- ladder does not fit. A rule's condition has the row's full width beside its name and wraps onto more
+-- lines rather than being cut, and a rank nothing touches is a short row with its note small and grey
+-- beside the rank's name.
+local ROW_HEIGHT = 22        -- a rank, or a rule whose condition is one line
+local QUIET_HEIGHT = 18      -- a rank nothing touches
+local LINE_PAD = 6          -- above and below a rule's wrapped condition
+local MIN_ROWS = 3           -- the list is never shorter than this many rows, editor open or not
+local VISIBLE_ROWS = 6       -- the list's height when the page has not been given one (a headless build)
+local FOOTER_HEIGHT = 60     -- the help text's three lines and the buttons beside them, with their gaps
 local WIDTH = 620
 local FIELD_HEIGHT = 26
 
@@ -59,6 +70,8 @@ local COLOUR_CANNOT = "|cff808080"
 
 local frame, rows, slider, status, perms, form, moreBody, list, deleteButton, defaultsButton, ladderButton
 local compactFormHeight, fullFormHeight = 0, 0
+local listTop = 0           -- how far below the page's top the list starts
+local heights = {}          -- each rendered row's height, from its last paint
 local offset = 0
 local selectedId = nil      -- a saved rule's id, or DRAFT_ID for the unsaved one
 local dirty = false         -- the form differs from what is saved
@@ -658,6 +671,7 @@ function UI.Selected() return selectedId end
 local function CreateRow(parent, index)
 	local row = CreateFrame("Button", nil, parent)
 	row:SetHeight(ROW_HEIGHT)
+	-- Placed where it lands by Position; this is where the first paint finds it.
 	row:SetPoint("TOPLEFT", parent, "TOPLEFT", 6, -(4 + (index - 1) * ROW_HEIGHT))
 	row:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -24, -(4 + (index - 1) * ROW_HEIGHT))
 	row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight")
@@ -695,11 +709,18 @@ local function CreateRow(parent, index)
 	row.text:SetJustifyH("LEFT")
 	row.text:SetWordWrap(false)
 
+	-- A rule's condition: the rest of the row's width, wrapped.
 	row.detail = GK.Style.Text(row, "MUTED")
-	row.detail:SetPoint("RIGHT", row.add, "LEFT", -6, 0)
-	row.detail:SetJustifyH("RIGHT")
-	row.detail:SetWordWrap(false)
-	row.text:SetPoint("RIGHT", row.detail, "LEFT", -8, 0)
+	row.detail:SetJustifyH("LEFT")
+	if row.detail.SetJustifyV then row.detail:SetJustifyV("TOP") end
+	row.detail:SetWordWrap(true)
+
+	-- A quiet rank's note: small and grey, just after the rank's name.
+	-- The small font (HINT's); Paint tints it grey.
+	row.note = GK.Style.Text(row, "HINT")
+	row.note:SetJustifyH("LEFT")
+	row.note:SetWordWrap(false)
+	row.note:SetPoint("LEFT", row.text, "RIGHT", 10, 0)
 
 	row:SetScript("OnEnter", function(self)
 		if self.ruleId and self.fullDetail and self.fullDetail ~= "" then
@@ -713,12 +734,54 @@ local function CreateRow(parent, index)
 	return row
 end
 
-local function Paint(row, item)
-	if not item then row:Hide() return end
+--- A string's measured width, or nil where nothing measures (a headless build).
+local function Measured(fs)
+	local w = fs.GetStringWidth and fs:GetStringWidth() or 0
+	if type(w) ~= "number" or w <= 0 then return nil end
+	return w
+end
+
+--- How wide a row is: the list's width less its margins and the scroll bar's lane.
+local function RowWidth()
+	local w = list and list.GetWidth and list:GetWidth() or 0
+	if not w or w <= 0 then w = WIDTH - 20 end
+	return w - 30
+end
+
+--- The width of the rule-name column: the longest rule name, up to two fifths of the row, so every
+--- condition starts at the same place and has the rest.
+local function NameColumn(items, rowWidth)
+	local probe = rows and rows[1] and rows[1].text
+	local widest = 0
+	if probe then
+		local keep = probe:GetText()
+		for i = 1, #items do
+			local item = items[i]
+			if item.kind == "rule" then
+				probe:SetText(item.unsaved and format(L["RULES_UNSAVED"], item.text or "") or (item.text or ""))
+				widest = math.max(widest, Measured(probe) or 0)
+			end
+		end
+		probe:SetText(keep or "")
+	end
+	if widest <= 0 then widest = 150 end
+	return math.min(math.ceil(widest), math.floor(rowWidth * 0.4))
+end
+
+--- Paints one item into a row and returns the row's height.
+local function Paint(row, item, nameWidth, rowWidth)
+	if not item then row:Hide() return 0 end
 	row:Show()
 	row.ruleId = nil
 	row.addFor = nil
 	row.detail:SetText("")
+	row.note:SetText("")
+	row.text:ClearAllPoints()
+	row.detail:ClearAllPoints()
+	row.toggle:ClearAllPoints()
+	row.add:ClearAllPoints()
+	row.add:SetPoint("RIGHT", row, "RIGHT", -2, 0)
+	local height = ROW_HEIGHT
 
 	if item.kind == "rank" then
 		row.addFor = item.addFor
@@ -726,17 +789,24 @@ local function Paint(row, item)
 		row.toggle:Hide()
 		row:UnlockHighlight()
 		row.text:SetPoint("LEFT", row, "LEFT", 0, 0)
+		row.text:SetWidth(0)
 		row.text:SetText((item.memberCount and item.memberCount > 0)
 			and format("%s (%d)", item.text, item.memberCount) or item.text)
 		row.text:SetTextColor(unpack(COLOUR_RANK))
 		if item.quiet then
-			row.detail:SetText(item.detail)
-			row.detail:SetTextColor(unpack(COLOUR_QUIET))
+			row.note:SetText(item.detail)
+			row.note:SetTextColor(unpack(COLOUR_QUIET))
+			height = QUIET_HEIGHT
 		end
+		row.fullDetail = nil
 	else
 		row.ruleId = item.id
 		row.add:Hide()
-		row.text:SetPoint("LEFT", row, "LEFT", 38, 0)
+		row.toggle:SetPoint("TOPLEFT", row, "TOPLEFT", 14, -1)
+		row.text:SetPoint("TOPLEFT", row, "TOPLEFT", 38, -5)
+		row.text:SetWidth(nameWidth)
+		row.detail:SetPoint("TOPLEFT", row, "TOPLEFT", 38 + nameWidth + 12, -5)
+		row.detail:SetWidth(math.max(120, rowWidth - 38 - nameWidth - 12 - 6))
 		if item.unsaved then
 			-- Not yet a rule: no on/off box, and said so in the row.
 			row.toggle:Hide()
@@ -751,35 +821,91 @@ local function Paint(row, item)
 		row.detail:SetText(item.detail)
 		row.detail:SetTextColor(unpack(COLOUR_QUIET))
 		if item.id == selectedId then row:LockHighlight() else row:UnlockHighlight() end
+		-- The whole condition shows, wrapped; the row grows to hold it. The tooltip says it again.
+		row.fullDetail = item.detail
+		local textHeight = row.detail.GetStringHeight and row.detail:GetStringHeight() or 0
+		if type(textHeight) == "number" and textHeight > 0 then
+			height = math.max(ROW_HEIGHT, math.ceil(textHeight) + LINE_PAD)
+		end
 	end
-	-- A long description (the Forever ladder's Knight rule, 2.6.0) is cut
-	-- at most of the row rather than running out over the panel's sidebar;
-	-- the whole of it is in the row's tooltip.
-	row.fullDetail = row.detail:GetText()
-	row.detail:SetWidth(0)
-	row.detail:SetJustifyH("RIGHT")
-	local cap = math.max(120, math.floor((row:GetWidth() or 560) * 0.62))
-	local width = row.detail.GetStringWidth and row.detail:GetStringWidth() or 0
-	if width > cap then
-		-- Cut at the end, so what shows is how it starts.
-		row.detail:SetWidth(cap)
-		row.detail:SetJustifyH("LEFT")
+	row:SetHeight(height)
+	return height
+end
+
+--- Whether the list has been given a height to fill.
+local function ListHeight()
+	local h = list and list.GetHeight and list:GetHeight() or 0
+	if not h or h <= 0 then h = VISIBLE_ROWS * ROW_HEIGHT + 8 end
+	return h
+end
+
+--- Puts the painted rows in the list from `offset` down, as many as fit; the rest are hidden.
+local function Position()
+	if not rows then return end
+	local room = ListHeight() - 4
+	local y = 4
+	local full = false
+	for i = 1, #rows do
+		local row = rows[i]
+		local h = heights[i]
+		-- The first row that does not fit ends the list: none after it is placed out of order.
+		if not full and i > offset and h and h > 0 and y + h > room then full = true end
+		if full or i <= offset or not h or h <= 0 then
+			row:Hide()
+		else
+			row:ClearAllPoints()
+			row:SetPoint("TOPLEFT", list, "TOPLEFT", 6, -y)
+			row:SetPoint("TOPRIGHT", list, "TOPRIGHT", -24, -y)
+			row:Show()
+			y = y + h
+		end
 	end
 end
 
---- How many rule rows show: all of them, or two fewer while the editor is open under the list (core 3.0.1).
---- The page has the game's title over it now, and the canvas does not scroll, so the open editor -- with its
---- longest words, in Russian -- takes the height of two rows rather than run past the page's bottom.
-local function ShownRows()
-	if form and form:IsShown() then return math.max(3, VISIBLE_ROWS - 2) end
-	return VISIBLE_ROWS
+--- The first offset at which the end of the ladder is in view: zero when the whole ladder fits.
+local function Overflow()
+	local room = ListHeight() - 8
+	local used, first = 0, #rendered
+	while first > 0 and used + (heights[first] or ROW_HEIGHT) <= room do
+		used = used + (heights[first] or ROW_HEIGHT)
+		first = first - 1
+	end
+	return first
+end
+
+--- Paints every row of the ladder, measures it, sets the scroll bar to what does not fit and places
+--- what does. The ladder is a few dozen rows at most, so each is painted rather than recycled.
+local function Fit()
+	if not rows or not list then return end
+	local rowWidth = RowWidth()
+	local nameWidth = NameColumn(rendered, rowWidth)
+	for i = 1, math.max(#rows, #rendered) do
+		if not rows[i] then rows[i] = CreateRow(list, i) end
+		heights[i] = Paint(rows[i], rendered[i], nameWidth, rowWidth)
+	end
+	local overflow = Overflow()
+	-- The selected rule stays in view: the editor under the list is about it.
+	if selectedId then
+		for i = 1, #rendered do
+			if rendered[i].id == selectedId then
+				local used = 0
+				for k = offset + 1, i do used = used + (heights[k] or ROW_HEIGHT) end
+				if i <= offset or used > ListHeight() - 8 then offset = i - 1 end
+				break
+			end
+		end
+	end
+	if offset > overflow then offset = overflow end
+	if slider then
+		slider:SetMinMaxValues(0, overflow)
+		slider:SetValue(offset)
+		if overflow > 0 then slider:Show() else slider:Hide() end
+	end
+	Position()
 end
 
 local function UpdateRows()
-	local shown = ShownRows()
-	for i = 1, VISIBLE_ROWS do
-		if i <= shown then Paint(rows[i], rendered[i + offset]) else Paint(rows[i], nil) end
-	end
+	Position()
 end
 
 Refresh = function()
@@ -825,12 +951,7 @@ Refresh = function()
 		end
 	end
 
-	local overflow = math.max(0, #rendered - ShownRows())
-	slider:SetMinMaxValues(0, overflow)
-	if offset > overflow then offset = overflow end
-	slider:SetValue(offset)
-	if overflow > 0 then slider:Show() else slider:Hide() end
-	UpdateRows()
+	Fit()
 end
 
 UI.Refresh = Refresh
@@ -1228,7 +1349,9 @@ local function Build()
 	list:SetPoint("TOPLEFT", frame, "TOPLEFT", 10, T - 36)
 	list:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -10, T - 36)
 	list:SetHeight(VISIBLE_ROWS * ROW_HEIGHT + 8)
+	listTop = 36 - T
 
+	-- More are made as the ladder needs them (Fit).
 	rows = {}
 	for i = 1, VISIBLE_ROWS do rows[i] = CreateRow(list, i) end
 
@@ -1251,7 +1374,9 @@ local function Build()
 	end)
 
 	form = BuildForm(list)
-	frame:SetHeight(36 - T + VISIBLE_ROWS * ROW_HEIGHT + 8 + form:GetHeight() + 40)
+	-- The height a page left to itself takes: the editor open under four rows. The settings canvas gives
+	-- the page its own height, and the list takes whatever of it the rest leaves (UI.Layout).
+	frame:SetHeight(listTop + (VISIBLE_ROWS - 2) * ROW_HEIGHT + 8 + form:GetHeight() + 8 + FOOTER_HEIGHT)
 
 	-- The buttons and the status share one row: the buttons at the right,
 	-- the status filling what is left. The page has to fit the settings
@@ -1289,7 +1414,7 @@ local function Build()
 
 	UI.Clear()
 
-	frame:SetScript("OnSizeChanged", function() UI.Layout() end)
+	frame:SetScript("OnSizeChanged", function() UI.Layout(); Fit() end)
 	frame:SetScript("OnShow", Refresh)
 end
 
@@ -1299,7 +1424,14 @@ function UI.Layout()
 	if not frame or not status then return end
 	local editing = (form and form:IsShown()) and true or false
 	local above = editing and form or list
-	if list then list:SetHeight(ShownRows() * ROW_HEIGHT + 8) end
+	if list then
+		-- The list takes the page's height less what is above it, the editor when it is open, and the
+		-- help text and buttons at the foot; never less than a few rows.
+		local pageHeight = frame:GetHeight() or 0
+		local formHeight = editing and ((form:GetHeight() or 0) + 8) or 0
+		local fill = pageHeight - listTop - formHeight - FOOTER_HEIGHT
+		list:SetHeight(math.max(MIN_ROWS * ROW_HEIGHT + 8, math.floor(fill)))
+	end
 	if frame.buttons then
 		frame.buttons[1]:SetShown(editing)
 		frame.buttons[2]:SetShown(editing)
