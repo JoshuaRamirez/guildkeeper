@@ -157,6 +157,10 @@ Schema.DEFAULTS = {
 		-- Seconds to wait after the LAST join before greeting, so a burst of
 		-- acceptances becomes one announcement rather than four.
 		welcomeDelay   = 10,
+		-- Who greets when several GuildKeepers run the Welcomer (2026-12-09): ranks at this index and above (0 is the
+		-- guild master, 1 the rank under them) take turns; a lower rank greets only when none of them is online
+		-- with the Welcomer. Pipeline/Welcome.lua, "ONE GREETER, BY TURN".
+		welcomeOfficerRank = 1,
 
 		-- The guild description the queue's Info button and `/gkeeper info`
 		-- whisper to someone who asked what the guild is like. The player's own

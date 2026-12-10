@@ -1,6 +1,11 @@
-## 0.8.2: roster rules take effect at once, and the rule editor is readable again
+## 0.9.0: one officer greets each new member, taking turns, and someone always does
 
 ### Bug fixes
 
-- **A new or changed roster rule needed a /reload before it counted.** After you added, edited, switched off or deleted a rule in Options > AddOns > GuildKeeper > Roster Rules, the Remove, Promote and Demote tabs, their counts and their lists still showed the old rules until you typed /reload. Rules set by your guild master and received by sync were the same. Now every change shows in the tabs straight away, without a reload.
-- **The rank list was drawn over the rule editor.** On the Roster Rules page, opening a rule and then "More conditions" left the bottom of the rank list (the last ranks, their rules and "Any rank") drawn on top of the editor's Action, Name and To rank fields, so neither could be read. Now the rank list keeps to its own box above the editor and scrolls when it does not fit.
+- **Each new member is greeted once, by one officer, and the officers take turns.** When several officers run GuildKeeper Welcomer, their copies now agree among themselves who greets each person who joins: officers and above take turns in name order, one join each, so the welcomes are shared instead of always coming from the same person. Members of lower ranks who run the Welcomer greet only when no officer with it is online. The officer rank is the one under the guild master by default; you can change it with `/gk set pipeline.welcomeOfficerRank <rank number>` (0 is the guild master).
+- **If the officer whose turn it is can't greet, the next one does.** The greeter tells the others when the whisper and the guild-chat welcome have gone out. If that word doesn't come (they reloaded, logged off, or have the guild-chat welcome switched off), the next officer in turn sends what is missing, usually within about 10 to 30 seconds. If someone in guild chat has already said welcome, nobody adds another guild-chat line.
+
+### Bug fixes
+
+- **A new member could be whispered twice, or not at all.** Before, the first officer to claim a new member greeted them; a claim that arrived late gave a double welcome, an officer who reloaded right after claiming left the member unwelcomed, and the same person written two ways (with and without the realm) counted as two people. All three are fixed.
+- **A copy that can't talk to the others no longer greets on its own.** Without the hidden addon channel, a copy could not tell the others it was greeting, so it greeted alongside them. It now leaves greeting to the officers whose copies can coordinate.

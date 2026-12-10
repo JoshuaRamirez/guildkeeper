@@ -58,15 +58,16 @@ local recent = {}
 
 --- Why a joiner was not greeted, in the order /gk diag lists them.
 Welcome.SKIP_REASONS = { "off", "already", "heard", "empty", "refused", "no-queue", "watch-listed", "away", "offline",
-	"burst", "claimed", "recruit-path" }
+	"burst", "claimed", "recruit-path", "no-channel", "not-my-turn" }
 
 -- Since login: joins heard (and from where), whispers and guild lines sent, skips by reason, secret guild-chat lines
--- dropped (`hidden`), the slowest send. Started afresh at OnEnable (ResetCounts).
+-- dropped (`hidden`), the slowest send, and the parts of a welcome this copy sent in another's place (`steppedIn`).
+-- Started afresh at OnEnable (ResetCounts).
 local counts = { heard = 0, fromObserver = 0, fromCensus = 0, whispered = 0, guildLines = 0, skipped = {}, slowestMs = 0,
-	hidden = 0 }
+	hidden = 0, steppedIn = 0 }
 local function ResetCounts()
 	counts = { heard = 0, fromObserver = 0, fromCensus = 0, whispered = 0, guildLines = 0, skipped = {}, slowestMs = 0,
-		hidden = 0 }
+		hidden = 0, steppedIn = 0 }
 end
 
 local function Skip(reason, n)
@@ -290,24 +291,27 @@ local function WhisperOn()
 end
 
 --- The whispers, after the join window (`pipeline.welcomeDelay`).
-local LostClaim   -- below, with the claims: true when another GuildKeeper greets this person
+local LostClaim   -- below, with the turns: true when another GuildKeeper greets this person (this part of it)
+local Report      -- below: tells the guild's other GuildKeepers that a part of a welcome went out
 
---- `list` without the people another GuildKeeper is greeting (counted "claimed").
-local function Unclaimed(list)
+--- `list` without the people another GuildKeeper is greeting, for `part` ("w" the whisper, "g" the guild line;
+--- counted "claimed").
+local function Unclaimed(list, part)
 	local out = {}
 	for i = 1, #list do
-		if LostClaim(list[i]) then Skip("claimed") else out[#out + 1] = list[i] end
+		if LostClaim(list[i], part) then Skip("claimed") else out[#out + 1] = list[i] end
 	end
 	return out
 end
 
 local function Flush()
 	scheduled = false
-	local batch = Unclaimed(pending)
+	local batch = Unclaimed(pending, "w")
 	pending = {}
 	if #batch == 0 then return end
 
 	local said, attempted = WhisperEach(batch)
+	if said then Report(batch, "w") end
 
 	-- Counted here, because this is now where greeting happens. The counter
 	-- lived only on the press-driven path, so once greetings became automatic
@@ -377,6 +381,8 @@ local function AlreadyGreeted(candidate)
 	return at ~= nil and (GK.API.GetTime() or 0) - at < Welcome.GreetedFor()
 end
 
+local HeardForTurns   -- below, with the turns: a guild-chat line that greets someone another copy is welcoming
+
 --- A guild-chat line while we wait: someone else's greeting marks the wait it
 --- greets. Whether that stands us down is the Skip switch, read at the end.
 local function HeardInGuild(text)
@@ -390,6 +396,7 @@ local function HeardInGuild(text)
 	for _, w in ipairs(waits) do
 		if Welcome.IsGreeting(text, w.people) then w.heard = true end
 	end
+	HeardForTurns(text)
 end
 
 --- A wait is over: one line for the people in it, unless someone else greeted
@@ -403,7 +410,7 @@ local function PostGuild(w)
 	end
 	if open == w then open = nil end
 
-	local batch = Unclaimed(w.people)
+	local batch = Unclaimed(w.people, "g")
 	local now = GK.API.GetTime() or 0
 	for i = 1, #batch do
 		local who = Who(batch[i])
@@ -412,11 +419,15 @@ local function PostGuild(w)
 	if #batch == 0 then return end
 	if w.heard and Switch("Skip") then
 		Skip("heard", #batch)
+		Report(batch, "g")   -- they were greeted in guild chat: nobody steps in to greet them there again
 		return
 	end
 
 	local said, attempted = AnnounceToGuild(batch)
-	if said then counts.guildLines = counts.guildLines + 1 end
+	if said then
+		counts.guildLines = counts.guildLines + 1
+		Report(batch, "g")
+	end
 	-- With whispers on, the whisper path counted these people already.
 	if said and not WhisperOn() then CountWelcomes(#batch) end
 	if attempted and not said and not WhisperOn() then FallBackToQueue(batch) end
@@ -628,53 +639,178 @@ end
 -- read that came back short, a roster half-loaded -- not that many people accepting at once, and greeting them would
 -- greet long-standing members as new. They are skipped ("burst") and it is said once a time.
 --
--- ONE GREETER. Every officer running the Welcomer sees the same join. Before greeting, each GuildKeeper claims the
--- person over the guild's addon channel (GK.Net, kind "W"); a person someone else claimed first is left to them, and
--- two claims at once go to the lower name ("claimed"). The whisper waits `pipeline.welcomeDelay` and the guild line
--- its own wait, which is the time the claims cross in. A client without addon messages greets as before.
+-- ONE GREETER, BY TURN, WITH A HAND-OVER (2026-12-09). The guild lead, 9 Dec: "fix the Welcomer with
+-- confirm-and-handover; officers and above take turns round robin, lower ranks step in only when no officer is
+-- online". Every GuildKeeper running the Welcomer sees the same join, and exactly one of them greets it:
+--
+-- WHO. The pool is the guild's online GuildKeepers that greet automatically (this one, and each guildmate whose copy
+-- said so on the addon channel, GK.Net kind "W"). Officers and above (`pipeline.welcomeOfficerRank`, a rank index,
+-- 1 by default: the guild master and the rank under them) are the pool; lower ranks are it only when none of those is
+-- online. The pool is sorted by name, and the TURN counter picks who greets: join number k goes to pool[k mod n], and
+-- every copy counts the same joins, so every copy picks the same greeter. The counter rides on every claim and
+-- "sent", and a copy that comes online says hello and is told it (a guildmate's reply, "y"), so a latecomer learns it.
+--
+-- CONFIRM AND HAND-OVER. The greeter claims the person ("c", sent twice), greets, and says "sent" for each part ("s",
+-- "w" the whisper, "g" the guild line; twice too). Everyone else is a backup in turn order: the first waits the
+-- greeter's own delay (carried on the claim) plus Welcome.HANDOVER seconds, the next HANDOVER more, and so on. A
+-- backup whose time comes with that part not confirmed asks ("q") and waits Welcome.QUERY_WINDOW; any copy that heard
+-- "sent" answers it, and a greeter still waiting to send answers with its claim, which puts the backup off again.
+-- With no answer the backup sends that part itself and says "sent". So a greeter that reloads or leaves mid-welcome
+-- is covered, and a greeter with its guild line (or whisper) switched off leaves that part to the next copy that has
+-- it on. A greeting in guild chat during the wait (the greeting words, or the greeter's own line) counts as the guild
+-- line sent, for the backups as for the greeter.
+--
+-- NO SILENT GREETERS. A copy without the addon channel greets nobody ("no-channel"): it could not claim, so it would
+-- greet alongside the copy whose turn it was. Names are matched as name-realm, lowercased, the realm without spaces,
+-- apostrophes or hyphens, and a bare name takes this realm ("Newbie", "Newbie-Black Rock", "newbie-blackrock" are
+-- one person). A GuildKeeper from before 2026-12-09 claims with { n } alone; its claim still wins the old way.
+--
+-- AWAY, OFFLINE, BURST: see above. A greeting a press sends (`pipeline.welcomeAuto` off) is a person's, not a
+-- turn's: it goes to that copy's queue as before.
 
 Welcome.BURST = 5
 Welcome.BURST_WINDOW = 60
 Welcome.CLAIM_KIND = "W"
+Welcome.HANDOVER = 10        -- seconds between one copy's chance to step in and the next one's
+Welcome.QUERY_WINDOW = 3     -- seconds a copy about to step in waits for an answer to "was it sent?"
+Welcome.RESEND = 1           -- seconds before a claim, a "sent" or a hello goes out the second time
+Welcome.MAX_PUT_OFF = 2      -- times a greeter still at work may put a backup off
+Welcome.KEEP = 600           -- seconds a join's record is kept
 
 local arriving = {}
 local arrivingArmed = false
 local sweeps = 0            -- complete roster reads this session (the first is the baseline)
 local arrivals = {}         -- times of the joins taken in, for the burst window
-local claims = {}           -- lowercased full name -> lowercased name of the guildmate greeting them
-local mine = {}             -- lowercased full name -> true: this GuildKeeper claimed them
-local taken = {}            -- lowercased full name -> "recruit" | "census": which path greets them this session
+local greets = {}           -- claim key -> the join's record (Entry)
+local peers = {}            -- name key -> true: a guildmate's GuildKeeper that greets automatically
+local turn = 0              -- the next join's turn number, the same on every copy
+local taken = {}            -- claim key -> "recruit" | "census": which path greets them this session
 local netOn = false
+local saidHello = false
 
+local function RealmKey(realm)
+	if type(realm) ~= "string" then return "" end
+	return (realm:gsub("[%s'%-]", "")):lower()
+end
+
+--- One person's key on every copy: "name-realm", lowercased, the realm squeezed; a bare name takes this realm.
 local function ClaimKey(fullName)
-	return type(fullName) == "string" and fullName:lower() or nil
+	if type(fullName) ~= "string" then return nil end
+	-- a Forever name may hold a space ("Tarin Oak"): the name is everything before the first hyphen
+	local name, realm = fullName:match("^%s*([^%-]+)%-?(.-)%s*$")
+	name = name and name:match("^(.-)%s*$")
+	if not name or name == "" then return nil end
+	if realm == "" then
+		local ok, home = pcall(GK.API.GetNormalizedRealmName)
+		realm = ok and home or ""
+	end
+	realm = RealmKey(realm)
+	return name:lower() .. (realm ~= "" and ("-" .. realm) or "")
 end
+Welcome.ClaimKey = ClaimKey
 
-local function MyName()
+local function MyKey()
 	local me = GK.Share and GK.Share.Me and GK.Share.Me() or GK.API.UnitName("player")
-	return type(me) == "string" and me:lower() or "?"
+	return GK.Net.NameKey(me) or "?"
 end
 
---- True when another GuildKeeper greets this person: it claimed them first, or at the same time with a lower name.
-LostClaim = function(candidate)
-	local key = candidate and candidate.claimKey
-	return key ~= nil and claims[key] ~= nil
+--- True when this copy greets automatically and can say so: what puts it in the pool.
+local function Automatic()
+	return netOn and GK.Config.Get("pipeline.welcomeEnabled") and GK.Config.Get("pipeline.welcomeAuto") and true or false
 end
 
---- A guildmate's claim (GK.Net "W"): { n = lowercased full name }.
-local function OnClaim(payload, sender)
-	local key = type(payload) == "table" and type(payload.n) == "string" and payload.n:lower() or nil
-	local by = type(sender) == "string" and sender:lower() or nil
-	if not key or not by then return end
-	if mine[key] then
-		-- both claimed at once: the lower name greets
-		if by < MyName() then claims[key] = by end
-	elseif not claims[key] then
-		claims[key] = by
+--- The pool, sorted: this copy and the guildmates' copies greeting automatically, online, officers and above when
+--- any is online, everyone otherwise.
+function Welcome.Pool()
+	local me = MyKey()
+	local cut = tonumber(GK.Config.Get("pipeline.welcomeOfficerRank")) or 1
+	local all, officers, seen = {}, {}, {}
+	local function Add(key, self)
+		if seen[key] then return end
+		seen[key] = true
+		local m = GK.Net.Member(key)
+		if not self and not (m and m.online) then return end
+		all[#all + 1] = key
+		if m and tonumber(m.rankIndex) and m.rankIndex <= cut then officers[#officers + 1] = key end
+	end
+	if Automatic() then Add(me, true) end
+	for key in pairs(peers) do Add(key, false) end
+	local pool = #officers > 0 and officers or all
+	table.sort(pool)
+	return pool
+end
+
+--- The turn order for join number k: the greeter first, then the backups.
+local function Order(pool, k)
+	local out, n = {}, #pool
+	for i = 0, n - 1 do out[i + 1] = pool[((k + i) % n) + 1] end
+	return out
+end
+
+--- Whose claim stands when two copies both thought it their turn: the higher turn (it had heard more), then the
+--- lower name.
+local function Beats(k1, by1, k2, by2)
+	k1, k2 = tonumber(k1) or -1, tonumber(k2) or -1
+	if k1 ~= k2 then return k1 > k2 end
+	return tostring(by1) < tostring(by2)
+end
+
+local function Entry(key)
+	local e = greets[key]
+	if not e then
+		e = { key = key, done = {}, heard = false, at = GK.API.GetTime() or 0 }
+		greets[key] = e
+	end
+	return e
+end
+
+local function Tell(payload, twice)
+	if not netOn then return end
+	pcall(GK.Net.Send, Welcome.CLAIM_KIND, payload, "GUILD", nil, GK.Net.PRIORITY.URGENT)
+	if twice then
+		GK.After(Welcome.RESEND, function()
+			if netOn then pcall(GK.Net.Send, Welcome.CLAIM_KIND, payload, "GUILD", nil, GK.Net.PRIORITY.URGENT) end
+		end)
 	end
 end
 
-Welcome.OnClaim = OnClaim   -- what GK.Net calls; named for the suite, which has no addon channel
+local function Delays()
+	local _, longest = Welcome.WaitRange()
+	return GK.Config.Get("pipeline.welcomeDelay") or 10, Switch("Wait") and longest or 0
+end
+
+local function ClaimPayload(e)
+	local d, g = Delays()
+	return { t = "c", n = e.key, k = e.k, d = d, g = g }
+end
+
+LostClaim = function(candidate, part)
+	local e = candidate and candidate.claimKey and greets[candidate.claimKey]
+	if not e then return false end
+	if e.legacy or e.yielded then return true end
+	local by = part and e.done[part]
+	return by ~= nil and by ~= "me"
+end
+
+Report = function(list, part)
+	for _, c in ipairs(list) do
+		local e = c.claimKey and greets[c.claimKey]
+		if e and not e.done[part] then
+			e.done[part] = "me"
+			Tell({ t = "s", m = e.key, p = part, k = e.k }, true)
+		end
+	end
+end
+
+HeardForTurns = function(text)
+	local now = GK.API.GetTime() or 0
+	for _, e in pairs(greets) do
+		if e.candidate and not e.done.g and not e.heard and now - e.at < Welcome.KEEP
+			and Welcome.IsGreeting(text, { e.candidate }) then
+			e.heard = true
+		end
+	end
+end
 
 --- True when Welcome.Note would greet this person at all: greeting is on and they are not on the watch list. A
 --- person this client will not greet is not claimed, so a guildmate's GuildKeeper is not told to stand aside for a
@@ -685,15 +821,200 @@ local function WillGreet(candidate)
 	return not (WatchList and WatchList.Listed(candidate.name, candidate.realm, candidate.guid))
 end
 
---- Claims a person for this GuildKeeper; false when a guildmate already has.
-local function Claim(key)
-	if claims[key] then return false end
-	mine[key] = true
-	-- ahead of any sync traffic queued here (Core/Net.lua URGENT): a claim stuck behind a catch-up would land after the
-	-- other officer's welcome delay, and the new member would be greeted twice (2026-12-05 review)
-	if netOn then pcall(GK.Net.Send, Welcome.CLAIM_KIND, { n = key }, "GUILD", nil, GK.Net.PRIORITY.URGENT) end
-	return true
+local StepIn
+
+--- When this copy's chance at `part` comes, as a backup in place `pos`: the greeter's delay (from its claim, else
+--- this copy's own) plus HANDOVER for each place before it.
+local function DueAt(e, part, pos)
+	local d, g = Delays()
+	local wait = part == "w" and (tonumber(e.d) or d) or (tonumber(e.g) or g)
+	return e.at + wait + Welcome.HANDOVER * pos
 end
+
+local function Backup(e, pos)
+	e.pos = pos
+	for _, part in ipairs({ "w", "g" }) do
+		GK.After(math.max(0, DueAt(e, part, pos) - (GK.API.GetTime() or 0)), function() StepIn(e, part, 0) end)
+	end
+end
+
+--- Sends `part` of a welcome in the greeter's place.
+local function TakeOver(e, part)
+	local c = e.candidate
+	counts.steppedIn = counts.steppedIn + 1
+	if part == "w" then
+		local said, attempted = WhisperEach({ c })
+		if said then
+			CountWelcomes(1)
+			Report({ c }, "w")
+		elseif not attempted then
+			Skip("empty")
+		end
+		return
+	end
+	local who = Who(c)
+	local now = GK.API.GetTime() or 0
+	if who and recent[who] and now - recent[who] < Welcome.GreetedFor() then
+		Skip("already")
+		return
+	end
+	if who then recent[who] = now end
+	local said = AnnounceToGuild({ c })
+	if said then
+		counts.guildLines = counts.guildLines + 1
+		if not WhisperOn() then CountWelcomes(1) end
+		Report({ c }, "g")
+	end
+end
+
+--- A backup's chance at `part`: unless it was confirmed, ask, wait for an answer, then send it.
+StepIn = function(e, part, putOff)
+	if e.done[part] or e.legacy or not Automatic() then return end
+	local c = e.candidate
+	if not c or not WillGreet(c) then return end
+	if part == "w" and not WhisperOn() then return end
+	if part == "g" and not GK.Config.Get("pipeline.welcomeGuild") then return end
+	-- the greeter's delay may have come on its claim after this was timed
+	local now = GK.API.GetTime() or 0
+	local due = DueAt(e, part, e.pos or 1)
+	if due > now + 0.5 then
+		GK.After(due - now, function() StepIn(e, part, putOff) end)
+		return
+	end
+	if part == "g" and e.heard and Switch("Skip") then
+		e.done.g = "heard"
+		Skip("heard")
+		return
+	end
+	local asked = now
+	Tell({ t = "q", m = e.key, p = part }, true)
+	GK.After(Welcome.QUERY_WINDOW, function()
+		if e.done[part] or e.legacy or not Automatic() then return end
+		if e.busy and e.busy >= asked and putOff < Welcome.MAX_PUT_OFF then
+			-- the greeter is still at it: its turn a while longer
+			GK.After(Welcome.HANDOVER, function() StepIn(e, part, putOff + 1) end)
+			return
+		end
+		if part == "g" and e.heard and Switch("Skip") then
+			e.done.g = "heard"
+			Skip("heard")
+			return
+		end
+		TakeOver(e, part)
+	end)
+end
+
+--- Decides who greets someone who just joined. True when it is this copy: it has claimed them, and Note greets.
+local function Coordinate(candidate)
+	if not netOn then
+		Skip("no-channel")
+		return false
+	end
+	-- a greeting a press sends is the presser's own; it is queued as before (Note -> Lead)
+	if not GK.Config.Get("pipeline.welcomeAuto") then return true end
+	local e = Entry(candidate.claimKey)
+	if e.legacy then
+		Skip("claimed")
+		return false
+	end
+	if e.started then
+		Skip("already")
+		return false
+	end
+	e.started, e.candidate, e.at = true, candidate, GK.API.GetTime() or 0
+	if not e.k then e.k = turn end
+	turn = math.max(turn, e.k + 1)
+	local order = Order(Welcome.Pool(), e.k)
+	local me, pos = MyKey(), nil
+	for i, key in ipairs(order) do
+		if key == me then pos = i - 1 end
+	end
+	if pos == nil then
+		Skip("not-my-turn")   -- a lower rank while an officer is online: not even a backup
+		return false
+	end
+	if pos == 0 then
+		if (e.done.w and e.done.g) or (e.claimBy and Beats(e.claimK, e.claimBy, e.k, me)) then
+			e.yielded = true
+			Backup(e, math.max(1, #order - 1))
+			Skip("claimed")
+			return false
+		end
+		e.mine = true
+		e.queued = { w = WhisperOn(), g = GK.Config.Get("pipeline.welcomeGuild") and true or false }
+		Tell(ClaimPayload(e), true)
+		return true
+	end
+	Backup(e, pos)
+	Skip("not-my-turn")
+	return false
+end
+
+--- A guildmate's message on the Welcomer's channel (GK.Net "W"). From a GuildKeeper of before 2026-12-09, a claim is
+--- { n } alone: the first claim wins, two at once go to the lower name. Since then, `t` says what it is: "c" a claim
+--- { n, k, d, g }, "s" a part sent { m, p, k }, "q" a backup asking whether a part was sent { m, p }, "h" a hello
+--- { k, on } and "y" the answer to one.
+local function OnClaim(payload, sender)
+	if type(payload) ~= "table" then return end
+	local by = GK.Net.NameKey(sender)
+	if not by then return end
+	local t = payload.t
+	if t == "h" or t == "y" then
+		peers[by] = payload.on == true or nil
+		if tonumber(payload.k) then turn = math.max(turn, payload.k) end
+		if t == "h" then Tell({ t = "y", k = turn, on = Automatic() }) end
+		return
+	end
+	local key = ClaimKey(payload.n or payload.m)
+	if not key then return end
+	local e = Entry(key)
+	if t == nil then
+		if e.mine then
+			if by < MyKey() then e.legacy = by end
+		elseif not e.legacy then
+			e.legacy = by
+		end
+		return
+	end
+	peers[by] = true
+	local k = tonumber(payload.k)
+	if k then
+		turn = math.max(turn, k + 1)
+		if not e.k then e.k = k end
+	end
+	if t == "c" then
+		e.busy = GK.API.GetTime() or 0
+		if tonumber(payload.d) then e.d = payload.d end
+		if tonumber(payload.g) then e.g = payload.g end
+		if not e.claimBy or Beats(k, by, e.claimK, e.claimBy) then e.claimBy, e.claimK = by, k end
+		if e.mine and not e.yielded and Beats(k, by, e.k, MyKey()) then
+			-- two copies thought it their turn; theirs stands
+			e.yielded = true
+			Skip("claimed")
+			if e.candidate then Backup(e, math.max(1, (e.pos or 0) + 1)) end
+		end
+	elseif t == "s" then
+		local part = payload.p
+		if part == "w" or part == "g" then
+			if not e.done[part] then e.done[part] = by end
+		end
+	elseif t == "q" then
+		-- a question comes twice; it is answered (twice) once a window, so a lost answer is not the double greeting
+		local part = payload.p
+		local now = GK.API.GetTime() or 0
+		e.answered = e.answered or {}
+		if e.answered[part] and now - e.answered[part] < Welcome.QUERY_WINDOW then return end
+		if e.done[part] then
+			e.answered[part] = now
+			Tell({ t = "s", m = key, p = part, k = e.k }, true)
+		elseif e.mine and not e.yielded and e.queued and e.queued[part] then
+			e.answered[part] = now
+			Tell(ClaimPayload(e), true)
+		end
+	end
+end
+
+Welcome.OnClaim = OnClaim   -- what GK.Net calls; named for the suite, which has no addon channel
 
 local function FromCensus(fullName)
 	if type(fullName) ~= "string" or fullName == "" then return nil end
@@ -719,6 +1040,8 @@ local function TakeArrivals()
 	end
 	arriving = {}
 	if #batch == 0 then return end
+	-- in one order on every copy, so every copy numbers the same joins the same turns
+	table.sort(batch, function(a, b) return (ClaimKey(a) or a) < (ClaimKey(b) or b) end)
 	local now = GK.API.GetTime() or 0
 	local kept = {}
 	for _, at in ipairs(arrivals) do
@@ -737,9 +1060,9 @@ local function TakeArrivals()
 			counts.fromCensus = counts.fromCensus + 1
 			if not candidate.online then
 				Skip("offline")
-			elseif WillGreet(candidate) and not Claim(candidate.claimKey) then
-				Skip("claimed")
-			else
+			elseif not WillGreet(candidate) then
+				Welcome.Note(candidate)   -- counts why it is not greeted
+			elseif Coordinate(candidate) then
 				taken[candidate.claimKey] = "census"
 				Welcome.Note(candidate)
 			end
@@ -763,15 +1086,26 @@ function Welcome.OnJoined(fullName)
 	end
 end
 
+--- Says on the addon channel that this copy is here (and whether it greets automatically), so the others count it in
+--- the pool and tell it the turn. Once a session, at the first roster read that holds anybody.
+local function Hello()
+	if saidHello or not netOn then return end
+	saidHello = true
+	Tell({ t = "h", k = turn, on = Automatic() }, true)
+end
+Welcome.Hello = Hello
+
 --- A roster read: counted when it held anybody (the census ignores an empty one, as the Observer does).
 local function OnRoster()
-	if (GK.API.GetNumGuildMembers() or 0) > 0 then sweeps = sweeps + 1 end
+	if (GK.API.GetNumGuildMembers() or 0) > 0 then
+		sweeps = sweeps + 1
+		Hello()
+	end
 end
 
 --- The Observer's hand-over: someone GuildKeeper recruited has joined (recruiting on). Taken for this path, so
---- the census's "joined" for the same person a frame later stands aside; claimed over the addon channel like the
---- census path's, so a guildmate's GuildKeeper greeting the same join is one greeter, not two. `rosterName` is the
---- roster's own string, the key the census path and every guildmate's claim use.
+--- the census's "joined" for the same person a frame later stands aside; coordinated like the census path's, so a
+--- guildmate's GuildKeeper greeting the same join is one greeter, not two. `rosterName` is the roster's own string.
 function Welcome.FromObserver(candidate)
 	if not candidate then return false end
 	counts.fromObserver = counts.fromObserver + 1
@@ -783,28 +1117,28 @@ function Welcome.FromObserver(candidate)
 		end
 		-- Taken even when a guildmate has them, so the census path does not count the same person "claimed" twice.
 		taken[key] = "recruit"
-		if WillGreet(candidate) and not Claim(key) then
-			Skip("claimed")
-			return false
-		end
 		candidate.claimKey = key
+		if WillGreet(candidate) and not Coordinate(candidate) then return false end
 	end
 	return Welcome.Note(candidate)
 end
 
---- What /gk diag says about greeting: counts since login, skips by reason, what is waiting, the slowest send.
+--- What /gk diag says about greeting: counts since login, skips by reason, what is waiting, the slowest send, and
+--- the turns: the next turn number, the guildmates' copies in the pool, the parts sent in another's place.
 function Welcome.Status()
 	local skipped = {}
 	for _, reason in ipairs(Welcome.SKIP_REASONS) do skipped[reason] = counts.skipped[reason] or 0 end
+	local claimsHeard, peerCount = 0, 0
+	for _, e in pairs(greets) do
+		if e.claimBy or e.legacy then claimsHeard = claimsHeard + 1 end
+	end
+	for _ in pairs(peers) do peerCount = peerCount + 1 end
 	return {
 		heard = counts.heard, fromObserver = counts.fromObserver, fromCensus = counts.fromCensus,
 		whispered = counts.whispered, guildLines = counts.guildLines, skipped = skipped,
 		pendingWhispers = #pending, pendingGuild = Welcome.GuildPending(), slowestMs = counts.slowestMs,
-		hidden = counts.hidden, claimsHeard = (function()
-			local n = 0
-			for _ in pairs(claims) do n = n + 1 end
-			return n
-		end)(), coordinated = netOn,
+		hidden = counts.hidden, claimsHeard = claimsHeard, coordinated = netOn,
+		turn = turn, peers = peerCount, steppedIn = counts.steppedIn,
 	}
 end
 
@@ -812,14 +1146,15 @@ function Welcome:OnEnable()
 	pending, scheduled, failed = {}, false, false
 	waits, open, lastSaid, recent = {}, nil, nil, {}
 	arriving, arrivingArmed, saidNoQueue = {}, false, false
-	sweeps, arrivals, claims, mine, taken = 0, {}, {}, {}, {}
+	sweeps, arrivals, greets, peers, taken = 0, {}, {}, {}, {}
+	turn, saidHello = 0, false
 	ResetCounts()
 	GK.On("CHAT_MSG_GUILD", HeardInGuild)
 	GK.On("GUILD_ROSTER_UPDATE", OnRoster)   -- after the census's own, which registered first
 	GK.Bus.Unsubscribe("joined", Welcome.OnJoined)   -- once, however many times this phase runs
 	GK.Bus.Subscribe("joined", Welcome.OnJoined)
-	-- The claims, recruiting on or off (2026-12-02): every officer's census path greets every join, so each
-	-- GuildKeeper claims a person before greeting them (Core/Net.lua: dormant until a feature uses it).
+	-- The turns, recruiting on or off (2026-12-02): every officer's census path sees every join, so the copies agree
+	-- who greets before anyone does (Core/Net.lua: dormant until a feature uses it).
 	if not netOn and GK.Net and GK.Net.Subscribe then
 		netOn = GK.Net.Subscribe(Welcome.CLAIM_KIND, OnClaim) == true
 	end

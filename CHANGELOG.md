@@ -11,6 +11,23 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
 
 ### Added
 
+- **The Welcomer: exactly one greeter, by turn, with confirm-and-handover** (the guild lead, 2026-12-09: "fix the
+  Welcomer with confirm-and-handover; officers and above take turns round robin, lower ranks step in only when no
+  officer is online"). The copies running the Welcomer agree who greets each join: the pool is the online copies
+  greeting automatically, officers and above (`pipeline.welcomeOfficerRank`, rank index, 1 by default) when any is
+  online, everyone otherwise, sorted by name; join number k goes to pool[k mod n]. The turn counter rides on every
+  claim and "sent" (GK.Net kind "W", `t` = c, s, q, h, y), and a copy coming online says hello and is told it. The
+  greeter claims (twice), greets, and confirms the whisper ("w") and the guild line ("g") separately (twice each).
+  Backups in turn order wait the greeter's delay (carried on the claim) plus `Welcome.HANDOVER` (10 s) per place, ask
+  ("q", twice), and with no answer send the missing part; a greeter still at work answers with its claim and puts them
+  off (at most twice). So a greeter that reloads, logs off, or has a part switched off is covered. A greeting word in
+  guild chat (or the greeter's own line) stands every copy's guild line down. A copy with no addon channel greets
+  nobody (`no-channel`). Claim keys are name-realm, lowercased, the realm squeezed, a bare name taking this realm;
+  Forever's spaced names keep their space. A pre-0.9.0 `{ n }` claim still wins the old way. `/gk diag` counts
+  `not-my-turn`; `Welcome.Status()` adds `turn`, `peers`, `steppedIn`. Suite `Tests/parts.lua` "welcomer turns" (18
+  checks: five copies on one wire, rotation, Neophyte fallback, 20% loss over eight joins, greeter reload, guild line
+  off, back-off, latecomer, realm forms, no channel).
+
 - **A sync log you can read in the game** (the guild lead, 2026-12-09 19:33: "i'd like to see some logs on the sync
   feature", "in the game i mean"; an officer's GuildKeeper said "0 guildmates seen with GuildKeeper" and nothing in the
   game said why). Options -> **Sync log** (or **Show log** on the Sync page, or `/gkeeper sync log`): every message the

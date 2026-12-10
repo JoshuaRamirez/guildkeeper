@@ -141,7 +141,7 @@ Sync.CORE_FEATURES = {
 	{ "gk.welcoming", "SYNC_F_WELCOMING", "welcoming", Prefixed("pipeline.", { "welcomeEnabled", "welcomeAuto",
 		"welcomeDelay", "welcomeWhisper", "welcomeGuild", "welcomeGuildRandom", "welcomeGuildWait", "welcomeGuildSkip",
 		"welcomeGuildGroup", "welcomeGuildLine", "welcomeGuildWaitMin", "welcomeGuildWaitMax", "welcomeGuildGreetings",
-		"welcomeGuildGreetedFor", "welcomeFollowup" }) },
+		"welcomeGuildGreetedFor", "welcomeFollowup", "welcomeOfficerRank" }) },
 	{ "gk.roster", "SYNC_F_ROSTER", "roster", Prefixed("roster.", { "pressGapSeconds", "trustRank", "keepTag",
 		"scanOfficerNotes" }) },
 	{ "gk.kick", "SYNC_F_KICK", "roster", Prefixed("roster.", { "kickEnabled", "kickAfterDays", "kickGraceDays",

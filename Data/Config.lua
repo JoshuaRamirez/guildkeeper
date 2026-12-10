@@ -86,6 +86,8 @@ Config.RULES = {
 	["pipeline.welcomeEnabled"] = { type = "boolean" },
 	["pipeline.welcomeAuto"]   = { type = "boolean" },
 	["pipeline.welcomeDelay"]  = { type = "number", min = 1, max = 60, integer = true },
+	-- The lowest rank index (0 = guild master) that takes turns greeting while online (2026-12-09).
+	["pipeline.welcomeOfficerRank"] = { type = "number", min = 0, max = 9, integer = true },
 	-- Two independent booleans, not one three-valued string. Both off is a
 	-- legal state and deliberately has no invariant: it means the same thing as
 	-- welcomeEnabled off, and forbidding it would make the second box
