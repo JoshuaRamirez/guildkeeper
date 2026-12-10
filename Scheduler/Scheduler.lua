@@ -47,6 +47,17 @@ local Reconcile
 -- Forward declaration: every reader of the sweep's place checks the bands first.
 local FollowBands
 
+--- The groups this recruiter's sweep walks (2026-12-09): its share of Groups.All() among the recruiters pressing /who
+--- in the guild (Pipeline/Claims.lua, "the /who split"), or all of them when it scans alone. The share changes when a
+--- recruiter starts or stops; the place survives it: what this sweep visited stays visited, a drain of a group that
+--- is no longer this recruiter's is dropped (its new owner asks for it), and the cursor walks on through the list.
+local function Searched()
+	local groups = GK.Groups.All()
+	if GK.Claims and GK.Claims.MyGroups then return GK.Claims.MyGroups(groups) end
+	return groups
+end
+Scheduler.Searched = Searched
+
 -- ---------------------------------------------------------------------------
 -- Selection
 -- ---------------------------------------------------------------------------
@@ -151,7 +162,7 @@ function Scheduler.Next()
 	FollowBands()
 	CancelDrain()
 
-	local groups = GK.Groups.All()
+	local groups = Searched()
 	local count = #groups
 	if count == 0 then return nil end
 
@@ -190,7 +201,7 @@ function Scheduler.Peek()
 	FollowBands()
 	CancelDrain()
 
-	local groups = GK.Groups.All()
+	local groups = Searched()
 	local count = #groups
 	if count == 0 then return nil end
 
@@ -289,7 +300,7 @@ function Scheduler.Place()
 	if not state then return nil, nil, {} end
 	FollowBands()
 	CancelDrain()
-	local groups = GK.Groups.All()
+	local groups = Searched()
 	if #groups == 0 then return nil, nil, groups end
 	local index = PlaceIndex(groups)
 	return groups[index], index, groups
@@ -426,7 +437,7 @@ function Scheduler.MarkVisited(key, groupCount)
 	if not state then return false end
 
 	state.seen = state.seen or {}
-	Reconcile(GK.Groups.All())
+	Reconcile(Searched())
 
 	if not state.seen[key] then
 		state.seen[key] = true
@@ -486,7 +497,7 @@ end
 --- become last sweep's, the drain is dropped and the partition goes back to
 --- one range per class -- LAST, after everything that still needs the group.
 local function Close(key)
-	local ended = Scheduler.MarkVisited(key, #GK.Groups.All())
+	local ended = Scheduler.MarkVisited(key, #Searched())
 	if ended then
 		local sweep = SweepStats()
 		sweep.endedAt = GK.API.GetTime()
@@ -527,7 +538,7 @@ CancelDrain = function()
 	if Scheduler.SplitsFullLevels() then return false, false end
 	state.drain = nil
 	local live = false
-	for _, group in ipairs(GK.Groups.All()) do
+	for _, group in ipairs(Searched()) do
 		if group.key == drain.key then live = true break end
 	end
 	if not live then return true, false end
@@ -663,7 +674,7 @@ function Scheduler.Progress()
 	FollowBands()
 	CancelDrain()   -- a drain the switch turned off is not "slices waiting"
 
-	local groups = GK.Groups.All()
+	local groups = Searched()
 	Reconcile(groups)
 	local count = #groups
 

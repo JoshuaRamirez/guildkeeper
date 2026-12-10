@@ -27,6 +27,24 @@ select(2, ...).Loaded[#select(2, ...).Loaded + 1] = "Pipeline/Claims.lua" -- sta
 -- name). A relay is believed by the courier's rank rule; a record only a lower rank could pass on waits for its
 -- writer to vouch for it.
 --
+-- COORDINATION, 2026-12-09. His words: "yes: share holds with late joiners, hold finder and manual entries, and split
+-- /who scans among online recruiters" (task:guildkeeper-recruiter-coordination).
+--   HOLDS FOR LATECOMERS. The live holds go through the courier too, as the topic "gk.holds": each recruiter's own
+--            unexpired holds, who and until when (realm time), owned by the recruiter who holds them, under the same
+--            rules as the contacts. A hold learned late runs out when the original does; a removed one is forgotten.
+--   FINDER AND HAND-TYPED ENTRIES are held when they enter the queue (Claims.HELD), as /who and Chat Watch finds
+--            are. They are not dropped by somebody else's claim (Claims.COLD still says which rows are); the press
+--            refuses them instead, so the same applicant in three officers' queues is contacted once. A typed invite
+--            (forceInvite) is left alone.
+--   THE /WHO SPLIT. A recruiter pressing /who says so on the addon channel (kind "R", k = "s") at most once a
+--            minute; whoever has said so within Claims.SCAN_TTL is scanning. Each unit of the sweep (a class, or a
+--            class and a hand-set band) goes to one of the recruiters scanning by rendezvous hashing: everyone
+--            computes the same owner from the unit and the names alone, a recruiter joining or leaving moves only
+--            its own share, and a beat lost on the way can only make two recruiters scan the same unit for a while,
+--            never leave one that nobody scans while its owner is scanning. A recruiter gone or stopped has its units
+--            taken over within Claims.SCAN_TTL. Alone, a recruiter scans everything. A newcomer's first beat is
+--            answered at once by the others, so it learns the split within seconds.
+--
 -- WHAT IT CANNOT DO. Two recruiters pressing on the same person within the same half second, with every claim between
 -- them lost, both whisper: nothing on the addon channel arrives faster than it arrives. The hold is what makes that
 -- window small: the claims cross while the lead sits in the queue, before anyone presses.
@@ -47,6 +65,14 @@ Claims.TOPIC = "gk.contacts"
 --- The sources whose leads are held and dropped: the cold ones. A reply, an applicant and a welcome are answers to
 --- this recruiter, never a pitch somebody else could make.
 Claims.COLD = { who = true, chat = true }
+--- The sources held when they enter the queue (2026-12-09): the cold ones, and the guild-finder applicants and names
+--- typed in by hand that several recruiters may have at once. A typed invite (forceInvite) never is.
+Claims.HELD = { who = true, chat = true, guildfinder = true, manual = true }
+Claims.HOLD_TOPIC = "gk.holds"
+Claims.HOLD_HORIZON = 60 * 60    -- a removed hold is remembered this long by the courier (holds last 15 minutes)
+Claims.SCAN_BEAT = 60            -- a recruiter pressing /who says so at most this often
+Claims.SCAN_TTL = 150            -- and is counted as scanning this long after (a lost beat is forgiven)
+Claims.SCAN_ANSWER_GAP = 5       -- a newcomer's beat is answered at once, but not more often than this
 
 -- ---------------------------------------------------------------------------
 -- Who a person is
@@ -271,7 +297,8 @@ function Claims.New(o)
 		if #keys == 0 then return true end
 		local m = Mine(keys)
 		if m and m.kind == "c" then return true end
-		SetMine(keys, { kind = "h", ["until"] = o.clock() + Claims.HOLD_SECONDS })
+		SetMine(keys, { kind = "h", ["until"] = o.clock() + Claims.HOLD_SECONDS, u = o.now() + Claims.HOLD_SECONDS,
+			p = { name = person.name, realm = person.realm, guid = person.guid } })
 		b.stats.held = b.stats.held + 1
 		Say("h", person)
 		Repeat("h", person, keys)
@@ -344,9 +371,10 @@ function Claims.New(o)
 	--- A guildmate's claim (GK.Net "R"): { k = "h"|"c", p = { { n, r, g }, ... }, t = when (contacts) }.
 	function b.Receive(payload, sender)
 		local by = NameKey(sender)
-		if type(payload) ~= "table" or type(payload.p) ~= "table" or not by or by == me then return false end
+		if type(payload) ~= "table" or not by or by == me then return false end
 		local kind = payload.k
-		if kind ~= "h" and kind ~= "c" then return false end
+		if kind == "s" then return b.HeardScan(by, payload) end   -- a beat: no people in it
+		if type(payload.p) ~= "table" or (kind ~= "h" and kind ~= "c") then return false end
 		b.stats.heard = b.stats.heard + 1
 		local at = tonumber(payload.t) or o.now()
 		for i = 1, math.min(#payload.p, Claims.BATCH * 4) do
@@ -371,7 +399,8 @@ function Claims.New(o)
 							Reassert("h", person)            -- both hold them: the lower name keeps them
 						elseif not contacted then
 							if m then SetMine(keys, nil) end
-							local hold = { by = by, ["until"] = o.clock() + Claims.HOLD_SECONDS }
+							local hold = { by = by, ["until"] = o.clock() + Claims.HOLD_SECONDS,
+								pk = PrimaryKey(person.name, person.realm, person.guid) }
 							for _, k in ipairs(keys) do b.holds[k] = hold end
 							Lose(person, by, "h")
 						end
@@ -382,6 +411,101 @@ function Claims.New(o)
 		return true
 	end
 
+	-- -----------------------------------------------------------------------
+	-- Holds for latecomers (the courier topic gk.holds)
+	-- -----------------------------------------------------------------------
+
+	--- My own unexpired holds: { n, r, g, u = realm time it runs out } each.
+	function b.OwnHolds()
+		local list, done, clock = {}, {}, o.clock()
+		for _, m in pairs(b.mine) do
+			if m.kind == "h" and not done[m] and clock < m["until"] and m.p and type(m.u) == "number" then
+				done[m] = true
+				list[#list + 1] = { n = m.p.name, r = m.p.realm, g = m.p.guid, u = m.u }
+			end
+		end
+		return list
+	end
+
+	--- Writes in another recruiter's hold learned through the courier, to run out when theirs does (`u`, realm
+	--- time). Returns true when it now blocks the person here.
+	function b.LearnHold(by, person, u)
+		by = NameKey(by)
+		if not by or by == me or type(u) ~= "number" then return false end
+		local left = math.min(u - o.now(), Claims.HOLD_SECONDS)   -- a clock ahead of mine does not stretch it
+		if left <= 0 then return false end
+		local keys = Claims.Keys(person.name, person.realm, person.guid, o.bare)
+		if #keys == 0 then return false end
+		local m = Mine(keys)
+		if m and (m.kind == "c" or by >= me) then return false end   -- mine: a contact, or a hold the lower name keeps
+		if b.Blocked(person.name, person.realm, person.guid) == "contacted" then return false end
+		local untilClock = o.clock() + left
+		for _, k in ipairs(keys) do
+			local h = b.holds[k]
+			if h and h.by == by and h["until"] >= untilClock then return false end   -- known already
+		end
+		if m then SetMine(keys, nil) end
+		local hold = { by = by, ["until"] = untilClock, pk = PrimaryKey(person.name, person.realm, person.guid) }
+		for _, k in ipairs(keys) do b.holds[k] = hold end
+		Lose(person, by, "h")
+		return true
+	end
+
+	--- Takes back a hold the courier says its recruiter no longer has.
+	function b.ForgetHold(by, pk)
+		by = NameKey(by)
+		if not by or type(pk) ~= "string" then return end
+		for k, h in pairs(b.holds) do
+			if h.by == by and h.pk == pk then b.holds[k] = nil end
+		end
+	end
+
+	-- -----------------------------------------------------------------------
+	-- Who is scanning: the /who split
+	-- -----------------------------------------------------------------------
+	local scanners = {}          -- name key -> clock last heard
+	local lastBeat = -math.huge  -- when I last said I scan
+	local lastScan = -math.huge  -- when I last pressed /who
+
+	local function Beat()
+		lastBeat = o.clock()
+		local ok = o.send({ k = "s" }, "s", false)
+		if ok then b.stats.sent = b.stats.sent + 1 end
+		b.stats.beats = (b.stats.beats or 0) + 1
+	end
+
+	--- A /who press here: says so to the guild at most once a Claims.SCAN_BEAT.
+	function b.Scanning()
+		local clock = o.clock()
+		lastScan = clock
+		if clock - lastBeat >= Claims.SCAN_BEAT then Beat() end
+	end
+
+	--- Another recruiter's beat. A newcomer (not counted as scanning a moment ago) is answered at once when I scan,
+	--- so it learns the split in seconds rather than a minute.
+	function b.HeardScan(by, payload)
+		local clock = o.clock()
+		if payload.x then
+			scanners[by] = nil   -- stopped
+			return true
+		end
+		local was = scanners[by]
+		scanners[by] = clock
+		local fresh = not was or clock - was >= Claims.SCAN_TTL
+		if fresh and clock - lastScan < Claims.SCAN_TTL and clock - lastBeat >= Claims.SCAN_ANSWER_GAP then Beat() end
+		return true
+	end
+
+	--- The recruiters scanning now, sorted: everyone heard within Claims.SCAN_TTL, and me.
+	function b.Scanners()
+		local clock, names = o.clock(), { me }
+		for name, at in pairs(scanners) do
+			if name ~= me and clock - at < Claims.SCAN_TTL then names[#names + 1] = name end
+		end
+		table.sort(names)
+		return names
+	end
+
 	--- How many other recruiters' contacts are saved here.
 	function b.Count()
 		local n = 0
@@ -390,6 +514,84 @@ function Claims.New(o)
 	end
 
 	return b
+end
+
+-- ---------------------------------------------------------------------------
+-- The /who split: rendezvous hashing
+-- ---------------------------------------------------------------------------
+
+--- A number from a string, the same on every client (no bit library needed: everything stays below 2^53).
+local MOD = 2147483647
+local function Hash(s)
+	local h = 5381
+	for i = 1, #s do h = (h * 33 + s:byte(i)) % MOD end
+	for _ = 1, 3 do h = (h * 48271) % MOD end   -- a few rounds of a Lehmer step, so close strings land far apart
+	return h
+end
+Claims.Hash = Hash
+
+--- Who scans a unit: the recruiter whose weight for it is highest (ties to the lower name). Everyone computes it
+--- from the unit and the names alone.
+function Claims.Owner(unit, names)
+	local best, bestW
+	for _, name in ipairs(names) do
+		local w = Hash(unit .. "|" .. name)
+		if not best or w > bestW or (w == bestW and name < best) then best, bestW = name, w end
+	end
+	return best
+end
+
+--- The units `me` scans, as a set, out of `units` among the recruiters `names` (me among them).
+function Claims.MyUnits(units, names, me)
+	local out = {}
+	local alone = #names <= 1
+	for _, u in ipairs(units) do
+		if alone or Claims.Owner(u, names) == me then out[u] = true end
+	end
+	return out
+end
+
+--- The unit of the sweep a group belongs to: its class while the partition is adaptive (its ranges split and merge
+--- as the sweep goes, the class never changes), its class and band when the bands are set by hand.
+function Claims.Unit(group, adaptive)
+	if adaptive then return group.classToken or group.key end
+	return group.key
+end
+
+-- ---------------------------------------------------------------------------
+-- The courier topic gk.holds: each recruiter's own live holds, for whoever logs in later
+-- ---------------------------------------------------------------------------
+
+function Claims.HoldTopicSpec(board)
+	return {
+		id = Claims.HOLD_TOPIC, addon = "GuildKeeper", title = "SYNC_T_HOLDS", trust = "open",
+		horizon = Claims.HOLD_HORIZON,
+		available = function() return board() ~= nil end,
+		owner = function(key) return key:match("^([^|]+)|") end,
+		snapshot = function()
+			local out, b = {}, board()
+			if not b then return out end
+			for _, h in ipairs(b.OwnHolds()) do
+				local pk = PrimaryKey(h.n, h.r, h.g)
+				if pk then out[b.me .. "|" .. pk] = { n = h.n, r = h.r, g = h.g, u = h.u } end
+			end
+			return out
+		end,
+		since = function(_, v) return type(v) == "table" and tonumber(v.u) or nil end,
+		apply = function(key, v)
+			local by, pk = key:match("^([^|]+)|(.+)$")
+			local b = board()
+			if not by or not b then return false end
+			if by == b.me then return true end   -- my own, come back
+			if v == nil then
+				b.ForgetHold(by, pk)
+				return true
+			end
+			if type(v) ~= "table" or type(v.u) ~= "number" then return false end
+			b.LearnHold(by, { name = v.n, realm = v.r, guid = v.g }, v.u)
+			return true
+		end,
+	}
 end
 
 -- ---------------------------------------------------------------------------
@@ -512,12 +714,39 @@ function Claims.Contact(candidate, force)
 	return live.Contact(Person(candidate), force)
 end
 
+--- A /who press went out (UI/Controller.lua Scan): the guild hears this recruiter is scanning.
+function Claims.Scanning()
+	if live then live.Scanning() end
+end
+
+--- The groups this recruiter's sweep walks: its share among the recruiters scanning, or every group when it scans
+--- alone (or its share would be empty).
+function Claims.MyGroups(groups)
+	if not live or type(groups) ~= "table" or #groups == 0 then return groups end
+	local names = live.Scanners()
+	if #names <= 1 then return groups end
+	local adaptive = GK.Groups and GK.Groups.IsAdaptive and GK.Groups.IsAdaptive()
+	local units, seen = {}, {}
+	for _, g in ipairs(groups) do
+		local u = Claims.Unit(g, adaptive)
+		if not seen[u] then seen[u] = true; units[#units + 1] = u end
+	end
+	local mine = Claims.MyUnits(units, names, live.me)
+	local out = {}
+	for _, g in ipairs(groups) do
+		if mine[Claims.Unit(g, adaptive)] then out[#out + 1] = g end
+	end
+	if #out == 0 then return groups end
+	return out
+end
+
 --- What /gk diag says.
 function Claims.Status()
 	if not live then return { on = false } end
 	local s = {}
 	for k, v in pairs(live.stats) do s[k] = v end
 	s.on, s.coordinated, s.saved = true, netOn, live.Count()
+	s.scanners = #live.Scanners()
 	return s
 end
 
@@ -548,7 +777,10 @@ function Claims.NewLive()
 end
 
 function Claims:OnInit()
-	if GK.Sync and GK.Sync.Register then GK.Sync.Register(Claims.TopicSpec(Claims.Live, Own)) end
+	if GK.Sync and GK.Sync.Register then
+		GK.Sync.Register(Claims.TopicSpec(Claims.Live, Own))
+		GK.Sync.Register(Claims.HoldTopicSpec(Claims.Live))
+	end
 end
 
 function Claims:OnEnable()

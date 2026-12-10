@@ -265,6 +265,9 @@ function Controller.Scan()
 		GK.Scheduler.Rewind()
 		return false, reason
 	end
+	-- The guild hears this recruiter is scanning, so the /who sweep is split among those who are (2026-12-09,
+	-- Pipeline/Claims.lua).
+	if GK.Claims and GK.Claims.Scanning then GK.Claims.Scanning() end
 	return true
 end
 

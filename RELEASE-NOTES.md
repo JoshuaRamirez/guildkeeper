@@ -1,10 +1,7 @@
-## 0.7.0: a whisper asking not to be kicked adds the kick exception by itself
+## 0.8.0: recruiters online share the work: /who split between them, nobody contacted twice
 
 ### New features
 
-- **A whisper asking not to be kicked adds a kick exception by itself.** When someone whispers you (with a rank that can remove members and Kicker installed) that they will be away and asks not to be kicked, for example "on vacation, back on Dec 20, please don't kick me", they and any guild member they name by full name go on the kick exceptions until a week after the day they give, else for 14 days (30 if they say hospital or surgery). An exception already longer, or permanent, is left as it is. Chat says it once: "Kick exception from a whisper by Bob: Bob until 2026-12-28." A joke such as "Don't kick me! I brought hot dogs" does not count, and guild chat is never read for this. Switch it off in Options > AddOns > GuildKeeper > Roster, "Exempt on request".
-- **The kick exceptions say until when.** `/gk exceptions` and the Exceptions tab show the day each one ends, with the time left and the reason, including the lines in the exceptions file that have an end.
-
-### Bug fixes
-
-- **A kick macro loaded before someone became a kick exception still held their name.** After `/gk arm kick`, an exception added while the macro was loaded did not take that person out of it. Now the macro is written again without them and chat says so; in combat, where a macro can't be changed, chat says not to press it until combat ends, and it is rewritten then.
+- **Recruiters online split the /who search between them.** When two or three of you press /who at the same time, each one's search now covers different classes and level bands instead of all of you asking the same questions. Nobody has to set anything up: it changes by itself when someone starts or stops recruiting, and anyone recruiting alone still searches everything. If someone logs off or stops pressing /who, the others pick up their part within about two and a half minutes. In a simulated evening, two recruiters found about 22% more different players per hour than two searching the same bands, and three found about 36% more.
+- **Logging in mid-evening, you see who the others are about to whisper.** Until now, someone who logged in late knew who had already been whispered, but not who was sitting in another recruiter's queue. Now those 15-minute holds reach you too, and they still run out on time.
+- **Guild-finder applicants and names you type in are never contacted twice.** When an applicant or a hand-added name lands in several officers' queues, only one of you contacts them; the others are told someone else has them. A name you invite with /gk invite is still yours to invite.

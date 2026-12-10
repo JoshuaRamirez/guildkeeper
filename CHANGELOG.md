@@ -9,6 +9,22 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
 
 ## [Unreleased]
 
+### Added
+
+- **Recruiters coordinate with no overlap** (the guild lead, 2026-12-09: "yes: share holds with late joiners, hold finder
+  and manual entries, and split /who scans among online recruiters"; GuildKeeper 0.8.0, `Pipeline/Claims.lua`).
+  *Holds for latecomers:* each recruiter's unexpired holds go through the courier as the topic `gk.holds` (owned by the
+  holder, like `gk.contacts`; a removed one is remembered an hour), so someone logging in mid-evening learns them, and
+  a hold learned late runs out when the original does. *Finder and manual entries:* `Claims.HELD` adds `guildfinder`
+  and `manual` to the sources held when they enter the queue (a typed invite, `forceInvite`, never is); they are not
+  dropped by another's claim, the press refuses them as "claimed". *The /who split:* a /who press says so on the
+  addon channel (kind "R", `k = "s"`) at most once a minute (`Claims.SCAN_BEAT`); whoever said so within
+  `Claims.SCAN_TTL` (150 s) is scanning, and a newcomer's beat is answered at once. Each unit of the sweep (a class
+  while adaptive, a class and band when the bands are set by hand) goes to one recruiter by rendezvous hashing
+  (`Claims.Owner`), so everyone computes the same split, a join or leave moves only that recruiter's share, and a lost
+  beat can only cause overlap, never a gap. `Scheduler` walks `Claims.MyGroups(Groups.All())`. Suite
+  `Tests/contacts.lua` section 6 (21 new checks), with the gain in unique players found per hour.
+
 ### Fixed
 
 - **"script ran too long" from the courier's scan, and no sync work in combat or PvP** (the guild lead, 2026-12-08

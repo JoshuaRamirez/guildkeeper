@@ -229,8 +229,10 @@ local function Admit(candidate, defer)
 	index[key] = candidate
 	if not defer then Sort() end
 	-- A cold lead is claimed the moment it is queued (2026-12-06, Pipeline/Claims.lua): every other recruiter's copy
-	-- drops them, so the claims cross while the row waits for a press, not after two whispers.
-	if GK.Claims and GK.Claims.COLD[candidate.source] and not candidate.forceInvite then GK.Claims.Hold(candidate) end
+	-- drops them, so the claims cross while the row waits for a press, not after two whispers. Guild-finder applicants
+	-- and names typed in by hand are held too (2026-12-09, Claims.HELD): several officers may have the same one, and
+	-- the others' press then refuses them. A typed invite never is.
+	if GK.Claims and GK.Claims.HELD[candidate.source] and not candidate.forceInvite then GK.Claims.Hold(candidate) end
 
 	return candidate, nil, true
 end
