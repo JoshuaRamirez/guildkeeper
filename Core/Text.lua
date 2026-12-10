@@ -46,7 +46,8 @@ local TOKENS = {
 		if c.numberText then return c.numberText end
 		local census = GK.Census
 		if not census then return nil end
-		local n = c.joinNumber or (census.JoinNumber and census.JoinNumber(c.fullName or c.name))
+		-- F3: the guild master's number, the same on every computer (Census.GuildNumber)
+		local n = c.joinNumber or (census.GuildNumber and census.GuildNumber(c.fullName or c.name))
 		if not n and census.JoinNumberHealth then
 			local health = census.JoinNumberHealth()
 			n = health and health.nextNumber or nil

@@ -64,6 +64,7 @@ function SyncLog.OurProtocol(letter)
 	if not k then return nil end
 	if k.sync == "courier" then return GK.Courier and GK.Courier.PROTOCOL end
 	if k.sync == "exceptions" or k.sync == "departures" then return GK.ExceptionSync and GK.ExceptionSync.PROTOCOL end
+	if k.sync == "welcome" or k.sync == "contacts" then return GK.Net and GK.Net.TAG_PROTOCOL end
 	return nil
 end
 

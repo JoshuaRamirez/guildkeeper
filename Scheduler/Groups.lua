@@ -316,6 +316,72 @@ function Groups.ManualBands(includeOff)
 	return copy
 end
 
+-- ---------------------------------------------------------------------------
+-- The standard bands (2026-12-09)
+-- ---------------------------------------------------------------------------
+-- The guild lead, 9 Dec 2026 23:20: "level bands shouldn't push but a standard default should exist. everything
+-- should be plug and play." The bands are each player's own: no push sends or applies them (Core/SyncCatalog.lua,
+-- Sync.LOCAL_SCAN). A fresh install, and anyone who never made a band list, gets the standard set: his own layout
+-- that night, one band per level from 1 to the level cap, every band switched on, "Use level bands" ticked.
+
+--- The standard bands: one per level from 1 to the level cap, all on.
+function Groups.StandardBands()
+	return Groups.PatternBands(1, Groups.MaxLevel(), 1) or {}
+end
+
+local function SameBands(a, b)
+	if type(a) ~= "table" or type(b) ~= "table" or #a ~= #b then return false end
+	for i = 1, #a do
+		if type(a[i]) ~= "table" or type(b[i]) ~= "table" or a[i].low ~= b[i].low or a[i].high ~= b[i].high
+			or (a[i].off and true or false) ~= (b[i].off and true or false) then
+			return false
+		end
+	end
+	return true
+end
+
+--- Whether `bands` is the list a recruiter-setup push from someone else put here: a push this file took
+--- (the courier's appliedFrom) whose record carries exactly these bands. Such a list is not the player's own.
+local function PushedHere(db, bands)
+	local guilds = type(db.courier) == "table" and type(db.courier.guilds) == "table" and db.courier.guilds or {}
+	for _, g in pairs(guilds) do
+		local from = type(g) == "table" and type(g.appliedFrom) == "table" and g.appliedFrom["gk.setup.recruiter"]
+		local rep = type(g) == "table" and type(g.topics) == "table" and type(g.topics.settings) == "table"
+			and g.topics.settings.rep
+		if type(from) == "string" and type(rep) == "table" then
+			for key, rec in pairs(rep) do
+				if type(key) == "string" and key:find("^gk%.setup%.recruiter@") and type(rec) == "table"
+					and rec.o == from and type(rec.v) == "table" then
+					for _, setup in pairs(rec.v) do
+						local scan = type(setup) == "table" and setup.scan
+						if type(scan) == "table" and SameBands(scan.manualBands, bands) then return true end
+					end
+				end
+			end
+		end
+	end
+	return false
+end
+
+--- Gives this file the standard bands once, unless the player has a band list of their own (kept exactly, with
+--- their Use level bands box and pattern). Returns true when the standard bands were put in.
+function Groups.SettleBands()
+	local db = GK.db
+	local scan = db and type(db.scan) == "table" and db.scan
+	if not scan or scan.bandsSettled == true then return false end
+	scan.bandsSettled = true
+	local bands = scan.manualBands
+	if type(bands) == "table" and #bands > 0 and not PushedHere(db, bands) then return false end
+	scan.manualBands = Groups.StandardBands()
+	scan.bandMode = "manual"
+	scan.bandPattern = { from = 1, to = 0, every = 1 }
+	return true
+end
+
+function Groups:OnInit()
+	Groups.SettleBands()
+end
+
 --- Whether any band is stored at all, on or off. Distinguishes "every band is
 --- switched off" (search nothing) from "no list yet" (search everything): the
 --- two look the same through ManualBands(), and confusing them would make

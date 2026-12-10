@@ -137,6 +137,39 @@ function Sync.SetupWithoutGmOnly(_, value)
 	return out, gone
 end
 
+-- ---------------------------------------------------------------------------
+-- The level bands are each player's own (2026-12-09)
+-- ---------------------------------------------------------------------------
+-- The guild lead, 9 Dec 2026 23:20: "level bands shouldn't push but a standard default should exist. everything
+-- should be plug and play." No push sends them and none applies them: the "Use level bands" box, the band list and
+-- the pattern Make bands remembers. A GuildKeeper before 0.10.3 still sends them (in the Searching push and in the
+-- recruiter setup); they are ignored here, taken all the same so the push is not tried again, and the sync log says
+-- so ("bands-local"). A fresh install has the standard bands instead (Scheduler/Groups.lua, Groups.SettleBands).
+-- A setup string pasted by hand still carries them: that is one helper being handed one person's setup.
+
+--- The scan keys that never travel by push.
+Sync.LOCAL_SCAN = { "bandMode", "manualBands", "bandPattern" }
+local LOCAL_PATH = {}
+for _, k in ipairs(Sync.LOCAL_SCAN) do LOCAL_PATH["scan." .. k] = true end
+
+--- The sync log's line for level bands a push carried and this GuildKeeper ignored.
+local function LogLocalOnly(from)
+	local log = GK.SyncLog and GK.SyncLog.live
+	if log and log.on then
+		log.Add("dropped", from, GK.Courier and GK.Courier.KINDS and GK.Courier.KINDS.DELTA, "settings", "bands-local")
+	end
+end
+
+--- A setup's `scan` without the level bands; true as well when it carried any.
+local function WithoutBands(scan)
+	if type(scan) ~= "table" then return scan, false end
+	local out, had = {}, false
+	for k, v in pairs(scan) do
+		if LOCAL_PATH["scan." .. tostring(k)] then had = true else out[k] = v end
+	end
+	return out, had
+end
+
 --- A settings feature over a list of Config paths.
 function Sync.ConfigFeature(id, title, group, paths, available)
 	local gmOnly = false
@@ -153,9 +186,21 @@ function Sync.ConfigFeature(id, title, group, paths, available)
 			end
 			return out
 		end,
-		apply = function(path, value)
+		apply = function(path, value, from)
+			-- an older pusher's level bands: ignored, and taken so it is not tried again
+			if LOCAL_PATH[path] then
+				LogLocalOnly(from)
+				return true
+			end
 			for _, p in ipairs(paths) do
 				if p == path then return (GK.Config.Set(path, value)) end
+			end
+			return false
+		end,
+		-- F7: a withdrawn push taken before own values were kept puts the setting back to its shipped default
+		restore = function(path)
+			for _, p in ipairs(paths) do
+				if p == path then return (GK.Config.Reset(path)) end
 			end
 			return false
 		end,
@@ -172,7 +217,8 @@ Sync.CORE_FEATURES = {
 	{ "gk.recruiting", "SYNC_F_RECRUITING", "recruiting", Prefixed("pipeline.", { "whisperEnabled", "inviteEnabled",
 		"inviteOnReply", "yesInviteNext", "inviteWaitJoin", "inviteWaitSeconds", "templateRotation", "infoMessage",
 		"flyerMessage" }) },
-	{ "gk.scan", "SYNC_F_SCAN", "recruiting", Prefixed("scan.", { "minLevel", "maxLevel", "unguildedOnly", "bandMode",
+	-- no "bandMode": the level bands are each player's own (Sync.LOCAL_SCAN)
+	{ "gk.scan", "SYNC_F_SCAN", "recruiting", Prefixed("scan.", { "minLevel", "maxLevel", "unguildedOnly",
 		"order", "splitFullLevels", "resultCap", "mergeHeadroom" }) },
 	{ "gk.recontact", "SYNC_F_RECONTACT", "recruiting", Prefixed("ledger.", { "recontactDays", "recontactEnabled",
 		"presenceAware" }) },
@@ -204,7 +250,10 @@ local function Settings(data)
 	local out = {}
 	for k, v in pairs(data) do out[k] = v end
 	for _, k in ipairs(Sync.SETUP_PRIVATE) do out[k] = nil end
-	return out
+	-- the level bands never go by push (Sync.LOCAL_SCAN); `had` says an older pusher's carried some
+	local had
+	out.scan, had = WithoutBands(out.scan)
+	return out, had
 end
 
 --- The name a role's setup is pushed under: "setup" (the recruiter's and the welcomer's), or a name a GuildKeeper of
@@ -226,17 +275,31 @@ local function RoleFeature(role)
 		samePin = leaf ~= "setup" and { setup = true, [leaf] = true } or nil,
 		-- the roster, kicker and promoter setups carry the roster settings, roster.trustRank among them
 		gmOnly = Sync.SetupWithoutGmOnly, gmOnlyNote = Sync.SETUP_LEAF[role.key] ~= nil or nil,
-		collect = function() return { [leaf] = Settings(role.collect(GK.db)) } end,
-		apply = function(path, value)
+		collect = function() return { [leaf] = (Settings(role.collect(GK.db))) } end,
+		apply = function(path, value, from)
 			if (path ~= "setup" and path ~= leaf) or type(value) ~= "table" then return false end
+			-- F6 (the sync wiring diagram, 9 Dec 2026): a pushed setup passes the same history check as a pasted
+			-- one (Share.MayTakeSetup), so a push cannot replace the settings of a GuildKeeper with years of its own
+			-- contacts. A refusal is an answer: the push stays taken and is not tried again; the Sync log says why.
+			local may = GK.Share.MayTakeSetup(GK.db)
+			if not may then
+				local log = GK.SyncLog and GK.SyncLog.live
+				if log and log.on then log.Add("refused", nil, "E", "settings", "setup-history", "gk.setup." .. role.key) end
+				return false
+			end
 			-- a raise goes on to the courier, which then does not mark the push taken (tried again next time).
-			-- The lists are dropped here too: a 3.2.0 pusher's record still carries them.
-			role.apply(GK.db, Settings(value))
+			-- The lists are dropped here too: a 3.2.0 pusher's record still carries them; and the level bands, which
+			-- a pusher before 0.10.3 still sends.
+			local settings, hadBands = Settings(value)
+			if hadBands then LogLocalOnly(from) end
+			role.apply(GK.db, settings)
 			GK.Bus.Changed()
 			return true
 		end,
 	}
 end
+
+Sync.RoleFeature = RoleFeature   -- the suite builds one over a probe role (Tests/wiring-faults.lua, F6)
 
 -- ---------------------------------------------------------------------------
 -- GuildKeeper's own datasets
@@ -333,6 +396,44 @@ function Sync.CensusTopic(guildKey)
 end
 
 Sync.CENSUS = Sync.CensusTopic()
+
+--- F3: the guild master's member numbers (Census.GuildNumber), one record per member, { n = number }. Written by the
+--- guild master only: his copy's snapshot is his own numbers, and a record is taken only from rank 0. Every other copy's
+--- snapshot is the numbers it took, so it passes them on unchanged and never writes one of its own.
+--- `guildKey` as CensusTopic's; `myRank` (optional) fn() -> this character's rank index (the tests' players).
+function Sync.NumbersTopic(guildKey, myRank)
+	local function Key() return guildKey and guildKey() or nil end
+	local function AmGuildMaster()
+		if myRank then return myRank() == 0 end
+		local me = GK.Net.Member(GK.Share.Me())
+		return me ~= nil and tonumber(me.rankIndex) == 0
+	end
+	return {
+		id = "gk.numbers", addon = "GuildKeeper", title = "SYNC_T_NUMBERS", trust = "trusted",
+		available = function()
+			return GK.Census ~= nil and (guildKey and GK.Ledger.Bucket(Key()) or Bucket()) ~= nil
+		end,
+		snapshot = function()
+			local out = {}
+			local gm = AmGuildMaster()
+			if gm then GK.Census.NumberJoins(Key()) end
+			for name, r in pairs(GK.Census.Members(Key()) or {}) do
+				if type(r) == "table" then
+					local n = gm and r.joinNumber or r.guildNumber
+					if type(n) == "number" then out[name] = { n = n } end
+				end
+			end
+			return out
+		end,
+		apply = function(name, v, meta)
+			-- only the guild master's (rank 0 when written); a removal is refused, as the census's
+			if type(v) ~= "table" or type(meta) ~= "table" or tonumber(meta.rank) ~= 0 then return false end
+			return GK.Census.NoteGuildNumber(name, tonumber(v.n), Key())
+		end,
+	}
+end
+
+Sync.NUMBERS = Sync.NumbersTopic()
 
 --- The kick list's marks: officers only, and private (a mark's reason is the guild lead's).
 Sync.MARKS = {
@@ -506,7 +607,8 @@ local function LogHeld(reason, payload, sender)
 		type(payload) == "table" and payload.tp or nil, reason, nil, nil, cur.ver)
 end
 
-local function Holding(fn)
+--- `owner` names who the held messages are for (nil for the courier): stopping the courier leaves the others'.
+local function Holding(fn, owner)
 	return function(...)
 		if not Sync.Busy() then return fn(...) end
 		if #held >= Sync.HELD_MAX then
@@ -516,7 +618,8 @@ local function Holding(fn)
 		LogHeld("busy-in", ...)
 		local log = GK.SyncLog and GK.SyncLog.live
 		-- the message's context, put back when it is taken: its drops then name it, not the last one heard
-		held[#held + 1] = { fn = fn, n = select("#", ...), args = { ... }, ctx = log and log.on and log.Context() or nil }
+		held[#held + 1] = { fn = fn, n = select("#", ...), args = { ... }, ctx = log and log.on and log.Context() or nil,
+			owner = owner }
 		Runner().Add(function()
 			while #held > 0 do
 				local m = table.remove(held, 1)
@@ -658,7 +761,10 @@ end
 
 function Sync.Stop()
 	generation = generation + 1
-	held = {}   -- messages for the courier that is stopping
+	-- messages for the courier that is stopping; those held for the kick exception and removal syncs stay (F4)
+	local keep = {}
+	for _, m in ipairs(held) do if m.owner then keep[#keep + 1] = m end end
+	held = keep
 	if onChanged then GK.Bus.Unsubscribe("changed", onChanged) end
 	onChanged = nil
 	if live then
@@ -680,6 +786,7 @@ function Live:OnInit()
 	GK.On("PLAYER_ENTERING_WORLD", Wake)
 	Sync.Register(Sync.WATCH)
 	Sync.Register(Sync.CENSUS)
+	Sync.Register(Sync.NUMBERS)
 	Sync.Register(Sync.MARKS)
 	for _, row in ipairs(Sync.CORE_FEATURES) do Sync.RegisterSettings(Sync.ConfigFeature(row[1], row[2], row[3], row[4])) end
 end

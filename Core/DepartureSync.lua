@@ -84,10 +84,15 @@ function DepartureSync:OnEnable()
 		clock = Clock,
 		stats = GK.Net.Live().stats,
 		Drop = GK.Net.Live().Drop,
-		Send = function(...) return GK.Net.Send(...) end,
+		-- F4 (the sync wiring diagram, 9 Dec 2026): held in combat, a battleground or an arena like the courier. What
+		-- it sends goes at HELLO priority, which the transport holds while busy (Net.Hold); what it hears is held and
+		-- taken after (Sync.Holding). Before, both ran on in combat at NOW priority.
+		Send = function(kind, payload, channel, target, priority)
+			return GK.Net.Send(kind, payload, channel, target, priority or GK.Net.PRIORITY.HELLO)
+		end,
 		Subscribe = function(kind, fn)
 			subscribed[#subscribed + 1] = kind
-			return GK.Net.Subscribe(kind, fn)
+			return GK.Net.Subscribe(kind, GK.Sync.Holding(fn, "departures"))
 		end,
 	}
 	live = DepartureSync.New({

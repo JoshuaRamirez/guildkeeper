@@ -1318,6 +1318,13 @@ function Courier.New(o)
 	end
 	local function WithoutGmOnly(f, leaves) return (WithoutGmOnlyNamed(f, leaves)) end
 
+	--- What a push applies here, without counting or logging what it leaves out (F7's bookkeeping).
+	local function TakenPartQuiet(f, win)
+		local m = o.member(win.o)
+		if m and tonumber(m.rankIndex) == 0 then return win.v end
+		return WithoutGmOnly(f, win.v)
+	end
+
 	--- What a push applies here: all of it from the guild master; from anyone else, without what only the guild
 	--- master sets, each setting dropped counted and written in the Sync log with the pusher's name.
 	local function TakenPart(f, win)
@@ -1469,25 +1476,113 @@ function Courier.New(o)
 		return best, best and "ok" or why
 	end
 
+	--- F7 (the sync wiring diagram, 9 Dec 2026): a withdrawn push used to leave its values on every taker. Now each
+	--- setting a push sets is remembered with the value it had here before (state.own[feature][path] = { v = mine }, or
+	--- { d = true } for "the shipped default") and the value the push gave it (`t`). When the push this taker took is
+	--- withdrawn (a removal) or its pusher no longer ranks above it, and no other push wins, each setting that still
+	--- holds the pushed value goes back to its own value or the default (f.restore); one changed here since is kept.
+	local function Same(a, b)
+		if a == b then return true end
+		if type(a) ~= "table" or type(b) ~= "table" then return false end
+		return GK.Share.Encode(a) == GK.Share.Encode(b)
+	end
+
+	local function KeepOwn(f, leaves)
+		state.own = state.own or {}
+		local own = state.own[f.id]
+		-- a push taken before own values were kept (an older GuildKeeper): what is here now is that push's, not mine
+		local untracked = own == nil and state.applied[f.id] ~= nil
+		if not own then own = {}; state.own[f.id] = own end
+		local mine = untracked and false or nil
+		for path, value in pairs(leaves) do
+			if not PinnedPath(f, path) then
+				if own[path] == nil then
+					if mine == nil then
+						local ok, got = pcall(f.collect)
+						mine = ok and type(got) == "table" and got or false
+					end
+					if mine and mine[path] ~= nil then own[path] = { v = Copy(mine[path]) } else own[path] = { d = true } end
+				end
+				own[path].t = Copy(value)
+			end
+		end
+	end
+
+	--- A push taken by an older GuildKeeper and still winning: remembered as taken over the defaults, so withdrawing
+	--- it later puts back what it changed (and leaves what was changed here since).
+	local function AdoptUntracked(f, win)
+		if state.own and state.own[f.id] then return end
+		KeepOwn(f, TakenPartQuiet(f, win))
+	end
+
+	--- Whether the push this feature took is gone: its record withdrawn, or its pusher known and no longer above me.
+	--- Unknown (a roster not read yet, a replica without the record) is not gone: nothing is undone on a guess.
+	local function TakenGone(fid)
+		local from = state.appliedFrom and state.appliedFrom[fid]
+		if type(state.applied[fid]) ~= "string" or not from then return false end
+		local st = Topic("settings")
+		local rec = st and st.rep[fid .. "@" .. tostring(GK.Net.NameKey(from))]
+		if not rec then return false end
+		if rec.d then return true end
+		local m, me = o.member(rec.o), o.member(o.me)
+		local rank, mine = m and tonumber(m.rankIndex), me and tonumber(me.rankIndex)
+		return rank ~= nil and mine ~= nil and rank >= mine
+	end
+
+	--- Undoes a withdrawn push: each setting it set that still holds the pushed value goes back to this taker's own
+	--- value, or the default.
+	local function Revert(f)
+		local own = state.own and state.own[f.id] or {}
+		local back = 0
+		local okNow, now = pcall(f.collect)
+		now = okNow and type(now) == "table" and now or {}
+		for path, e in pairs(own) do
+			if type(e) == "table" and not PinnedPath(f, path) and (e.t == nil or Same(now[path], e.t)) then
+				local ok, took = false, nil
+				if e.d then
+					if type(f.restore) == "function" then ok, took = pcall(f.restore, path) end
+				else
+					ok, took = pcall(f.apply, path, Copy(e.v))
+				end
+				if ok and took ~= false then back = back + 1 end
+			end
+		end
+		local from = state.appliedFrom and state.appliedFrom[f.id]
+		state.applied[f.id] = nil
+		if state.appliedFrom then state.appliedFrom[f.id] = nil end
+		if state.own then state.own[f.id] = nil end
+		stats.reverted = (stats.reverted or 0) + 1
+		local log = c.ep.log
+		if log and log.on then log.Add("received", from, Courier.KINDS.DELTA, "settings", "withdrawn", f.id, back) end
+		return back
+	end
+	c.Revert = Revert
+
 	--- Applies every feature's winning push whose Take box is on and that changed since it was last applied.
 	local function Resolve()
 		local started = ms()
 		local applied = 0
 		for _, f in ipairs(o.catalog.Features()) do
 			local win, why = c.Winner(f.id)
-			if win and not c.TakeOn(f.id) then
+			if win and state.applied[f.id] == win.h then AdoptUntracked(f, win) end
+			if not win and TakenGone(f.id) then
+				Revert(f)
+				applied = applied + 1
+			elseif win and not c.TakeOn(f.id) then
 				stats.settingsBox = stats.settingsBox + 1
 			elseif win and state.applied[f.id] ~= win.h
 				and (c.raised[f.id .. "#" .. win.h] or 0) < Courier.SETTINGS_TRIES then
 				-- marked taken BEFORE its apply runs: an apply that announces its change (a setup's, on the bus)
 				-- has the pushes judged again, and that must find this one done, not take it again
 				local before = state.applied[f.id]
+				local part = TakenPart(f, win)
+				KeepOwn(f, part)
 				state.applied[f.id] = win.h
 				local raised = false
-				for path, value in pairs(TakenPart(f, win)) do
+				for path, value in pairs(part) do
 					if PinnedPath(f, path) then
 						stats.pinsKept = stats.pinsKept + 1
-					elseif not pcall(f.apply, path, Copy(value)) then
+					elseif not pcall(f.apply, path, Copy(value), win.o) then   -- who pushed it: the sync log names them
 						raised = true
 					end
 				end

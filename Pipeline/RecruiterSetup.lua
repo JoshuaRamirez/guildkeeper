@@ -10,6 +10,8 @@ select(2, ...).Loaded[#select(2, ...).Loaded + 1] = "Pipeline/RecruiterSetup.lua
 -- level range, unguilded only, the level bands, the search order, the chat keywords) and who may be
 -- whispered again (the recontact rules). With the watch list the core adds, a helper recruits the way
 -- he does. It carries no counts, no learned search state and nobody he has contacted.
+-- The level bands go in a setup STRING only: a push drops them (2026-12-09, Core/SyncCatalog.lua Sync.LOCAL_SCAN),
+-- since each player's bands are their own and a fresh install has the standard ones (Groups.SettleBands).
 
 local _, GK = ...
 local L = GK.L

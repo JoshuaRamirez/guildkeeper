@@ -472,6 +472,70 @@ function Census.JoinNumber(name, guildKey)
 	return (record and ValidJoinNumber(record.joinNumber)) and record.joinNumber or nil
 end
 
+-- ---------------------------------------------------------------------------
+-- The guild's number: the guild master's, the same on every computer (F3)
+-- ---------------------------------------------------------------------------
+-- F3 (the sync wiring diagram, 9 Dec 2026): each GuildKeeper numbered the joins it saw itself, from its own first
+-- sweep, so two greeters could announce different numbers for the same newcomer. Chosen: the guild master's numbers
+-- are the guild's. Rather than a rule every client works out from synced data, because the order the numbers follow is
+-- what the guild master's census saw (and task:guildkeeper-roster-member-number refines from his own chat and welcomes),
+-- and those clues are on his computer only. The guild master's GuildKeeper shares its numbers (the courier topic
+-- gk.numbers, written only by rank 0); every other copy keeps the one it took as `guildNumber`. For someone the guild
+-- master has not numbered yet (he is offline, or his census has not swept them), the number is worked out from synced
+-- data alone, the same way everywhere: the highest number he gave, plus this member's place by name among those who
+-- joined after that member and have no number of his yet. With no number of his known at all, this copy's own.
+
+--- A join's time for ordering: the join date, else when the census first saw them.
+local function JoinTime(r)
+	return PositiveTime(r.joinedAt) or PositiveTime(r.firstSeen) or 0
+end
+
+--- Whether this character is the guild master (rank 0 on the roster read here).
+function Census.AmGuildMaster()
+	local Net = GK.Net
+	local me = Net and Net.Member and Net.Member(GK.Share and GK.Share.Me and GK.Share.Me() or GK.API.UnitName("player"))
+	return me ~= nil and tonumber(me.rankIndex) == 0
+end
+
+--- The number the guild gives this member (the guild master's), or nil. `amGuildMaster` true on his own copy (nil:
+--- read from the roster).
+function Census.GuildNumber(name, guildKey, amGuildMaster)
+	if not name then return nil end
+	if amGuildMaster == nil then amGuildMaster = Census.AmGuildMaster() end
+	local record = Census.Get(name, guildKey) or Census.Find(name, guildKey)
+	if not record then return nil end
+	if amGuildMaster then return ValidJoinNumber(record.joinNumber) and record.joinNumber or nil end
+	if ValidJoinNumber(record.guildNumber) then return record.guildNumber end
+	local members = Census.Members(guildKey) or {}
+	local base, baseAt = 0, nil
+	for _, r in pairs(members) do
+		if type(r) == "table" and ValidJoinNumber(r.guildNumber) and r.guildNumber > base then
+			base, baseAt = r.guildNumber, JoinTime(r)
+		end
+	end
+	if base == 0 then return ValidJoinNumber(record.joinNumber) and record.joinNumber or nil end
+	local after = {}
+	for _, r in pairs(members) do
+		if type(r) == "table" and not ValidJoinNumber(r.guildNumber) and JoinTime(r) > baseAt then after[#after + 1] = r end
+	end
+	-- by name, not by join time: each computer saw the join at its own moment (seconds apart), so only the names are
+	-- the same everywhere. The guild master's own number replaces this once his census has them.
+	table.sort(after, function(a, b) return (a.fullName or "") < (b.fullName or "") end)
+	for i = 1, #after do
+		if after[i] == record then return base + i end
+	end
+	return nil   -- joined before his last number and never numbered by him: no number rather than a different one
+end
+
+--- Takes the guild master's number for a member. False when it is not one (the courier then keeps it unapplied).
+function Census.NoteGuildNumber(name, n, guildKey)
+	if not ValidJoinNumber(n) then return false end
+	local record = Census.Get(name, guildKey)
+	if not record then return false end
+	record.guildNumber = n
+	return true
+end
+
 --- The number the next person to join will get.
 function Census.NextJoinNumber(guildKey)
 	local count = Census.NumberJoins(guildKey)

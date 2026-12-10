@@ -59,18 +59,30 @@ function Diagnostics.Timing(op)
 	return timings[op]
 end
 
---- The sync's lines for /gk diag: counters, drops by reason, peers, records. Nil when the sync is not running.
+--- The sync's lines for /gk diag: counters, drops by reason, peers, records. Nil when neither the transport nor the
+--- kick exception sync is running.
+---
+--- F10 (the sync wiring diagram, 9 Dec 2026): the transport's lines (traffic, drops by reason, peers) are read from
+--- the transport itself (Net.Stats). They came only through the kick exception sync's status, so with the roster part
+--- off /gk diag showed no transport drops at all, whatever the courier, the claims or the greeters lost.
 function Diagnostics.SyncLines()
 	local status = GK.ExceptionSync and GK.ExceptionSync.Status and GK.ExceptionSync.Status()
-	if not status then return nil end
+	local net, queued = nil, 0
+	if GK.Net and GK.Net.Stats then net, queued = GK.Net.Stats() end
+	if not status and not net then return nil end
 	local lines = {}
-	local net, sync = status.net, status.sync
-	lines[#lines + 1] = format(L["DIAG_SYNC"], status.records, status.live, status.hash or "-",
-		status.myRank, status.trustRank, status.listening and L["DIAG_ON"] or L["DIAG_OFF"])
+	local sync = status and status.sync
+	net = net or status.net
+	if status then
+		lines[#lines + 1] = format(L["DIAG_SYNC"], status.records, status.live, status.hash or "-",
+			status.myRank, status.trustRank, status.listening and L["DIAG_ON"] or L["DIAG_OFF"])
+	end
 	lines[#lines + 1] = format(L["DIAG_SYNC_TRAFFIC"], net.sent, net.sentChunks, net.chunked, net.received,
-		net.receivedChunks, net.reassembled, status.queued, net.queuePeak)
-	lines[#lines + 1] = format(L["DIAG_SYNC_ROUNDS"], sync.hellosSent, sync.hellosHeard, sync.rounds, sync.merged,
-		sync.older, sync.lastRoundMs, sync.slowestRoundMs)
+		net.receivedChunks, net.reassembled, queued or 0, net.queuePeak)
+	if sync then
+		lines[#lines + 1] = format(L["DIAG_SYNC_ROUNDS"], sync.hellosSent, sync.hellosHeard, sync.rounds, sync.merged,
+			sync.older, sync.lastRoundMs, sync.slowestRoundMs)
+	end
 	local drops = {}
 	for _, reason in ipairs(GK.Net.DROP_REASONS) do
 		local n = net.dropped[reason] or 0
@@ -78,7 +90,7 @@ function Diagnostics.SyncLines()
 	end
 	lines[#lines + 1] = format(L["DIAG_SYNC_DROPS"], #drops > 0 and table.concat(drops, ", ") or "-")
 	local peers = {}
-	for _, p in pairs(net.peers) do peers[#peers + 1] = p end
+	for _, p in pairs(net.peers or {}) do peers[#peers + 1] = p end
 	table.sort(peers, function(a, b) return (a.lastSeen or 0) > (b.lastSeen or 0) end)
 	local now = GK.API.GetTime() or 0
 	for i = 1, math.min(8, #peers) do

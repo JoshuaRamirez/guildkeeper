@@ -829,7 +829,8 @@ function Claims.NewLive()
 		me = GK.Share.Me(),
 		send = function(payload, kind, again)
 			if not netOn then return false end
-			local ok, sent = pcall(GK.Net.Send, Claims.KIND, payload, "GUILD", nil, Claims.Priority(kind, again))
+			-- F8: tagged with the guild and the tag protocol (Net.Tag), checked on arrival (Net.TagGate)
+			local ok, sent = pcall(GK.Net.Send, Claims.KIND, GK.Net.Tag(payload), "GUILD", nil, Claims.Priority(kind, again))
 			return ok and sent ~= false
 		end,
 		clock = function() return GK.API.GetTime() or 0 end,
@@ -854,8 +855,8 @@ function Claims:OnEnable()
 	live = Claims.NewLive()
 	live.onLearned = function(person) DropQueued(person) end
 	if not netOn and GK.Net and GK.Net.Subscribe then
-		netOn = GK.Net.Subscribe(Claims.KIND, function(payload, sender) return live and live.Receive(payload, sender) end)
-			== true
+		netOn = GK.Net.Subscribe(Claims.KIND,
+			GK.Net.TagGate(function(payload, sender) return live and live.Receive(payload, sender) end)) == true
 	end
 end
 

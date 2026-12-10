@@ -68,7 +68,9 @@ Net.DROP_REASONS = { "non-guild", "wrong-guild", "untrusted-rank", "bad-checksum
 	-- an untrusted peer's summary inside the sync's gap (Core/ExceptionSync.lua, 2026-12-04)
 	"too-often",
 	-- a guildmate's GuildKeeper speaks another sync protocol: one of the two needs an update (2026-12-09, Core/SyncLog.lua)
-	"protocol" }
+	"protocol",
+	-- a recruiter's or greeter's message without its guild and protocol tag from a GuildKeeper that tags them (F8)
+	"untagged" }
 
 -- ---------------------------------------------------------------------------
 -- Names
@@ -469,6 +471,58 @@ end
 function Net.Member(sender)
 	local key = Net.NameKey(sender)
 	return key and Net.RosterIndex()[key] or nil
+end
+
+-- ---------------------------------------------------------------------------
+-- The guild and protocol tag on the recruiters' and greeters' messages (F8)
+-- ---------------------------------------------------------------------------
+-- F8 (the sync wiring diagram, 9 Dec 2026): the recruiters' claims (kind "R") and the greeters' (kind "W") carried no
+-- guild and no protocol, so the wrong-guild and protocol drops the courier makes never applied to them. Now each
+-- carries `gu` (the guild key) and `pv` (Net.TAG_PROTOCOL); the courier's own `g` and `v` are not used because a
+-- greeter's claim already has a `g` (its guild-line delay). A tagged message from another guild or protocol is
+-- dropped. An untagged one comes from a GuildKeeper before this one: taken for one version (Net.ACCEPT_UNTAGGED), each
+-- written in the Sync log, unless that guildmate's GuildKeeper has tagged its messages before (then it is dropped:
+-- a new client does not send untagged ones).
+Net.TAG_PROTOCOL = 1
+Net.ACCEPT_UNTAGGED = true   -- one version of compatibility with untagged R and W (set false in the next release)
+
+local tagged = {}   -- name key -> true: a guildmate whose GuildKeeper tags its R and W messages
+
+--- Tags a recruiter's or greeter's payload with this guild and the tag protocol; returns it.
+function Net.Tag(payload)
+	if type(payload) ~= "table" then return payload end
+	payload.gu = GK.Ledger and GK.Ledger.GuildKey and GK.Ledger.GuildKey() or nil
+	payload.pv = Net.TAG_PROTOCOL
+	return payload
+end
+
+--- Forgets which guildmates tag (the suite's fresh start).
+function Net.ResetTagged() tagged = {} end
+
+--- Wraps a subscriber of R or W: the tag's checks first. Returns what the subscriber returns, or false and why.
+function Net.TagGate(fn)
+	return function(payload, sender, channel, member)
+		if type(payload) ~= "table" then return fn(payload, sender, channel, member) end
+		local key = Net.NameKey(sender)
+		local log = GK.SyncLog and GK.SyncLog.live
+		if payload.gu ~= nil or payload.pv ~= nil then
+			if key then tagged[key] = true end
+			local mine = GK.Ledger and GK.Ledger.GuildKey and GK.Ledger.GuildKey()
+			if payload.gu ~= mine then return false, "wrong-guild" end
+			if tonumber(payload.pv) ~= Net.TAG_PROTOCOL then
+				if log then log.cur.proto = tonumber(payload.pv) end
+				return false, "protocol"
+			end
+			return fn(payload, sender, channel, member)
+		end
+		if not Net.ACCEPT_UNTAGGED or (key and tagged[key]) then return false, "untagged" end
+		if log and log.on then
+			local cur = log.cur
+			cur.dropped = true   -- logged here, once: taken, from an older GuildKeeper
+			log.Add("received", sender, cur.letter, nil, "untagged-older", nil, nil, cur.ver)
+		end
+		return fn(payload, sender, channel, member)
+	end
 end
 
 --- Whether the roster shows a guildmate online: false when it shows them offline, nil when they are not in it.

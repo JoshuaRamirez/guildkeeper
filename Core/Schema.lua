@@ -282,6 +282,13 @@ Schema.DEFAULTS = {
 		-- levels each band holds. 0 for `from` is the search window's bottom
 		-- and 0 for `to` the level cap, so the first offer follows both.
 		bandPattern = { from = 0, to = 0, every = 5 },
+		-- Whether the standard level bands have been offered to this file (2026-12-09, Groups.SettleBands). The
+		-- guild lead, 9 Dec: "level bands shouldn't push but a standard default should exist. everything should be
+		-- plug and play." False on a fresh install and on every older file (Reconcile fills it), so the first load
+		-- gives anyone without a band list of their own the standard bands (one per level, 1 to the cap, all on,
+		-- Use level bands ticked), then sets it: an edit after that is the player's own and is never put back.
+		-- Add-only, no version bump: the release before keeps an unknown key and still loads the file.
+		bandsSettled = false,
 		partitions = {},
 		-- Evidence about the server, not a setting: whether `totalNumWhos`
 		-- reports a true total or is capped alongside `numWhos` (D-5/G-13).

@@ -243,9 +243,20 @@ function Exceptions.LocalOnlyNote()
 	return nil
 end
 
---- Whether this character may add, extend or remove an exception: only a rank that can remove members.
+--- Whether this character may add, extend or remove an exception, or change a kick exception rule.
+---
+--- F9 (the sync wiring diagram, 9 Dec 2026): one permission for editing and for sharing. Editing needed the right to
+--- remove members, while guildmates take a change only from a rank at or above the trusted ranks (roster.trustRank):
+--- an editor outside them changed rules and exceptions that never left the computer. Now editing takes both: the
+--- right to remove members and a trusted rank, so every change made here is one the guildmates take. While this
+--- character's rank is not known yet (the roster not read), the right alone decides, as before.
 function Exceptions.CanEdit()
-	return GK.API.CanGuildRemove() == true
+	if GK.API.CanGuildRemove() ~= true then return false end
+	local Net = GK.Net
+	local me = Net and Net.Member and Net.Member(GK.Share and GK.Share.Me and GK.Share.Me() or GK.API.UnitName("player"))
+	local rank = me and tonumber(me.rankIndex)
+	if rank == nil then return true end
+	return rank <= (tonumber(GK.Config.Get("roster.trustRank")) or 1)
 end
 
 local function Me()

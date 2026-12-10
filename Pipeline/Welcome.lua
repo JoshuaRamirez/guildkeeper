@@ -188,10 +188,11 @@ local function NumberOf(c)
 	local census = GK.Census
 	if not census or not c then return nil end
 	local name = c.fullName or c.name
-	local n = c.joinNumber or census.JoinNumber(name)
+	-- F3: the guild's number (the guild master's, Census.GuildNumber), the same on every greeter's copy
+	local n = c.joinNumber or census.GuildNumber(name)
 	if not n and census.Sweep then
 		census.Sweep()
-		n = census.JoinNumber(name)
+		n = census.GuildNumber(name)
 	end
 	return n
 end
@@ -740,6 +741,49 @@ function Welcome.Pool()
 	return pool
 end
 
+--- F5: whether a guildmate's copy may greet now, so its claims, "sent" marks and turn numbers are heard: a guildmate
+--- at or above the officer rank (`pipeline.welcomeOfficerRank`), or any guildmate while no copy at that rank is in
+--- the pool (the same rule Welcome.Pool picks greeters by).
+function Welcome.MayGreet(by)
+	local m = GK.Net.Member(by)
+	-- not in the roster read here: the transport already refuses a sender outside the guild (Net "non-guild"), so
+	-- this is a roster not read yet, and its claim is heard as before
+	if not m then return true end
+	local cut = tonumber(GK.Config.Get("pipeline.welcomeOfficerRank")) or 1
+	local rank = tonumber(m.rankIndex)
+	if rank and rank <= cut then return true end
+	local me = MyKey()
+	if Automatic() then
+		local mine = GK.Net.Member(me)
+		if mine and tonumber(mine.rankIndex) and mine.rankIndex <= cut then return false end
+	end
+	for key in pairs(peers) do
+		if key ~= by then
+			local p = GK.Net.Member(key)
+			if p and p.online and tonumber(p.rankIndex) and p.rankIndex <= cut then return false end
+		end
+	end
+	return true
+end
+
+--- F5: whether a claim about `key` can be about someone who just joined. Not when this copy took their join in
+--- longer ago than Welcome.KEEP, nor when the census has them in the guild since longer ago than that: a claim about
+--- a long-standing member (a replay, or a forgery) is not heard. A claim this copy cannot judge (its roster update not
+--- here yet) is heard, so a real greeter's claim is never lost to timing.
+function Welcome.FreshClaim(key)
+	local e = greets[key]
+	local now = GK.API.GetTime() or 0
+	if e and e.started then return now - (e.at or now) < Welcome.KEEP end
+	local census = GK.Census
+	local rec = census and census.Find and census.Find(key)
+	if type(rec) == "table" and not rec.left then
+		local joined = tonumber(rec.joinedAt) or tonumber(rec.firstSeen)
+		local server = GK.Now and GK.Now() or nil
+		if joined and server and server - joined > Welcome.KEEP then return false end
+	end
+	return true
+end
+
 --- The turn order for join number k: the greeter first, then the backups.
 local function Order(pool, k)
 	local out, n = {}, #pool
@@ -766,6 +810,7 @@ end
 
 local function Tell(payload, twice)
 	if not netOn then return end
+	GK.Net.Tag(payload)   -- F8: the guild and the tag protocol, checked on arrival (Net.TagGate)
 	pcall(GK.Net.Send, Welcome.CLAIM_KIND, payload, "GUILD", nil, GK.Net.PRIORITY.URGENT)
 	if twice then
 		GK.After(Welcome.RESEND, function()
@@ -961,12 +1006,22 @@ local function OnClaim(payload, sender)
 	local t = payload.t
 	if t == "h" or t == "y" then
 		peers[by] = payload.on == true or nil
-		if tonumber(payload.k) then turn = math.max(turn, payload.k) end
+		-- F5: a turn number counts only from a copy that may greet now
+		if tonumber(payload.k) and Welcome.MayGreet(by) then turn = math.max(turn, payload.k) end
 		if t == "h" then Tell({ t = "y", k = turn, on = Automatic() }) end
 		return
 	end
 	local key = ClaimKey(payload.n or payload.m)
 	if not key then return end
+	-- F5 (the sync wiring diagram, 9 Dec 2026): claims, "sent" marks and turn numbers were believed from any
+	-- guildmate, so anyone could mark a greeting done or out-claim the greeter. Now only a copy that may greet now
+	-- (Welcome.MayGreet: its rank is in the pool) and only about someone who just joined (Welcome.FreshClaim) is
+	-- heard. A question ("q") is still answered from anyone: answering it sends nothing the asker can misuse.
+	-- (The guild is checked before this, on the tag: Net.TagGate.)
+	if t ~= "q" then
+		if not Welcome.MayGreet(by) then return false, "not-greeter" end
+		if not Welcome.FreshClaim(key) then return false, "stale-claim" end
+	end
 	local e = Entry(key)
 	if t == nil then
 		if e.mine then
@@ -1156,6 +1211,6 @@ function Welcome:OnEnable()
 	-- The turns, recruiting on or off (2026-12-02): every officer's census path sees every join, so the copies agree
 	-- who greets before anyone does (Core/Net.lua: dormant until a feature uses it).
 	if not netOn and GK.Net and GK.Net.Subscribe then
-		netOn = GK.Net.Subscribe(Welcome.CLAIM_KIND, OnClaim) == true
+		netOn = GK.Net.Subscribe(Welcome.CLAIM_KIND, GK.Net.TagGate(OnClaim)) == true
 	end
 end

@@ -1,25 +1,21 @@
-## 0.12.0: everyone gets a plain number in the guild; joins in the same hour ordered by your welcome or their first guild message
+## 0.12.2: level bands work on a fresh install, and stay your own
 
-### New features
+### Changes
 
-- **One plain number for every member.** The # column on the Remove, Promote, Demote, Standings and Exceptions tabs no longer marks any place with "~". Every member has a single number in the order they joined, #1 being the longest in the guild.
-- **Joins known only to the hour are put in order.** The guild event log only says which hour some people joined. Those people are now ordered by the time you welcomed them in guild chat, which comes moments after they join, or failing that by the first time each said something in guild chat. Anyone with neither is placed at random among them. The random place is the same every time, so numbers don't change when you reload.
-- **The hover says how each number was set:** by the member's join time, by your welcome, by their first message in guild chat, or at random.
-- **GuildKeeper remembers when you welcomed each member and each member's first guild message,** from the guild chat it already records and from every new line.
+- **Level bands work the moment GuildKeeper is installed.** A new install used to search the whole level range as one block until someone set up bands. Now it comes with a standard set: one band for each level, from 1 to the level cap, every band switched on and "Use level bands" ticked, so the search goes level by level with no commands and nothing pushed to it. Options > AddOns > GuildKeeper > Searching shows them, ready to change.
+- **Your level bands are your own.** A settings push, the guild master's included, no longer changes anyone's level bands, their "Use level bands" box or their Make bands pattern. If you have set up bands of your own, they are kept exactly as they are. If you never did, you get the standard set once. A guildmate on an older GuildKeeper may still send bands in a push; yours are left alone, and the Sync log page says it ignored them and from whom.
 
 ### Also in this release
 
-This release also carries 0.11.0 (and the 0.10.4 it carried), which did not reach CurseForge on its own:
-
-#### New features
-
-- **The Sync log is on from the start.** It used to record only after you typed `/gk sync log on` and reloaded, so the first time the guild sync went wrong nothing was written down. Now it records from your first login after updating. If something about the sync looks wrong, open it with `/gk sync log`, press **Copy**, and paste it to your guild master. It keeps only the latest 300 lines (the newest 100 are kept over a /reload), and it pauses in combat, battlegrounds and arenas. If you would rather not have it, `/gk sync log off` turns it off and it stays off.
-
-#### Also in this release
-
-This release also carries 0.10.4, which did not reach CurseForge on its own:
+This release also carries 0.12.1, which has not reached CurseForge on its own:
 
 #### Bug fixes
 
-- **An officer's pushed settings could change who is trusted.** The guild sync lets every rank push settings down to the ranks below it, and those settings included the trusted ranks: the ranks whose join dates, watch list and kick marks the rest of the guild believes. An officer's push could therefore widen that circle for everyone below them. Now only the guild master's push sets the trusted ranks. An officer's push leaves them out, a push from anyone else that still carries them (an older GuildKeeper) has them dropped, and the drop shows in the Sync log with the sender's name. On the Sync page, below the guild master, the Roster rows say "Trusted ranks: set by the guild master."
-- **The guild master was told settings go "to officers".** They go to every lower rank, and the message now says so. The "too large to push" line no longer says to give officers a setup string.
+- **Two greeters could announce different numbers for the same newcomer.** Each GuildKeeper counted the joins it had seen itself, so a greeter who installed later counted differently. Now every greeter announces the guild master's number. While the guild master is offline, greeters work it out from the shared roster the same way, and switch to his number once his GuildKeeper has counted the newcomer.
+- **Taking back a pushed setting did not give anyone their own back.** When a guild master or officer unticked Push, or was demoted below you, the settings you had taken from them stayed. Now each one goes back to what you had before, or to the standard setting if you never set it. A setting you changed yourself after taking the push stays as you set it.
+- **The kick exception and removal sync kept working in combat.** It now waits until combat, a battleground or an arena is over, like the rest of the guild sync.
+- **A guildmate of any rank could take over a greeting.** Any GuildKeeper's message could claim a newcomer or mark a greeting done. Now, while an officer's GuildKeeper is online, only officers' messages count, and only about someone who has just joined.
+- **Recruiters' and greeters' messages did not say which guild they were for.** They now carry the guild and a version, and messages for another guild or another version are dropped and written in the Sync log. Messages from guildmates on an older GuildKeeper are still taken for this version, and each is written in the Sync log.
+- **A pushed recruiter or greeter setup could replace the settings of a GuildKeeper with years of its own contacts.** A pasted setup was already refused there; a pushed one now is too.
+- **An officer outside the trusted ranks could edit kick exceptions and rules that never reached anyone else.** Editing them now needs both the right to remove members and a trusted rank, so every change reaches the guild.
+- **/gk diag hid the guild sync's dropped messages when the Kicker and Promoter were off.** It now shows them whatever is switched on.

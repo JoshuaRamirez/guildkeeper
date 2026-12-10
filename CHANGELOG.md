@@ -7,6 +7,51 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 The version is the CurseForge release tag's, never written by hand. Builds before a release carry a build number
 (3.1.0-build.1 is a candidate for 3.1.0).
 
+## [0.12.2]
+
+### Changed
+
+- **Level bands are each player's own; a fresh install has the standard bands** (the guild lead, 2026-12-09 23:20:
+  "level bands shouldn't push but a standard default should exist. everything should be plug and play."). No push
+  sends or applies `scan.bandMode`, `scan.manualBands` or `scan.bandPattern` (`Sync.LOCAL_SCAN`), not even the guild
+  master's: `gk.scan` no longer lists `scan.bandMode`, and the recruiter setup push drops the three from its `scan`.
+  A pusher before 0.12.2 that still sends them is ignored (taken, so not retried) and the sync log says `bands-local`
+  with who sent it (the courier now passes the pusher to a feature's apply). A setup string pasted by hand still
+  carries them. On load, `Groups.SettleBands` gives the file the standard bands once (`scan.bandsSettled`,
+  add-only, no schema bump): one band per level from 1 to the level cap, all on, `bandMode` manual, pattern 1 / cap /
+  1 (the guild lead's own layout on 9 Dec, every band on). A file with a band list of its own keeps it exactly, with
+  its mode and pattern, unless that list is exactly what an applied recruiter-setup push carried. Suite
+  `Tests/level-bands.lua`.
+
+## [0.12.1]
+
+### Fixed
+
+The eight faults the sync's wiring diagram found (the guild lead, 9 Dec 2026 23:38: "yes: fix the eight wiring
+faults, then rewire the sync board by board so the code is the diagram"), under the diagram's numbers. Each has
+failing-first checks on the simulated wire in `Tests/wiring-faults.lua` (39 checks; 14 fail on 0.10.4's code).
+
+- **F3, member numbers.** The guild master's numbers are the guild's: courier topic `gk.numbers` (trusted, taken
+  only from rank 0, `Sync.NumbersTopic`), kept as `record.guildNumber`; `Census.GuildNumber` is what the greeting and
+  the `{number}` token announce. Without one, the highest of his numbers plus the member's place by name among those
+  who joined after it: the same on every computer. Chosen over a rule every client computes because his order uses
+  clues only his computer has (his welcomes, first messages: 0.12.0).
+- **F4, combat.** `ExceptionSync` and `DepartureSync` subscribe through `Sync.Holding(fn, owner)` and send at HELLO
+  priority, which `Net.Hold` holds while busy. Stopping the courier keeps their held messages.
+- **F5, greeters.** `Welcome.OnClaim` hears a claim, a "sent" mark or a turn number only from `Welcome.MayGreet`
+  (rank within `welcomeOfficerRank`, or any rank while no such copy is online) and only about a fresh join
+  (`Welcome.FreshClaim`: not one this copy took in over `Welcome.KEEP` ago, nor a census member of longer).
+- **F6, pushed setups.** `RoleFeature.apply` refuses when `Share.MayTakeSetup` does (a refusal, logged).
+- **F7, withdrawn pushes.** `Courier` keeps each pushed setting's own value and the pushed one (`state.own`); with
+  no winner and the taken push withdrawn or its pusher no longer above, settings still holding the pushed value go
+  back (`f.restore` to the default when there was none). An older install's take is adopted as over the defaults.
+  An unknown roster undoes nothing.
+- **F8, tags.** R and W carry `gu` (guild key) and `pv` (`Net.TAG_PROTOCOL`), set by `Net.Tag`, checked by
+  `Net.TagGate`: wrong guild, other protocol, or untagged from a peer that tags, dropped (`untagged` is a new drop
+  reason); untagged from an older install taken while `Net.ACCEPT_UNTAGGED` (this version only) and logged.
+- **F9, one permission.** `Exceptions.CanEdit` takes the remove right and a rank within `roster.trustRank`.
+- **F10, /gk diag.** `Diagnostics.SyncLines` reads `Net.Stats` itself; the kick-exception lines only when it runs.
+
 ## [0.11.0]
 
 ### Changed
