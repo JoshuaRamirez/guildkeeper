@@ -390,6 +390,10 @@ Schema.DEFAULTS = {
 		-- protect somebody that they might plausibly guess.
 		keepTag                 = "keep",
 		scanOfficerNotes        = true,
+		-- A letter or a whisper to this character asking not to be kicked (away, vacation, hospital) adds a timed
+		-- kick exception for each guild member it names (2026-12-08, Roster/LeaveRequests.lua). Add-only; the schema
+		-- version is unchanged.
+		leaveRequests           = true,
 	},
 
 	-- Interface. Every surface individually toggleable, per P1.

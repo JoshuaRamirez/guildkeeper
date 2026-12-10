@@ -31,6 +31,23 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
 
 ### Added
 
+- **A letter or a whisper asking not to be kicked now adds the kick exception by itself** (the guild lead,
+  2026-12-08, after two letters: "did this work in my addon are they added to an exclusion ... can u make sure
+  everyone is on the exception list"). When a player's letter (GuildKeeper GM) or a whisper to you asks not to be
+  kicked and says why (vacation, holiday, away, hospital, surgery, deployed, a work trip, out of town, no internet,
+  won't be online, back on a date), every guild member it covers gets a timed kick exception in the in-game list,
+  shared with officers like one added by hand: the sender, and anyone it names by full name ("Aldric Stone is my
+  brother"); a letter asking only for someone else ("don't kick him") leaves the writer out. It lasts until a week
+  after the return it states ("back on Dec 20", "12/20", "until Friday", "for about a week"), else 14 days, or 30
+  when it says hospital or surgery. It never shortens one already there: a permanent line, or one that already lasts
+  as long, on the hand-kept file or in game, is left alone. The reason says where it came from and the person's
+  words. Chat says it once per request ("Kick exception from a letter by Mira Vale: Aldric Stone until
+  2027-01-07."), never again on a later look at the mailbox or a reload. A joke does not count ("Don't kick me! I
+  brought hot dogs": an ask with no absence), and guild chat is never read for this. Setting: Options > AddOns >
+  GuildKeeper > Roster, "Exempt on request", on by default. **The trade-off:** reading a letter's
+  words marks an unread letter as read, so GuildKeeper GM reads them only from letters you have already opened; an
+  unread letter acts once you open it. A player's letter now keeps its words (at most 1,000 bytes, cleaned), and
+  `/gk gold letters <word>` finds a word in them. Five locales. Suite `Tests/leave.lua`.
 - **A "what's new" window after each update** (the guild lead, 2026-12-08, with a picture of a "New in ..." window: "i like
   this for my addons"). A dark panel with a gold title bar reading "New in <addon> <version>", a red close X, gold
   section headings, lines with their key words in gold, a small framed picture where the addon ships one
@@ -43,6 +60,21 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
   through `GuildKeeper.WhatsNew.Register(key, spec)` (README, "What's new window"). GuildKeeper's and its four plugins'
   notes for their current releases are `Data/ReleaseNotes.lua`, five locales. Suite `Tests/whatsnew.lua`, 18 mutants,
   the simulator walks the window for every installed addon in every language and under MelloUI.
+
+### Changed
+
+- **The kick exceptions say until when.** `/gk exceptions` and the Exceptions tab show the day each one ends
+  ("until 2026-12-23, 14d left"; the tab's column is now Until, its tooltip has the time left and who added it on
+  which day), the hand-kept file's lines with an end included.
+
+### Fixed
+
+- **A kick macro armed before someone became a kick exception still held their name.** `/gk arm kick` loads the
+  removals into the GKeeper Kick macro; an exception that arrived while it was armed (a letter, a whisper, an
+  officer's change, a rule switched on) did not take the person out, and a later batch of the same run did not ask
+  again. Now the run asks again for every batch, and an exception arriving while the macro is loaded rewrites it
+  without them and says so in chat; in combat, where a macro cannot be changed, chat says not to press it and it is
+  rewritten when combat ends.
 
 - **Trim options on everything GuildKeeper saves, and a Data page** (the guild lead, 2026-12-06: "i want trim options
   on all the data to be responsible for the other officers"). `Data/Trim.lua` lists every store with a size readout;

@@ -193,6 +193,7 @@ Config.RULES = {
 	["roster.trustRank"]               = { type = "number", integer = true, min = 0, max = 9 },
 	["roster.keepTag"]                 = { type = "string" },
 	["roster.scanOfficerNotes"]        = { type = "boolean" },
+	["roster.leaveRequests"]           = { type = "boolean" },
 
 	-- The message of the day (2.5.12, Roster/Motd.lua). One message to a
 	-- line, each fitting the message whatever its placeholders become

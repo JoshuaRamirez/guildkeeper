@@ -31,10 +31,10 @@ RN.SYNC_PICTURE = { texture = "Interface\\AddOns\\GuildKeeper\\Media\\WhatsNewSy
 --- Each addon's notes, in the order the window shows them.
 function RN.Entries()
 	return {
-		{ key = "GuildKeeper", name = "GuildKeeper", version = "0.6.0", sections = {
+		{ key = "GuildKeeper", name = "GuildKeeper", version = "0.7.0", sections = {
+			{ heading = L["WN_GK_H_LEAVE"], items = { L["WN_GK_LEAVE"] } },
 			{ heading = L["WN_GK_H_WINDOW"], items = { L["WN_GK_WINDOW"] } },
 			{ heading = L["WN_GK_H_SYNC"], items = { L["WN_GK_SYNC"] }, picture = RN.SYNC_PICTURE },
-			{ heading = L["WN_GK_H_DATA"], items = { L["WN_GK_CHAT"], L["WN_GK_DATA"] } },
 		} },
 		{ key = "recruiting", name = "GuildKeeper Recruiter", version = "0.2.0",
 			shown = RN.On("recruiting"), sections = {

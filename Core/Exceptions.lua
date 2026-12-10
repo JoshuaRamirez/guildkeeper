@@ -253,6 +253,8 @@ local function Me()
 end
 
 --- Adds a member for `days` days (0 = permanent) from `now`, or replaces the time of one already there (Extend).
+--- `opts.expiresAt` (a Unix time after now and within MAX_DAYS) gives the end itself instead of `days`: a request
+--- not to be kicked ends a week after the return it states (Roster/LeaveRequests.lua), not at a whole day from now.
 --- Returns true, "added" | "updated", the record; or false and the reason in words.
 function Exceptions.Put(name, days, reason, opts)
 	opts = opts or {}
@@ -260,13 +262,21 @@ function Exceptions.Put(name, days, reason, opts)
 	name = Clean(name, Exceptions.NAME_MAX)
 	local key = Key(name)
 	if not key or key == "" then return false, L["EXEMPT_NEEDS_NAME"] end
-	days = tonumber(days)
-	if not days or days < 0 or days > Exceptions.MAX_DAYS or days % 1 ~= 0 then
-		return false, format(L["EXEMPT_BAD_DAYS"], Exceptions.MAX_DAYS)
+	local now = opts.now or GK.Now()
+	local ends = opts.expiresAt
+	if ends ~= nil then
+		if not IsTime(ends) or ends <= now or ends > now + Exceptions.MAX_DAYS * DAY then
+			return false, format(L["EXEMPT_BAD_DAYS"], Exceptions.MAX_DAYS)
+		end
+		days = nil
+	else
+		days = tonumber(days)
+		if not days or days < 0 or days > Exceptions.MAX_DAYS or days % 1 ~= 0 then
+			return false, format(L["EXEMPT_BAD_DAYS"], Exceptions.MAX_DAYS)
+		end
 	end
 	local store = Exceptions.Store(opts.guildKey, true)
 	if not store then return false, L["EXEMPT_NO_GUILD"] end
-	local now = opts.now or GK.Now()
 	local by = opts.by or Me()
 	local old = store[key]
 	local live = Exceptions.IsLive(old, now)
@@ -286,7 +296,7 @@ function Exceptions.Put(name, days, reason, opts)
 		name = display,
 		addedAt = live and old.addedAt or now,
 		addedBy = live and old.addedBy or by,
-		expiresAt = days == 0 and 0 or now + days * DAY,
+		expiresAt = ends or (days == 0 and 0 or now + days * DAY),
 		reason = reason or (live and old.reason) or nil,
 		updatedAt = updatedAt,
 		updatedBy = by,
@@ -350,6 +360,19 @@ function Exceptions.LeftText(rec, now)
 	if left <= 0 then return L["EXEMPT_ENDED"] end
 	if left >= DAY then return format(L["EXEMPT_DAYS_LEFT"], math.floor(left / DAY)) end
 	return format(L["EXEMPT_HOURS_LEFT"], math.max(1, math.ceil(left / 3600)))
+end
+
+--- The day an exception ends, "2026-12-23", or "Permanent" (2026-12-08: the Kicker sees until when, not only how
+--- long is left).
+function Exceptions.EndDate(rec)
+	if not rec or (rec.expiresAt or 0) == 0 then return L["EXEMPT_PERMANENT"] end
+	return date("%Y-%m-%d", rec.expiresAt)
+end
+
+--- "until 2026-12-23, 13d left", or "Permanent", for a line in chat or a tooltip.
+function Exceptions.UntilText(rec, now)
+	if not rec or (rec.expiresAt or 0) == 0 then return L["EXEMPT_PERMANENT"] end
+	return format(L["EXEMPT_UNTIL_DATE"], Exceptions.EndDate(rec), Exceptions.LeftText(rec, now))
 end
 
 --- A duration as typed: "30", "30d", "perm", "permanent", "0". Returns days (0 = permanent), or nil.

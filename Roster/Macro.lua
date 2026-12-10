@@ -209,6 +209,33 @@ local runs = {}
 -- ends; and the listener for that end, defined with the login check below, which waits for it too.
 local cancelWaiting = {}
 local ListenForRegen
+-- A kick macro that holds someone who became a kick exception in combat, rewritten when combat ends (2026-12-08).
+local recheckWaiting = false
+
+-- THE KICK MACRO NEVER HOLDS A KICK EXCEPTION (2026-12-08). A run is planned once and pressed for minutes: the pass
+-- that chose its names left every exception out, but an exception can arrive while it is armed (a letter, a
+-- whisper, an officer's sync, a rule switched on). So the kick run asks Policy.KickException again whenever it
+-- loads a batch, and when the exceptions change it rewrites a loaded macro that holds one of them. In combat a macro
+-- cannot be edited: the rewrite waits for the end of combat and chat says not to press it until then.
+local function Excepted(record)
+	local policy = GK.Policy
+	return policy ~= nil and policy.KickException ~= nil
+		and policy.KickException(record.fullName or record.name, record) ~= nil
+end
+Macro.Excepted = Excepted
+
+--- Takes every kick exception out of a kick run's list (in place). Returns the names taken out.
+local function DropExcepted(action, list)
+	local dropped = {}
+	if action ~= "kick" then return dropped end
+	for i = #list, 1, -1 do
+		if Excepted(list[i]) then
+			table.insert(dropped, 1, list[i].name)
+			table.remove(list, i)
+		end
+	end
+	return dropped
+end
 
 --- Starts a run and loads the first batch.
 function Macro.Start(action, entries)
@@ -231,6 +258,8 @@ function Macro.Start(action, entries)
 			or (verdict.rule and verdict.rule.name)) or nil
 		pending[i] = record
 	end
+	DropExcepted(action, pending)
+	if #pending == 0 then return false, L["ROSTER_NOTHING_TO_DO"] end
 
 	runs[action] = {
 		pending = pending,
@@ -247,6 +276,7 @@ end
 function Macro.LoadNext(action)
 	local run = runs[action]
 	if not run then return false, L["ROSTER_NO_RUN"] end
+	DropExcepted(action, run.pending)
 
 	if #run.pending == 0 then
 		Macro.Clear(action)
@@ -288,6 +318,34 @@ end
 
 function Macro.Run(action)
 	return runs[action]
+end
+
+--- The kick exceptions changed: a loaded kick macro holding one of them is written again without them (the rest of
+--- the batch stays loaded; an emptied run ends and its macro is emptied). Said in chat, once per person. In combat
+--- nothing can be written: it waits for the end of combat, and says so. Returns the names taken out.
+function Macro.RecheckKick()
+	local run = runs.kick
+	if not (run and run.loaded) then return {} end
+	local held = {}
+	for _, record in ipairs(run.loaded) do
+		if Excepted(record) then held[#held + 1] = record.name end
+	end
+	if #held == 0 then return held end
+	if GK.API.InCombatLockdown() then
+		if not recheckWaiting then
+			recheckWaiting = true
+			ListenForRegen()
+			for _, name in ipairs(held) do GK.Print(format(L["ROSTER_MACRO_EXCEPTED_COMBAT"], name)) end
+		end
+		return {}
+	end
+	recheckWaiting = false
+	run.loaded = nil
+	Macro.LoadNext("kick")
+	for _, name in ipairs(held) do GK.Print(format(L["ROSTER_MACRO_EXCEPTED"], name)) end
+	if GK.Roster and GK.Roster.InvalidateReadyCounts then GK.Roster.InvalidateReadyCounts() end
+	if GK.Bus then GK.Bus.Changed() end
+	return held
 end
 
 --- Abandons a run and empties its macro. In combat the macro cannot be edited, so it is emptied when combat
@@ -387,6 +445,11 @@ local function OnRegenEnabled()
 	-- still locked (the event can arrive a moment before the lockdown lifts): keep waiting
 	if loginWaiting and Macro.EmptyLeftovers() ~= nil then
 		loginWaiting = false
+	end
+	-- a kick exception that arrived in combat while its name was loaded (2026-12-08)
+	if recheckWaiting and not GK.API.InCombatLockdown() then
+		recheckWaiting = false
+		Macro.RecheckKick()
 	end
 	-- a cancelled run's macro (plan 1.3.6); one a newer batch has been loaded into since is no longer ours
 	for action in pairs(cancelWaiting) do
@@ -509,4 +572,8 @@ end
 
 function Macro:OnEnable()
 	Macro.RetireOldNames()
+	if not Macro.exceptionsHandler and GK.Bus then
+		Macro.exceptionsHandler = function() Macro.RecheckKick() end
+		GK.Bus.Subscribe("exceptions", Macro.exceptionsHandler)
+	end
 end

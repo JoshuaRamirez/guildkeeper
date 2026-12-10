@@ -134,6 +134,8 @@ function Contribution:OnInit()
 		local officer = Bind(category, "roster.scanOfficerNotes", Settings.VarType.Boolean,
 			L["OPT_SCAN_OFFICER_NOTES"], L["OPT_SCAN_OFFICER_NOTES_TIP"])
 		if officer then Settings.CreateCheckbox(category, officer, L["OPT_SCAN_OFFICER_NOTES_TIP"]) end
+		-- a letter or whisper asking not to be kicked adds a timed exception (2026-12-08): only where kicking is on
+		if GK.IsActive("kick") then Switch("roster.leaveRequests", "OPT_LEAVE_REQUESTS", "OPT_LEAVE_REQUESTS_TIP") end
 	end
 
 	-- The roster is Kicker's and Promoter's alike (a shared capability), so its pages stay under GuildKeeper's own

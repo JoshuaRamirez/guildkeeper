@@ -66,7 +66,9 @@ local function Box(name, parent, width, hintKey)
 	return box
 end
 
---- Everyone the exceptions protect now, as rows: { name, left, by, added, why, origin, expiresAt }.
+--- Everyone the exceptions protect now, as rows: { name, left, until, by, added, why, origin, expiresAt }. `left` is
+--- the Until column: the day it ends (2026-12-08: who, until when and why, for every line, the file's timed ones
+--- included); `until` adds the time left, for the tooltip.
 function UI.Rows(now)
 	now = now or GK.Now()
 	local out = {}
@@ -74,7 +76,8 @@ function UI.Rows(now)
 		local origin = entry.origin or "file"
 		out[#out + 1] = {
 			name = entry.name,
-			left = entry.expiresAt and GK.Exceptions.LeftText(entry, now) or L["EXEMPT_PERMANENT"],
+			left = GK.Exceptions.EndDate(entry),
+			["until"] = GK.Exceptions.UntilText(entry, now),
 			by = entry.addedBy or L[ORIGIN_WORDS[origin] or "EXEMPT_FROM_FILE"],
 			added = entry.added or "",
 			why = entry.reason or "",
@@ -287,8 +290,8 @@ local function Build(parent)
 		columns = cols,
 		rowHeight = GK.Style.LinesHeight(1, "BODY", ROW_H),
 		tooltip = function(rec)
-			local lines = { { rec.name, 1, 0.82, 0 } }
-			if rec.origin ~= "game" then lines[#lines + 1] = { L[ORIGIN_WORDS[rec.origin] or "EXEMPT_FROM_FILE"], 0.7, 0.7, 0.7 } end
+			local lines = { { rec.name, 1, 0.82, 0 }, { rec["until"], 1, 1, 1 } }
+			lines[#lines + 1] = { format(L["EXEMPT_TIP_ADDED"], rec.added ~= "" and rec.added or "?", rec.by), 0.7, 0.7, 0.7 }
 			if rec.why ~= "" then lines[#lines + 1] = { rec.why, 1, 1, 1 } end
 			return lines
 		end,

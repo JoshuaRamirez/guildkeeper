@@ -1,11 +1,10 @@
-## 0.6.0: a "what's new" window after each update
+## 0.7.0: a whisper asking not to be kicked adds the kick exception by itself
 
 ### New features
 
-- **A "what's new" window after each update.** The first time you log in after an update, a window says what is new in Blades of Law Core and in each Blades of Law plugin you have installed (Recruiter, Welcomer, Kicker, Promoter), one at a time, with "1 of 3" beside the button when there are several. **Got it** or the X puts each away for good. It never opens in combat: it waits until the fight is over, and a window a fight interrupts comes back afterwards. It shows once per update for your whole account, not once per character, and a fresh install shows nothing.
-- **See it again any time.** Type /gk new for every installed addon's notes, or /gk new recruiter (welcomer, kicker, promoter, core) for one.
-- **It follows MelloUI.** With MelloUI's Gilded Slate look the window takes its panel, border and gold; with MelloUI's default look or without MelloUI it keeps its own dark panel and gold title bar.
+- **A whisper asking not to be kicked adds a kick exception by itself.** When someone whispers you (with a rank that can remove members and Kicker installed) that they will be away and asks not to be kicked, for example "on vacation, back on Dec 20, please don't kick me", they and any guild member they name by full name go on the kick exceptions until a week after the day they give, else for 14 days (30 if they say hospital or surgery). An exception already longer, or permanent, is left as it is. Chat says it once: "Kick exception from a whisper by Bob: Bob until 2026-12-28." A joke such as "Don't kick me! I brought hot dogs" does not count, and guild chat is never read for this. Switch it off in Options > AddOns > GuildKeeper > Roster, "Exempt on request".
+- **The kick exceptions say until when.** `/gk exceptions` and the Exceptions tab show the day each one ends, with the time left and the reason, including the lines in the exceptions file that have an end.
 
-### Known issues
+### Bug fixes
 
-- **The picture of the Sync page is in English in every language.** The words around it are in yours.
+- **A kick macro loaded before someone became a kick exception still held their name.** After `/gk arm kick`, an exception added while the macro was loaded did not take that person out of it. Now the macro is written again without them and chat says so; in combat, where a macro can't be changed, chat says not to press it until combat ends, and it is rewritten then.

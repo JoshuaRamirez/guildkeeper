@@ -256,7 +256,8 @@ function Contribution:OnInit()
 		local now = GK.Now()
 		for _, entry in ipairs(list) do
 			local member = GK.Census and GK.Census.Find and GK.Census.Find(entry.name)
-			local left = entry.expiresAt and GK.Exceptions.LeftText(entry, now) or L["EXEMPT_PERMANENT"]
+			-- who, until when (the day, then the time left) and why, the file's timed lines included (2026-12-08)
+			local left = entry.expiresAt and GK.Exceptions.UntilText(entry, now) or L["EXEMPT_PERMANENT"]
 			GK.Print(format(L["EXCEPTIONS_LINE"], entry.name, entry.added or "?",
 				entry.reason or L["EXCEPTIONS_NO_REASON"],
 				(member and not member.left) and L["EXCEPTIONS_IN_GUILD"] or L["EXCEPTIONS_NOT_IN_GUILD"], left))
