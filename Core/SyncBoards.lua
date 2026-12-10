@@ -100,4 +100,63 @@ Board.MAKERS = {
 		A.Wire("Courier:drop", "SyncLog:drop", "forged / untrusted / too large", {}, { call = "Core/Courier.lua: c.ep.log.Drop(" })
 		return A
 	end },
+	-- =======================================================================
+	-- B. Trusted data: believed only from a writer at the trusted rank or above. The courier's trusted topics are
+	-- judged per record inside it (board A's apply wire); the kick exceptions and removals have their own sync
+	-- (Core/ExceptionSync.lua, one component built twice), whose records are taken only from a trusted sender.
+	-- =======================================================================
+	{ id = "B", make = function(B)
+		local b = B.New("B", "B. Trusted data: the kick exceptions and removals, taken only from the trusted ranks")
+
+		b.Edge("Local", "game", "This player's changes", {}, {
+			{ "exc", "a kick exception set or cleared" },
+			{ "dep", "a removal or a clear" },
+		}, "left")
+
+		local function SyncPart(id, title, h, s, d)
+			b.Part(id, title, {
+				{ "changed", "a change made here" },
+				{ "onHello", h .. " hello: count and hash" },
+				{ "onSummary", s .. " summary" },
+				{ "onDelta", d .. " records" },
+			}, {
+				{ h, h .. " hello" },
+				{ s, s .. " summary" },
+				{ d, d .. " records" },
+				{ "merge", "records taken" },
+			}, "mid")
+		end
+		SyncPart("ExceptionSync", "ExceptionSync (kick exceptions)", "H", "S", "D")
+		SyncPart("DepartureSync", "DepartureSync (removals)", "K", "J", "X")
+
+		b.Edge("Net", "net", "GKNet1 addon messages", {
+			{ "H", "GUILD / WHISPER, HELLO priority" }, { "S", "WHISPER" }, { "D", "GUILD / WHISPER" },
+			{ "K", "GUILD / WHISPER, HELLO priority" }, { "J", "WHISPER" }, { "X", "GUILD / WHISPER" },
+		}, {
+			{ "H", "H" }, { "S", "S" }, { "D", "D" }, { "K", "K" }, { "J", "J" }, { "X", "X" },
+		}, "right")
+
+		b.Part("Exceptions", "Exceptions store", { { "merge", "Merge" } }, {}, "right")
+		b.Part("Departures", "Departures store", { { "merge", "Merge" } }, {}, "right")
+
+		b.Wire("Local:exc", "ExceptionSync:changed", "exceptions (local)", {},
+			{ call = "Core/ExceptionSync.lua: live.Changed(rec)" })
+		b.Wire("Local:dep", "DepartureSync:changed", "departures (local)", {},
+			{ call = "Core/DepartureSync.lua: live.Changed(" })
+
+		local IN = B.INBOUND
+		for _, row in ipairs({ { "ExceptionSync", "H", "S", "D" }, { "DepartureSync", "K", "J", "X" } }) do
+			local part, h, s, d = row[1], row[2], row[3], row[4]
+			b.Wire(part .. ":" .. h, "Net:" .. h, h .. " hello")
+			b.Wire(part .. ":" .. s, "Net:" .. s, s .. " summary")
+			b.Wire(part .. ":" .. d, "Net:" .. d, d .. " records")
+			b.Wire("Net:" .. h, part .. ":onHello", h .. " hello", IN)
+			b.Wire("Net:" .. s, part .. ":onSummary", s .. " summary", IN)
+			-- records: only from a sender at the trusted rank or above (roster.trustRank)
+			b.Wire("Net:" .. d, part .. ":onDelta", d .. " records", IN, { rank = "trusted" })
+		end
+		b.Wire("ExceptionSync:merge", "Exceptions:merge", "records taken", {}, { call = "Core/ExceptionSync.lua: o.store.Merge(wire)" })
+		b.Wire("DepartureSync:merge", "Departures:merge", "records taken", {}, { call = "Core/ExceptionSync.lua: o.store.Merge(wire)" })
+		return b
+	end },
 }

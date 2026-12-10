@@ -7,6 +7,20 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 The version is the CurseForge release tag's, never written by hand. Builds before a release carry a build number
 (3.1.0-build.1 is a candidate for 3.1.0).
 
+## [0.12.4]
+
+### Changed
+
+- **Board B moved: the kick exceptions' and removals' syncs are wired from the board table** (task:guildkeeper-sync-rewire-boards).
+  `Core/SyncBoards.lua` board B holds ExceptionSync (H, S, D) and DepartureSync (K, J, X), one component built twice;
+  each sends by its output pins (`Board.Out`) and hears through `Board.Connect`, every inbound wire through guild,
+  protocol, rank, combat. A wire may name its own rank rule (`opts.rank`): the record wires D and X take only the
+  trusted ranks (`ranks.trusted`), so the handlers' own guild, protocol and trust checks are gone. The combat holder
+  (F4's `Sync.Holding`) is the last gate, so a message for another guild or protocol, or records from below the trusted
+  ranks, are refused at once instead of held through combat. The rank gate with no rule is the pin itself (no cost).
+  `Tests/boards.lua`: board B's six inbound wires, both record wires trusted-only, each sync's pins, refused and held
+  records.
+
 ## [0.12.3]
 
 ### Changed

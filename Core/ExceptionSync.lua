@@ -131,6 +131,7 @@ end
 --   o.records    the record module (Validate, Wire, Version, Newer); GK.Exceptions when nil
 --   o.kinds      { hello, summary, delta }: the three message letters; H, S and D when nil (the kick records use
 --                their own, Core/DepartureSync.lua, so the two syncs never read each other's messages)
+--   o.hold       fn(fn) -> fn: the combat gate's holder (the live sync's Sync.Holding); none in a simulation
 --   o.op         the diagnostics' name for this sync's timings ("sync" when nil)
 --   o.yieldingBy an updatedBy whose records yield to any trusted copy (the removals' "log"): an untrusted peer holding
 --                one is sent ours even when theirs is later
@@ -153,6 +154,15 @@ function Sync.New(o)
 		answered = {},       -- senderKey -> { theirs, mine, at }: the hashes a HELLO across the trust line was answered at
 	}
 	local clock = o.ep.clock
+	-- its part on board B (Core/SyncBoards.lua): the kick exceptions' (H, S, D) or the removals' (K, J, X)
+	local board = GK.Board.Get("B")
+	local boardPart = kinds.hello == "K" and "DepartureSync" or "ExceptionSync"
+	local sends = {}
+	for _, kind in pairs(kinds) do
+		sends[kind] = function(payload, channel, target, prio) return s.ep.Send(kind, payload, channel, target, prio) end
+	end
+	local emit = GK.Board.Out(board, boardPart, { Net = sends })
+	s.emit = emit
 
 	local function Trusted(member)
 		return member ~= nil and (tonumber(member.rankIndex) or 99) <= (o.trustRank() or Sync.DEFAULT_TRUST_RANK)
@@ -173,7 +183,7 @@ function Sync.New(o)
 	function s.Hello(channel)
 		if not o.guildKey() then return false end
 		local count, hash = o.store.Digest()
-		local ok = s.ep.Send(kinds.hello, Envelope({ c = count, h = hash, ver = s.version }), channel or "GUILD")
+		local ok = emit[kinds.hello](Envelope({ c = count, h = hash, ver = s.version }), channel or "GUILD")
 		if ok then s.stats.hellosSent = s.stats.hellosSent + 1 end
 		return ok
 	end
@@ -218,7 +228,7 @@ function Sync.New(o)
 			local m = {}
 			for _, key in ipairs(group) do m[key] = versions[key] end
 			s.stats.summariesSent = s.stats.summariesSent + 1
-			s.ep.Send(kinds.summary, Envelope({ m = m, rep = rep or nil, want = i == 1 and want or nil,
+			emit[kinds.summary](Envelope({ m = m, rep = rep or nil, want = i == 1 and want or nil,
 				id = id, part = i, parts = #groups }), "WHISPER", target)
 		end
 		return true
@@ -232,18 +242,10 @@ function Sync.New(o)
 		for _, group in ipairs(Groups(records, function(rec) return E().Wire(rec, withReason) end)) do
 			local wire = {}
 			for i = 1, #group do wire[i] = E().Wire(group[i], withReason) end
-			if s.ep.Send(kinds.delta, Envelope({ r = wire }), channel, target) then sent = sent + 1 end
+			if emit[kinds.delta](Envelope({ r = wire }), channel, target) then sent = sent + 1 end
 		end
 		s.stats.deltasSent = s.stats.deltasSent + sent
 		return sent
-	end
-
-	local function SameGuild(payload)
-		return type(payload) == "table" and payload.g ~= nil and payload.g == o.guildKey()
-	end
-
-	local function RightProtocol(payload)
-		return tonumber(payload.v) == Sync.PROTOCOL
 	end
 
 	--- How my record stands against a peer's summary line `v` ("updatedAt:updatedBy"): "send" (mine is later, or theirs
@@ -282,9 +284,7 @@ function Sync.New(o)
 	-- Only a peer whose records count answers: a trusted one (it may hold records the newcomer lacks), or anyone when
 	-- the newcomer is trusted (it may hold records they lack). Two helpers never answer each other, so a guild full of
 	-- GuildKeepers does not whisper a newcomer once each.
-	s.ep.Subscribe(kinds.hello, function(payload, sender, _, member)
-		if not SameGuild(payload) then return false, "wrong-guild" end
-		if not RightProtocol(payload) then return false, "protocol" end
+	local function OnHello(payload, sender, _, member)
 		s.stats.hellosHeard = s.stats.hellosHeard + 1
 		local _, hash = o.store.Digest()
 		if payload.h == hash then return true end
@@ -305,12 +305,10 @@ function Sync.New(o)
 		s.lastSummaryTo[key] = clock()
 		SendSummary(sender, false)
 		return true
-	end)
+	end
 
 	-- S: send what they lack; and, once, my summary when they hold something newer.
-	s.ep.Subscribe(kinds.summary, function(payload, sender, _, member)
-		if not SameGuild(payload) then return false, "wrong-guild" end
-		if not RightProtocol(payload) then return false, "protocol" end
+	local function OnSummary(payload, sender, _, member)
 		if type(payload.m) ~= "table" then return false, "malformed" end
 		-- a summary in parts: kept until every part is in (a newer summary from the same peer starts over)
 		local parts = tonumber(payload.parts) or 1
@@ -385,14 +383,11 @@ function Sync.New(o)
 		if ms > s.stats.slowestRoundMs then s.stats.slowestRoundMs = ms end
 		if GK.Diagnostics and GK.Diagnostics.Note then GK.Diagnostics.Note(op .. ".summary", ms) end
 		return true
-	end)
+	end
 
 	-- D: records, taken only from the trusted ranks.
-	s.ep.Subscribe(kinds.delta, function(payload, sender, _, member)
-		if not SameGuild(payload) then return false, "wrong-guild" end
-		if not RightProtocol(payload) then return false, "protocol" end
+	local function OnDelta(payload, sender)   -- its sender's rank was judged at the rank gate (trusted only)
 		if type(payload.r) ~= "table" then return false, "malformed" end
-		if not Trusted(member) then return false, "untrusted-rank" end
 		local started = GK.ClockMs()
 		local taken = 0
 		local want = {}
@@ -420,7 +415,14 @@ function Sync.New(o)
 		if #want > 0 then SendSummary(sender, true, want) end
 		if GK.Diagnostics and GK.Diagnostics.Note then GK.Diagnostics.Note(op .. ".delta", GK.ClockMs() - started) end
 		return true
-	end)
+	end
+
+	-- connected from board B: GKNet1's letters into these, through guild, protocol, rank (records only from the trusted
+	-- ranks), combat. o.hold is the combat gate's holder (the live sync's Sync.Holding); a simulated player has none.
+	s.inputs = GK.Board.Connect(board, boardPart, { onHello = OnHello, onSummary = OnSummary, onDelta = OnDelta }, {
+		guildKey = o.guildKey, guildField = "g", protocol = Sync.PROTOCOL, protocolField = "v",
+		drop = function(reason) return false, reason end, ranks = { trusted = Trusted }, hold = o.hold,
+	}, s.ep.Subscribe)
 
 	--- A change made here: the record to the guild (and the group) at once, without its reason (a trusted peer asks
 	--- for that, above); the caller then sends a HELLO, so anyone who missed it catches up.
@@ -497,11 +499,12 @@ function Sync:OnEnable()
 		end,
 		Subscribe = function(kind, fn)
 			subscribed[#subscribed + 1] = kind
-			return GK.Net.Subscribe(kind, GK.Sync.Holding(fn, "exceptions"))
+			return GK.Net.Subscribe(kind, fn)
 		end,
 	}
 	live = Sync.New({
 		ep = ep,
+		hold = function(fn) return GK.Sync.Holding(fn, "exceptions") end,   -- board B's combat gate
 		store = Sync.LiveStore(),
 		guildKey = function() return GK.Ledger.GuildKey() end,
 		trustRank = Sync.TrustRank,

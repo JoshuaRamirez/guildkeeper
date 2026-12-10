@@ -1613,7 +1613,7 @@ GK.RegisterLocale("deDE", true, {
 	["WN_GK_H_BANDS"] = "Stufenbereiche sofort bereit, und Ihre eigenen",
 	["WN_GK_BANDS"] = "Eine neue Installation sucht **einen Bereich pro Stufe**, ohne Einrichtung. Ihre **Stufenbereiche gehören Ihnen**: ein Push ändert sie nicht mehr.",
 	["WN_GK_H_BOARDS"] = "Eine Prüfung für jede Sync-Nachricht",
-	["WN_GK_BOARDS"] = "Jede Nachricht eines anderen GuildKeeper durchläuft jetzt **dieselben vier Prüfungen in derselben Reihenfolge**: Ihre Gilde, Ihre Version, der Rang des Absenders, dann **wartet sie das Kampfende ab**. Eine für eine andere Gilde oder Version wird sofort verworfen, nicht erst nach dem Kampf.",
+	["WN_GK_BOARDS"] = "Jede Nachricht eines anderen GuildKeeper durchläuft jetzt **dieselben vier Prüfungen in derselben Reihenfolge**: Ihre Gilde, Ihre Version, der Rang des Absenders, dann **wartet sie das Kampfende ab**. Jetzt auch für **Kick-Ausnahmen und Entfernungen**: eine von **unterhalb der vertrauten Ränge wird sofort abgelehnt**, nicht erst nach dem Kampf.",
 	["WN_GK_H_SYNCFIX"] = "Eine verlässlichere Gilden-Synchronisierung",
 	["WN_GK_SYNCFIX"] = "**Jeder Begrüßer nennt dieselbe Nummer** für Neue: die des Gildenmeisters. **Eine zurückgezogene Sendung** gibt allen ihre eigenen Einstellungen zurück. Ausnahmen **warten den Kampf ab**, Begrüßer werden **nach Rang und Gilde geprüft**.",
 	["WN_REC_H"] = "Anwerben",

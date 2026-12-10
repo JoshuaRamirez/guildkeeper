@@ -92,11 +92,12 @@ function DepartureSync:OnEnable()
 		end,
 		Subscribe = function(kind, fn)
 			subscribed[#subscribed + 1] = kind
-			return GK.Net.Subscribe(kind, GK.Sync.Holding(fn, "departures"))
+			return GK.Net.Subscribe(kind, fn)
 		end,
 	}
 	live = DepartureSync.New({
 		ep = ep,
+		hold = function(fn) return GK.Sync.Holding(fn, "departures") end,   -- board B's combat gate
 		store = GK.ExceptionSync.LiveStore(GK.Departures),
 		guildKey = function() return GK.Ledger.GuildKey() end,
 		trustRank = GK.ExceptionSync.TrustRank,

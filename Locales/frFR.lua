@@ -1613,7 +1613,7 @@ GK.RegisterLocale("frFR", true, {
 	["WN_GK_H_BANDS"] = "Tranches de niveaux prêtes, et à vous",
 	["WN_GK_BANDS"] = "Une nouvelle installation cherche **une tranche par niveau**, sans réglage. Vos **tranches de niveaux sont à vous** : un envoi ne les change plus.",
 	["WN_GK_H_BOARDS"] = "Les mêmes contrôles pour chaque message de synchro",
-	["WN_GK_BOARDS"] = "Chaque message d'un autre GuildKeeper passe maintenant **les quatre mêmes contrôles, dans le même ordre** : votre guilde, votre version, le rang de l'expéditeur, puis il **attend la fin du combat**. Un message pour une autre guilde ou version est écarté tout de suite, et non après le combat.",
+	["WN_GK_BOARDS"] = "Chaque message d'un autre GuildKeeper passe maintenant **les quatre mêmes contrôles, dans le même ordre** : votre guilde, votre version, le rang de l'expéditeur, puis il **attend la fin du combat**. Désormais aussi pour **les exceptions d'exclusion et les renvois** : un message venu **d'en dessous des rangs de confiance est refusé tout de suite**, et non après le combat.",
 	["WN_GK_H_SYNCFIX"] = "Une synchronisation de guilde plus sûre",
 	["WN_GK_SYNCFIX"] = "**Chaque accueillant annonce le même numéro** pour un nouveau : celui du maître de guilde. **Retirer un envoi** rend à chacun ses propres réglages. Les exceptions **attendent la fin du combat**, les accueils sont **vérifiés par rang et guilde**.",
 	["WN_REC_H"] = "Recrutement",

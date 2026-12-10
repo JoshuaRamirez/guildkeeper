@@ -1631,7 +1631,7 @@ GK.RegisterLocale("enUS", false, {
 	["WN_GK_H_BANDS"] = "Level bands ready, and yours to keep",
 	["WN_GK_BANDS"] = "A new install searches **one band per level** with nothing to set up. Your **level bands are your own**: a push no longer changes them.",
 	["WN_GK_H_BOARDS"] = "One set of checks for every sync message",
-	["WN_GK_BOARDS"] = "Every message from another GuildKeeper now passes **the same four checks, in the same order**: your guild, your version, the sender's rank, then it **waits out combat**. One meant for another guild or version is dropped at once, instead of after combat.",
+	["WN_GK_BOARDS"] = "Every message from another GuildKeeper now passes **the same four checks, in the same order**: your guild, your version, the sender's rank, then it **waits out combat**. Now also for **kick exceptions and removals**: one from **below the trusted ranks is refused at once**, instead of after combat.",
 	["WN_GK_H_SYNCFIX"] = "A steadier guild sync",
 	["WN_GK_SYNCFIX"] = "**Every greeter announces the same number** for a newcomer: the guild master's. **Withdrawing a push** gives everyone their own settings back. Kick exceptions **wait out combat**, and greeters' claims are **checked by rank and guild**.",
 	["WN_REC_H"] = "Recruiting",

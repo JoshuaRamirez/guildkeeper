@@ -151,11 +151,15 @@ Board.gates = {
 
 	--- rank: the sender's rank may say this. ctx.rank(member) answers; with none, any guildmate may (the courier:
 	--- each record is judged by its topic's trust further on, Courier's Admit and Believed).
-	rank = { id = "rank", title = "sender's rank", make = function(next, ctx)
-		local rank, drop = ctx.rank, ctx.drop
+	--- A wire may name its own rule (opts.rank = "trusted"): ctx.ranks[that] answers for it.
+	rank = { id = "rank", title = "sender's rank", make = function(next, ctx, w)
+		local named = w and w.opts and w.opts.rank
+		local rank, drop = (named and ctx.ranks and ctx.ranks[named]) or ctx.rank, ctx.drop
+		if named and not rank then error("Board: the wire " .. w.from .. " -> " .. w.to .. " needs rank rule " .. named, 3) end
+		-- no rule: any guildmate (GKNet1 hands on only senders in my guild), and the gate is the pin itself
+		if not rank then return next end
 		return function(payload, sender, channel, member)
-			if type(member) ~= "table" then return drop("non-guild") end
-			if rank and not rank(member, payload) then return drop("untrusted-rank") end
+			if not rank(member, payload) then return drop("untrusted-rank") end
 			return next(payload, sender, channel, member)
 		end
 	end },
@@ -243,7 +247,7 @@ function Board.Table()
 			local gates = {}
 			for i, g in ipairs(w.gates) do gates[i] = { g, Board.gates[g].title } end
 			wires[#wires + 1] = { from = w.from, to = w.to, label = w.label, gates = gates, inbound = w.inbound,
-				note = w.opts.note, call = w.opts.call }
+				note = w.opts.note, call = w.opts.call, rank = w.opts.rank }
 		end
 		t[#t + 1] = { id = id, title = b.title, parent = b.parent, parts = parts, wires = wires }
 	end

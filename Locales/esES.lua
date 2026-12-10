@@ -1613,7 +1613,7 @@ GK.RegisterLocale("esES", true, {
 	["WN_GK_H_BANDS"] = "Franjas de nivel listas, y tuyas",
 	["WN_GK_BANDS"] = "Una instalación nueva busca **una franja por nivel** sin configurar nada. Tus **franjas de nivel son tuyas**: un envío ya no las cambia.",
 	["WN_GK_H_BOARDS"] = "Las mismas comprobaciones para cada mensaje de sincronización",
-	["WN_GK_BOARDS"] = "Cada mensaje de otro GuildKeeper pasa ahora **las mismas cuatro comprobaciones, en el mismo orden**: tu hermandad, tu versión, el rango de quien lo envía, y luego **espera a que acabe el combate**. Uno para otra hermandad u otra versión se descarta al momento, no después del combate.",
+	["WN_GK_BOARDS"] = "Cada mensaje de otro GuildKeeper pasa ahora **las mismas cuatro comprobaciones, en el mismo orden**: tu hermandad, tu versión, el rango de quien lo envía, y luego **espera a que acabe el combate**. Ahora también para **las excepciones de expulsión y las expulsiones**: uno de **por debajo de los rangos de confianza se rechaza al momento**, no después del combate.",
 	["WN_GK_H_SYNCFIX"] = "Una sincronización de hermandad más fiable",
 	["WN_GK_SYNCFIX"] = "**Todos los que saludan anuncian el mismo número** para un nuevo: el del maestro. **Retirar un envío** devuelve a cada uno sus propios ajustes. Las excepciones **esperan a que acabe el combate** y los saludos se **comprueban por rango y hermandad**.",
 	["WN_REC_H"] = "Reclutamiento",
