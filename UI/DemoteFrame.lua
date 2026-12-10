@@ -63,7 +63,7 @@ local COLUMNS = {
 
 -- What each column shows for a member.
 local CELL_TEXT = {
-	place = function(rec) return GK.Demote.PlaceText(rec.joinPlace, rec.placeApprox) end,
+	place = function(rec) return GK.Demote.PlaceText(rec.joinPlace) end,
 	name = function(rec) return rec.name end,
 	rank = function(rec) return rec.rank end,
 	level = function(rec) return tostring(rec.level) end,
@@ -1055,10 +1055,10 @@ local function NewPage(spec)
 			tooltip = function(rec, why)
 				local lines = {}
 				-- Their number in the guild, as the game's own roster shows it on hover: "#207, joined 18 Nov".
-				local placeLine, approximate
-				if GK.JoinTip then placeLine, approximate = GK.JoinTip.For(rec.full or rec.name) end
+				local placeLine, how
+				if GK.JoinTip then placeLine, how = GK.JoinTip.For(rec.full or rec.name) end
 				if placeLine then lines[#lines + 1] = { placeLine, 1, 0.82, 0 } end
-				if approximate then lines[#lines + 1] = { L["PLACE_APPROX_TIP"], 0.7, 0.7, 0.7 } end
+				if how then lines[#lines + 1] = { L["PLACE_HOW_" .. how:upper()], 0.7, 0.7, 0.7 } end
 				if why then lines[#lines + 1] = { format(L[spec.cant], L[why]), warnC[1], warnC[2], warnC[3] } end
 				-- Remove (2.12.0): why they are on the list.
 				if rec.marked then lines[#lines + 1] = { GK.Demote.MarkText(rec.marked), demoteC[1], demoteC[2], demoteC[3] } end

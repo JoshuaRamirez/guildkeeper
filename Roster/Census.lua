@@ -555,25 +555,25 @@ end
 -- in join order (Census.Current's order: join date, then the earliest record of them, then name), so it moves up when someone ahead
 -- leaves and a newcomer is always last. Worked out on each ask, never stored, so it cannot go stale.
 
---- Every current member's place in join order: fullName -> place (1 for the longest in the guild),
---- how many current members there are, and which places are approximate (fullName -> true;
---- Census.ApproximatePlaces).
+--- Every current member's place in join order (Census.JoinOrder): fullName -> place (1 for the longest in the
+--- guild), how many current members there are, and how each place was set: fullName -> "exact", "message" or
+--- "random".
 function Census.JoinPlaces(guildKey, now)
-	local current = Census.Current(guildKey)
+	local ordered, how = Census.JoinOrder(guildKey, now)
 	local places = {}
-	for i = 1, #current do places[current[i].fullName] = i end
-	return places, #current, Census.ApproximatePlaces(current, now)
+	for i = 1, #ordered do places[ordered[i].fullName] = i end
+	return places, #ordered, how
 end
 
---- A current member's place in join order, their record, and whether the place is approximate; nil when
---- they are not a current member. `name` may carry a realm or not.
+--- A current member's place in join order, their record, and how the place was set ("exact", "message" or
+--- "random"); nil when they are not a current member. `name` may carry a realm or not.
 function Census.JoinPlace(name, guildKey, now)
 	local record = Census.Find(name, guildKey)
 	if not record then return nil end
-	local places, _, approx = Census.JoinPlaces(guildKey, now)
+	local places, _, how = Census.JoinPlaces(guildKey, now)
 	local place = places[record.fullName]
 	if not place then return nil end
-	return place, record, approx[record.fullName] == true
+	return place, record, how[record.fullName]
 end
 
 -- ---------------------------------------------------------------------------
@@ -648,6 +648,205 @@ end
 local function LogOrdered(a, b)
 	local la, lb = a.joinLog, b.joinLog
 	return type(la) == "table" and type(lb) == "table" and la.snap == lb.snap and la.pos ~= lb.pos
+end
+
+-- ---------------------------------------------------------------------------
+-- Join order within a shared hour (2026-12-09)
+-- ---------------------------------------------------------------------------
+-- The guild lead, 9 Dec 23:02: "for those known only to the hour set them in order of their known time to say
+-- something in the guild. for those who that doesn't slot randomize them. give everyone an index."
+--
+-- Every member gets one plain number. A member whose own join time is exact (KNOWN), or whose possible join time
+-- overlaps nobody else's, is placed by it ("exact"). Anyone else is placed by the first time GuildKeeper knows them
+-- to have said something in guild chat, when that falls inside their possible join window ("message"): they had
+-- joined by then. Failing that, at a point in their window drawn from a hash of their name and join time
+-- ("random"): random among themselves, but the same on every reload and on every officer's screen.
+
+--- A fixed number in [0, 1) for a member, the same on every reload: a hash of the name and the join second.
+function Census.SeedFraction(record)
+	local text = (record.fullName or "") .. "@" .. tostring(math.floor(record.joinedAt or record.firstSeen or 0))
+	local h = 5381
+	for i = 1, #text do h = (h * 33 + text:byte(i)) % 2147483647 end
+	return h / 2147483647
+end
+
+--- Notes that a member said something in guild chat at `at`: kept as `firstSpoke`, the earliest known, and only
+--- from this membership (not before their possible join window). True when it changed the record.
+function Census.NoteSpoke(name, at, guildKey)
+	if type(name) ~= "string" or name == "" or type(at) ~= "number" then return false end
+	local record = Census.Get(name, guildKey) or Census.Find(name, guildKey)
+	if not record or record.left then return false end
+	local lo = Census.JoinWindow(record, at)
+	if at < lo then return false end
+	if record.firstSpoke and record.firstSpoke <= at then return false end
+	record.firstSpoke = at
+	return true
+end
+
+--- Notes that his own guild-chat line at `at` welcomed a member: kept as `welcomedAt`, the earliest of this
+--- membership. The guild lead, 9 Dec 23:04: "you can also actually read my welcomes - their timestamp provides a
+--- clue too!" A welcome comes moments after the join, so it orders a shared hour ahead of a first message.
+function Census.NoteWelcomed(name, at, guildKey)
+	if type(name) ~= "string" or name == "" or type(at) ~= "number" then return false end
+	local record = Census.Get(name, guildKey)
+	if not record or record.left then return false end
+	local lo = Census.JoinWindow(record, at)
+	if at < lo then return false end
+	if record.welcomedAt and record.welcomedAt <= at then return false end
+	record.welcomedAt = at
+	return true
+end
+
+--- The members a line of his names: each word and each pair of words looked up in `byLower` (lower-case full name
+--- -> full name), so a line costs a few lookups, never a search per member. Calls fn(fullName) for each.
+function Census.NamesIn(text, byLower, fn)
+	if type(text) ~= "string" then return end
+	local words = {}
+	for w in text:gmatch("[^%s,.!?;:()\"]+") do words[#words + 1] = w:lower() end
+	local seen = {}
+	for i = 1, #words do
+		local one, two = words[i], words[i + 1] and (words[i] .. " " .. words[i + 1]) or nil
+		for _, k in ipairs({ two or "", one }) do
+			local full = byLower[k]
+			if full and not seen[full] then seen[full] = true; fn(full) end
+		end
+	end
+end
+
+--- Notes his own guild line `text` at `at`: every current member it names is marked welcomed then.
+function Census.NoteWelcomeLine(text, at, guildKey)
+	local members = Census.Members(guildKey)
+	if not members then return 0 end
+	local byLower = {}
+	for fullName, record in pairs(members) do
+		if type(record) == "table" and not record.left then byLower[fullName:lower()] = fullName end
+	end
+	local n = 0
+	Census.NamesIn(text, byLower, function(full) if Census.NoteWelcomed(full, at, guildKey) then n = n + 1 end end)
+	return n
+end
+
+--- Every current member in join order, and how each place was set (fullName -> "exact"|"welcome"|"message"|"random").
+---
+--- Members whose join time is exact (KNOWN), or whose possible join window overlaps nobody else's, stand at their
+--- join time. The rest come in groups: everyone the same read gave the same join time and grade (the event log's
+--- whole hour, one roster read's bracket, the first sweep's floor). Each group gets as many moments inside its
+--- window as it has members, drawn from the seeded hash. Members who have said something in guild chat take those
+--- moments in the order they first spoke ("message"); members who have not are dealt in by the hash ("random").
+function Census.JoinOrder(guildKey, now)
+	now = now or GK.Now()
+	local current = Census.Current(guildKey)
+	local approx = Census.ApproximatePlaces(current, now)
+	local keys, how, groups, groupOrder = {}, {}, {}, {}
+	for i = 1, #current do
+		local r = current[i]
+		if (r.tenureFrom or SINCE) == KNOWN or not approx[r.fullName] then
+			keys[r] = r.joinedAt or r.firstSeen or 0
+			how[r.fullName] = "exact"
+		else
+			local id = (r.tenureFrom or SINCE) .. "@" .. tostring(r.joinedAt or r.firstSeen or 0)
+			if not groups[id] then groups[id] = {}; groupOrder[#groupOrder + 1] = id end
+			local g = groups[id]
+			g[#g + 1] = r
+		end
+	end
+	for _, id in ipairs(groupOrder) do
+		local g = groups[id]
+		local lo, hi = Census.JoinWindow(g[1], now)
+		-- the moments: one per member, from each member's hash, in time order
+		local slots = {}
+		for i = 1, #g do slots[i] = Census.SeedFraction(g[i]) end
+		table.sort(slots)
+		for i = 1, #slots do
+			slots[i] = (lo == -math.huge) and (hi - 1 + slots[i]) or (lo + slots[i] * (hi - lo))
+		end
+		-- one read of the guild event log listed the whole group: its order is the join order
+		local snap = type(g[1].joinLog) == "table" and g[1].joinLog.snap or nil
+		local logged = snap ~= nil
+		for i = 1, #g do
+			if not (type(g[i].joinLog) == "table" and g[i].joinLog.snap == snap and g[i].joinLog.pos) then logged = false end
+		end
+		if logged then
+			table.sort(g, function(a, b) return a.joinLog.pos < b.joinLog.pos end)
+			for i = 1, #g do keys[g[i]] = slots[i]; how[g[i].fullName] = "exact" end
+			g = {}
+		end
+		-- who has no clue: dealt a moment by their hash; the rest take the others in the order of their clue: his
+		-- welcome to them when there is one (it follows the join by moments), else their first guild message
+		local spoke, silent, clue = {}, {}, {}
+		for i = 1, #g do
+			local r = g[i]
+			if type(r.welcomedAt) == "number" then clue[r] = r.welcomedAt
+			elseif type(r.firstSpoke) == "number" then clue[r] = r.firstSpoke end
+			if clue[r] then spoke[#spoke + 1] = r else silent[#silent + 1] = r end
+		end
+		table.sort(spoke, function(a, b)
+			if clue[a] ~= clue[b] then return clue[a] < clue[b] end
+			return (a.fullName or "") < (b.fullName or "")
+		end)
+		table.sort(silent, function(a, b) return (a.fullName or "") < (b.fullName or "") end)
+		local taken = {}
+		for _, r in ipairs(silent) do
+			local at = math.floor(Census.SeedFraction(r) * #slots) + 1
+			while taken[at] do at = at % #slots + 1 end
+			taken[at] = true
+			keys[r] = slots[at]
+			how[r.fullName] = "random"
+		end
+		local j = 1
+		for _, r in ipairs(spoke) do
+			while taken[j] do j = j + 1 end
+			taken[j] = true
+			keys[r] = slots[j]
+			how[r.fullName] = type(r.welcomedAt) == "number" and "welcome" or "message"
+		end
+	end
+	local ordered = {}
+	for i = 1, #current do ordered[i] = current[i] end
+	table.sort(ordered, function(a, b)
+		local ka, kb = keys[a], keys[b]
+		if ka ~= kb then return ka < kb end
+		return (a.fullName or "") < (b.fullName or "")
+	end)
+	return ordered, how
+end
+
+--- Reads the chat history GuildKeeper keeps (Chat/Recorder.lua's lines) for each member's first guild message,
+--- `slice` lines at a time from line `from`. Returns the next line to read (nil when done) and how many records
+--- changed. Names are matched through one table built per call, never a search per line.
+function Census.ScanSpoken(lines, from, slice, guildKey)
+	if type(lines) ~= "table" then return nil, 0 end
+	local members = Census.Members(guildKey)
+	if not members then return nil, 0 end
+	local byShort, byLower = {}, {}
+	for fullName, record in pairs(members) do
+		if type(record) == "table" and not record.left then
+			byShort[(GK.SplitFullName(fullName) or fullName):lower()] = fullName
+			byLower[fullName:lower()] = fullName
+		end
+	end
+	from = from or 1
+	local last = math.min(#lines, from + (slice or 500) - 1)
+	local changed = 0
+	for i = from, last do
+		local line = lines[i]
+		local t, ev, who, flags, rest
+		if type(line) == "string" then
+			t, ev, who, flags, rest = line:match("^%d+\t(%d+)\t([^\t]*)\t%d+\t([^\t]*)\t[^\t]*\t[^\t]*\t([^\t]*)\t(.*)$")
+		end
+		-- his own guild lines (flag o) are his welcomes: each member they name was welcomed then
+		if t and ev == "GUILD" and flags and flags:find("o", 1, true) then
+			Census.NamesIn(rest, byLower, function(full)
+				if Census.NoteWelcomed(full, tonumber(t), guildKey) then changed = changed + 1 end
+			end)
+		end
+		if t and ev == "GUILD" and who ~= "" then
+			local key = members[who] and who or byShort[(GK.SplitFullName(who) or who):lower()]
+			if key and Census.NoteSpoke(key, tonumber(t), guildKey) then changed = changed + 1 end
+		end
+	end
+	if last >= #lines then return nil, changed end
+	return last + 1, changed
 end
 
 --- The current members whose place is APPROXIMATE: someone else may have joined within their window

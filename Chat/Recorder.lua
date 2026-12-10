@@ -386,6 +386,12 @@ function CR.Record(db, event, text, who, channelName, guid, now, x)
 	lines[#lines + 1] = line
 	-- a tenth over the limit, the oldest go: outside combat only (the trim's rule); in combat it waits for the next line
 	if #lines > db.settings.cap + math.floor(db.settings.cap / 10) and not InCombat() then CR.Compact(db) end
+	-- a member's first guild message orders them among others who joined in the same hour (Census.JoinOrder)
+	if short == "GUILD" and not secret and GK.Census and GK.Census.NoteSpoke then
+		pcall(GK.Census.NoteSpoke, who, now)
+		-- his own guild line: a welcome, whose time orders the people it names (Census.NoteWelcomeLine)
+		if flags:find("o", 1, true) and GK.Census.NoteWelcomeLine then pcall(GK.Census.NoteWelcomeLine, text, now) end
+	end
 	if CR.OnLine then CR.OnLine(line) end
 	return line
 end
@@ -560,6 +566,28 @@ function Recorder:OnEnable()
 	CR.ApplyLogging(CR.db, true)
 	local n = CR.Trim(CR.db)   -- the trim at login
 	if n then CR.trimmed = CR.trimmed + n end
+	CR.ScanSpoken()
+end
+
+--- Reads the kept guild lines for each member's first guild message (Census.ScanSpoken), 500 lines a frame from
+--- a few seconds after login, so a long history never holds up a frame. Each login reads it all again: a trim
+--- moves the lines, and the earliest of them only ever stays or gets earlier.
+function CR.ScanSpoken()
+	if not (GK.Census and GK.Census.ScanSpoken and CR.db) then return end
+	local from = 1
+	CR.spokenScanned = 0
+	local function Step()
+		if not CR.db then return end
+		local nextFrom, changed = GK.Census.ScanSpoken(CR.db.lines, from, 500)
+		CR.spokenScanned = CR.spokenScanned + (changed or 0)
+		if nextFrom then
+			from = nextFrom
+			GK.After(0, Step)
+		else
+			CR.spokenDone = true
+		end
+	end
+	GK.After(5, Step)
 end
 
 --- Takes back what OnInit registered. The store stays as it is.

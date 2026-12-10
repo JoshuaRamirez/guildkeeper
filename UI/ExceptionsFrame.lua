@@ -86,17 +86,12 @@ end
 function UI.Rows(now)
 	now = now or GK.Now()
 	local out = {}
-	local places, approx = {}, {}
-	if GK.Census and GK.Census.JoinPlaces then
-		local p, _, a = GK.Census.JoinPlaces(nil, now)
-		places, approx = p or {}, a or {}
-	end
+	local places = GK.Census and GK.Census.JoinPlaces and GK.Census.JoinPlaces(nil, now) or {}
 	for _, entry in ipairs(GK.Policy.KickExceptions()) do
 		local origin = entry.origin or "file"
 		local census = GK.Census and GK.Census.Find and GK.Census.Find(entry.name)
 		out[#out + 1] = {
 			place = census and places[census.fullName] or nil,
-			placeApprox = census and approx[census.fullName] == true or nil,
 			name = entry.name,
 			left = GK.Exceptions.EndDate(entry),
 			["until"] = GK.Exceptions.UntilText(entry, now),
@@ -330,7 +325,7 @@ local function Build(parent)
 	for _, col in ipairs(COLUMNS) do
 		cols[#cols + 1] = { key = col.key, label = L[col.label], x = col.x, w = col.w,
 			font = GK.Style.ROLES[(col.key == "left" or col.key == "place") and "LABEL" or "BODY"].font,
-			text = col.key == "place" and function(rec) return rec.place and GK.Demote.PlaceText(rec.place, rec.placeApprox) or "" end
+			text = col.key == "place" and function(rec) return rec.place and GK.Demote.PlaceText(rec.place) or "" end
 				or function(rec) return rec[col.key] end }
 	end
 	view = GK.ListView.New(frame, {
@@ -343,10 +338,10 @@ local function Build(parent)
 		tooltip = function(rec)
 			local lines = { { rec.name, 1, 0.82, 0 } }
 			-- Their number in the guild (2026-12-09), the line the game's own roster shows on hover.
-			local placeLine, approximate
-			if rec.place and GK.JoinTip then placeLine, approximate = GK.JoinTip.For(rec.name) end
+			local placeLine, how
+			if rec.place and GK.JoinTip then placeLine, how = GK.JoinTip.For(rec.name) end
 			if placeLine then lines[#lines + 1] = { placeLine, 1, 0.82, 0 } end
-			if approximate then lines[#lines + 1] = { L["PLACE_APPROX_TIP"], 0.7, 0.7, 0.7 } end
+			if how then lines[#lines + 1] = { L["PLACE_HOW_" .. how:upper()], 0.7, 0.7, 0.7 } end
 			lines[#lines + 1] = { rec["until"], 1, 1, 1 }
 			lines[#lines + 1] = { format(L["EXEMPT_TIP_ADDED"], rec.added ~= "" and rec.added or "?", rec.by), 0.7, 0.7, 0.7 }
 			if rec.why ~= "" then lines[#lines + 1] = { rec.why, 1, 1, 1 } end

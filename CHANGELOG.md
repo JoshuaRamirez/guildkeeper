@@ -75,6 +75,16 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
 
 ## [Unreleased]
 
+### Changed
+
+- **Every member a plain join-order number; shared hours ordered by first guild message** (the guild lead, 9 Dec
+  23:02: "for those known only to the hour set them in order of their known time to say something in the guild. for
+  those who that doesn't slot randomize them. give everyone an index."). `Census.JoinOrder`, `Census.NoteSpoke`,
+  `Census.ScanSpoken`, `Census.SeedFraction`; the hover's `PLACE_HOW_*` line. Then (9 Dec 23:04, "you can also
+  actually read my welcomes - their timestamp provides a clue too!") his own guild lines are read as welcomes
+  (`Census.NoteWelcomeLine`, `welcomedAt`), ahead of a first message. On his 8 Dec file: 859 exact, 7 by his
+  welcome, 28 by first message, 84 at random of 978; Powerword Depressed #207, exact.
+
 ### Added
 
 - **A "#" column: each member's place in the guild by join order** (the guild lead, 2026-12-09: "i want to see what

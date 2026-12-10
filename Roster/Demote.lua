@@ -69,11 +69,7 @@ function Demote.ReadRoster(now)
 	local missing = 0
 	-- Each member's place in the guild by join date (Census.JoinPlaces: 1 is the longest in the guild),
 	-- worked out once for the whole roster, so a filter or a sort never changes anyone's number.
-	local places, approx = {}, {}
-	if GK.Census and GK.Census.JoinPlaces then
-		local p, _, a = GK.Census.JoinPlaces(nil, now)
-		places, approx = p or {}, a or {}
-	end
+	local places = GK.Census and GK.Census.JoinPlaces and GK.Census.JoinPlaces(nil, now) or {}
 	for i = 1, total do
 		local name, rankName, rankIndex, level, className, _, _, _, online,
 			_, classFile = api.GetGuildRosterInfo(i)
@@ -88,7 +84,6 @@ function Demote.ReadRoster(now)
 			rec.joinedAt = census and census.joinedAt or nil
 			rec.joinGrade = census and census.tenureFrom or nil
 			rec.joinPlace = census and places[census.fullName] or nil
-			rec.placeApprox = census and approx[census.fullName] == true or nil
 			list[#list + 1] = rec
 			if short == myName then me = rec end
 		end
@@ -114,11 +109,10 @@ end
 
 --- The "#" column (2026-12-09): the member's place in the guild by join order, "#207", or "?" when the
 --- census does not know them yet. The guild lead: "i want to see what number everyone is in the guild in
---- the roster". "~#207" when the place is approximate (Census.ApproximatePlaces): "~" as the join dates
---- mark theirs, because the game's font has no "≈".
-function Demote.PlaceText(place, approximate)
+--- the roster". Every member a plain number ("give everyone an index", 9 Dec 23:02); the hover says how it was set.
+function Demote.PlaceText(place)
 	if type(place) ~= "number" then return "?" end
-	return (approximate and "~#" or "#") .. tostring(place)
+	return "#" .. tostring(place)
 end
 
 --- The join date and how sure it is (2.5.18). The guild lead, 2026-11-21:
