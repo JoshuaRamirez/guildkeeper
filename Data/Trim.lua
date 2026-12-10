@@ -338,6 +338,22 @@ Trim.STORES = {
 		end },
 }
 
+--- How many shared recruiting contacts the sync has dropped as past their window (Core/Courier.lua, EXPIRY), over
+--- every guild's copy, and when it last did: count, realm time or nil.
+function Trim.ContactsExpired()
+	local saved = GK.db and GK.db.courier
+	local count, at = 0, nil
+	for _, g in pairs(saved and saved.guilds or {}) do
+		local st = type(g) == "table" and type(g.topics) == "table" and g.topics["gk.contacts"] or nil
+		if type(st) == "table" then
+			count = count + (tonumber(st.expired) or 0)
+			local when = tonumber(st.expiredAt)
+			if when and (not at or when > at) then at = when end
+		end
+	end
+	return count, at
+end
+
 function Trim.Store(key)
 	for _, s in ipairs(Trim.STORES) do
 		if s.key == key then return s end

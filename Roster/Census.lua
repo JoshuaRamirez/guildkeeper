@@ -61,6 +61,19 @@ function Census.Supersedes(incoming, existing)
 	return (RANK[incoming] or 0) > (RANK[existing] or 0)
 end
 
+--- Whether a join date `at` graded `grade` should replace the one held (`heldAt`, graded `heldGrade`).
+---
+--- The better grade, as Supersedes; and between two FLOORS (SINCE), the earlier. A floor says "in the guild at least
+--- since then", so an earlier floor is strictly more of the same evidence and never counts tenure down. This is how
+--- an officer who installed GuildKeeper recently (every member floored at "today") takes the guild master's older
+--- floors by sync (9 Dec 2026: a Knight's promote rule held all 730 Neophytes as "join date not known yet" while the
+--- guild master's identical rule promoted). Two OBSERVED dates stay first-wins, for the reason Supersedes gives.
+function Census.Better(grade, at, heldGrade, heldAt)
+	if Census.Supersedes(grade, heldGrade) then return true end
+	return grade == SINCE and heldGrade == SINCE and type(at) == "number" and type(heldAt) == "number"
+		and at < heldAt
+end
+
 -- The same nominal reduction Blizzard's own display uses, and the same one
 -- Retail/Addons/GuildPrune settled on. Months are 30 days and years are 365,
 -- so a member offline for years carries an error measured in days.
@@ -141,7 +154,7 @@ function Census.NoteJoin(fullName, at, grade, guildKey)
 		return false
 	end
 
-	if not Census.Supersedes(grade, record.tenureFrom) then return false end
+	if not Census.Better(grade, at, record.tenureFrom, record.joinedAt) then return false end
 
 	-- Blizzard's GetGuildEventInfo truncates elapsed times under 1 hour to
 	-- (0,0,0,0), so EventLog.Harvest computes `at = now` > `record.firstSeen`.
@@ -227,7 +240,7 @@ local function Upsert(members, index, now, firstEver)
 		members[name] = record
 
 		local held = pending[name]
-		if held and Census.Supersedes(held.grade, record.tenureFrom) then
+		if held and Census.Better(held.grade, held.at, record.tenureFrom, record.joinedAt) then
 			local at = held.at
 			if held.grade == LOGGED and record.firstSeen and record.firstSeen > 0 and at > record.firstSeen then
 				at = record.firstSeen

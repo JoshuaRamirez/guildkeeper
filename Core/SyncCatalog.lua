@@ -255,28 +255,41 @@ Sync.WATCH = {
 	end,
 }
 
---- The census's join dates: the better grade wins (Census.Supersedes), never the newer write. Officers' only: a
---- join date decides promotions (Policy's inGuildFor), so a member must not be able to write one.
-Sync.CENSUS = {
-	id = "gk.census", addon = "GuildKeeper", title = "SYNC_T_CENSUS", trust = "trusted",
-	available = function() return GK.Census ~= nil and Bucket() ~= nil end,
-	snapshot = function()
-		local out = {}
-		for name, r in pairs(GK.Census.Members() or {}) do
-			if type(r) == "table" and r.joinedAt and r.tenureFrom then out[name] = { j = r.joinedAt, g = r.tenureFrom } end
-		end
-		return out
-	end,
-	apply = function(name, v)
-		-- a removal is refused: a join date is an observation the census keeps (it never removes rows itself)
-		if type(v) ~= "table" or type(v.j) ~= "number" then return false end
-		GK.Census.NoteJoin(name, v.j, v.g)
-		return true
-	end,
-	better = function(mine, theirs)
-		return type(theirs) ~= "table" or GK.Census.Supersedes(mine.g, theirs.g)
-	end,
-}
+--- The census's join dates: the better date wins (Census.Better: the better grade, or between two floors the
+--- earlier), never the newer write. Written by officers only: a join date decides promotions (Policy's inGuildFor),
+--- so a member must not be able to write one. Every rank TAKES them (9 Dec 2026, his words: "share join dates with
+--- Knights so their Promoter matches mine"): a Knight who installed recently holds "in the guild since today" floors
+--- for everyone, and before Census.Better the guild master's older floors of the same grade never replaced them, so
+--- his promote rule held every member as "join date not known yet".
+--- `guildKey` (optional) is a fn() -> the census's guild key; absent, the current guild's. The tests build one topic
+--- per simulated player over its own census.
+function Sync.CensusTopic(guildKey)
+	local function Key() return guildKey and guildKey() or nil end
+	return {
+		id = "gk.census", addon = "GuildKeeper", title = "SYNC_T_CENSUS", trust = "trusted",
+		available = function()
+			return GK.Census ~= nil and (guildKey and GK.Ledger.Bucket(Key()) or Bucket()) ~= nil
+		end,
+		snapshot = function()
+			local out = {}
+			for name, r in pairs(GK.Census.Members(Key()) or {}) do
+				if type(r) == "table" and r.joinedAt and r.tenureFrom then out[name] = { j = r.joinedAt, g = r.tenureFrom } end
+			end
+			return out
+		end,
+		apply = function(name, v)
+			-- a removal is refused: a join date is an observation the census keeps (it never removes rows itself)
+			if type(v) ~= "table" or type(v.j) ~= "number" then return false end
+			GK.Census.NoteJoin(name, v.j, v.g, Key())
+			return true
+		end,
+		better = function(mine, theirs)
+			return type(theirs) ~= "table" or GK.Census.Better(mine.g, mine.j, theirs.g, theirs.j)
+		end,
+	}
+end
+
+Sync.CENSUS = Sync.CensusTopic()
 
 --- The kick list's marks: officers only, and private (a mark's reason is the guild lead's).
 Sync.MARKS = {

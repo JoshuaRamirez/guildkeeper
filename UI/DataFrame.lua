@@ -65,6 +65,13 @@ function UI.ExemptText()
 			if not ok then count, bytes = 0, 0 end
 			lines[#lines + 1] = L["DATA_EXEMPT_LINE"]:format(L[store.label], GK.GroupDigits(count or 0), UI.Size(bytes),
 				L[store.exempt])
+			-- the sync's copy also loses every shared contact past its window by itself (2026-12-09): how many so far
+			if store.key == "courier" then
+				local expired, at = Trim.ContactsExpired()
+				if expired > 0 and at then
+					lines[#lines + 1] = L["DATA_CONTACTS_EXPIRED"]:format(GK.GroupDigits(expired), date("%m-%d %H:%M", at))
+				end
+			end
 		end
 	end
 	return table.concat(lines, "\n")

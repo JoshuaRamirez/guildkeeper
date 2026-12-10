@@ -45,6 +45,14 @@ select(2, ...).Loaded[#select(2, ...).Loaded + 1] = "Core/Courier.lua" -- stamp
 -- not hold and that was last written before my floor is refused, because it may be the ghost of one removed and
 -- forgotten. A guildmate back after longer than that purges what the others no longer hold (the rejoin).
 --
+-- EXPIRY (2026-12-09, the guild lead: "expire shared recruiting contacts past the 30-day window"). A topic whose
+-- records end by themselves (spec.expired: the recruiters' contacts, which block re-contact only for their window)
+-- loses them with no tombstone: every copy works out the same end from the value itself, so nobody needs telling. An
+-- expired record leaves the replica (c.Collect, in slices; and the scan, when its addon no longer lists it), is never
+-- taken from a guildmate (dropped "expired", so a copy on an older GuildKeeper cannot send it back), and nor is a
+-- removal of a record not held here, which is never asked for either (StaleVersion). The topic's saved state counts
+-- what went (`expired`, `expiredAt`) for the Data page.
+--
 -- CARRYING. A GuildKeeper keeps and passes on the topics of addons it does not have (Courier.CARRY_*: bounded), so an
 -- officer's GuildPolls results reach a member who has GuildPolls even when the only one online in between does not.
 
@@ -78,7 +86,7 @@ Courier.PEER_FRESH = 1800        -- seconds a guildmate's hello counts toward ch
 -- the Welcomer's claims W, the recruiters' contact claims R): Tests/courier.lua holds them apart
 Courier.KINDS = { HELLO = "C", BUCKETS = "B", KEYS = "P", DELTA = "E", VERIFY = "V" }
 Courier.DROPS = { "wrong-guild", "malformed", "ttl", "future", "beyond-horizon", "origin-not-member", "untrusted-rank",
-	"forged", "too-large", "private", "carry-full", "topic-off", "protocol" }
+	"forged", "too-large", "private", "carry-full", "topic-off", "protocol", "expired" }
 
 local Clock = GK.Clock
 
@@ -151,7 +159,7 @@ end
 local function NewStats()
 	local s = { sent = {}, heard = {}, dropped = {}, topics = {}, peers = {}, relays = 0, maxHops = 0, taken = 0,
 		applied = 0, tombstones = 0, gced = 0, zombies = 0, pending = 0, verified = 0, forged = 0, settingsApplied = 0,
-		settingsRank = 0, settingsBox = 0, pinsKept = 0, scans = 0, stamped = 0, bytesOut = 0 }
+		settingsRank = 0, settingsBox = 0, pinsKept = 0, scans = 0, stamped = 0, bytesOut = 0, expired = 0 }
 	for _, kind in pairs(Courier.KINDS) do s.sent[kind] = 0; s.heard[kind] = 0 end
 	for _, reason in ipairs(Courier.DROPS) do s.dropped[reason] = 0 end
 	return s
@@ -266,7 +274,7 @@ function Courier.New(o)
 	local function TopicStats(id)
 		local t = stats.topics[id]
 		if not t then
-			t = { out = 0, inn = 0, bytes = 0, taken = 0, tomb = 0, relays = 0, drops = 0 }
+			t = { out = 0, inn = 0, bytes = 0, taken = 0, tomb = 0, relays = 0, drops = 0, expired = 0 }
 			stats.topics[id] = t
 		end
 		return t
@@ -327,6 +335,44 @@ function Courier.New(o)
 		d.root = nil
 	end
 	c.Dirty = Dirty
+
+	--- Whether a record's value is past its topic's own end (spec.expired), at `now` (o.now() when nil). A topic
+	--- without an end, a carried topic (no spec here) and a removal never expire.
+	local function Expired(spec, v, now)
+		if not (spec and spec.expired) or v == nil then return false end
+		local ok, gone = pcall(spec.expired, v, now or o.now())
+		return ok and gone == true
+	end
+	c.Expired = Expired
+
+	--- Whether a version a guildmate lists (Courier.Version) for a key I do not hold is not worth asking for: in a topic
+	--- whose records end by themselves, a removal of a record I do not hold (Take drops it: its end was its removal
+	--- here, or I never had it). A live record is always asked for: only its value says whether it has ended (it may
+	--- name a longer window than mine), and Take judges that when it comes.
+	local function StaleVersion(spec, v)
+		if not (spec and spec.expired) then return false end
+		local parsed = Courier.ParseVersion(v)
+		return parsed ~= nil and parsed.d ~= nil
+	end
+
+	--- Takes an expired record out of the replica, with no tombstone, and counts it (this session, and saved for the
+	--- Data page). A record its addon took is taken back out of it too (`expired` in the apply's context).
+	local function Expire(id, spec, st, key, now)
+		local rec = st.rep[key]
+		if not rec then return end
+		st.rep[key] = nil
+		if st.held then st.held[key] = nil end
+		if c.encoded[id] then c.encoded[id][key] = nil end
+		if c.hashed[id] then c.hashed[id][key] = nil end
+		Dirty(id, key)
+		stats.expired = stats.expired + 1
+		TopicStats(id).expired = TopicStats(id).expired + 1
+		st.expired = (tonumber(st.expired) or 0) + 1
+		st.expiredAt = now
+		if rec.a and not rec.p and spec and spec.apply and Local(id) then
+			pcall(spec.apply, key, nil, { origin = rec.o, expired = true })
+		end
+	end
 
 	--- Builds a digest's missing buckets and its root. Gives way (o.breathe) after each bucket: false when a write came
 	--- in meanwhile (the digest was dropped or a bucket marked), and the caller builds again.
@@ -764,8 +810,13 @@ function Courier.New(o)
 				end
 			end
 		end
-		for key in pairs(theirs) do
-			if type(key) == "string" and not st.rep[key] and Courier.Bucket(key) == payload.b then theyHaveNewer = true end
+		-- (a record they list that is past every window I keep is not newer: it would be dropped as expired)
+		local spec = Spec(id)
+		for key, v in pairs(theirs) do
+			if type(key) == "string" and not st.rep[key] and Courier.Bucket(key) == payload.b
+				and not StaleVersion(spec, v) then
+				theyHaveNewer = true
+			end
 		end
 		return newer, theyHaveNewer
 	end
@@ -896,6 +947,12 @@ function Courier.New(o)
 	--- One incoming record. Returns "taken", "older", "same" or nil and why it was refused.
 	local function Take(id, spec, st, w, sender, senderMember)
 		if not Valid(w) then return nil, "malformed" end
+		-- a topic whose records end by themselves: an expired one is never taken back, whoever sends it (a copy on an
+		-- older GuildKeeper still holds it), and nor is a removal of one I do not hold (its end was its removal here)
+		if spec and spec.expired then
+			if w.d and not st.rep[w.k] then return nil, "expired" end
+			if not w.d and Expired(spec, w.v) then return nil, "expired" end
+		end
 		local originMember, why = Admit(spec, st, w)
 		if not originMember then return nil, why end
 		if originMember == true then originMember = nil end
@@ -1032,8 +1089,15 @@ function Courier.New(o)
 	--- next scan from taking it for new.
 	function c.HoldBelow(id, st)
 		local floor = FloorKnown(st)
-		for key, rec in pairs(st.rep) do
-			local stamp = rec.b and not rec.d and Clock.Decode(rec.h)
+		-- (2026-12-09) no floor, nothing below it: every stamp decoded for nothing, in one frame (31,000 contacts are
+		-- all stamped back). Else the keys first and in slices, since records may be written in while it gives way.
+		if floor <= 0 then return end
+		local keys = {}
+		for key in pairs(st.rep) do keys[#keys + 1] = key end
+		for i, key in ipairs(keys) do
+			if i % 10 == 0 then breathe(1) end
+			local rec = st.rep[key]
+			local stamp = rec and rec.b and not rec.d and Clock.Decode(rec.h)
 			if stamp and stamp.t < floor then
 				st.held = st.held or {}
 				st.held[key] = rec.x
@@ -1104,16 +1168,19 @@ function Courier.New(o)
 
 	--- The removal half of Diff: every record the snapshot no longer holds. Walks the replica's keys taken first:
 	--- records may be written into it while this gives way, and a table may not gain keys while pairs walks it.
-	local function DiffGone(st, snap, touched, cache, changed)
+	local function DiffGone(id, spec, st, snap, touched, cache, changed)
 		local keys = {}
 		for key in pairs(st.rep) do keys[#keys + 1] = key end
+		local now = o.now()
 		for i, key in ipairs(keys) do
 			if i % 10 == 0 then breathe(1) end
 			local rec = st.rep[key]
 			if snap[key] == nil then cache.encoded[key], cache.hashed[key] = nil, nil end
 			-- (a record gone meanwhile, or changed by a guildmate since the snapshot, is the next scan's)
 			if rec and not touched[key] then
-				if snap[key] == nil and rec.a and not rec.d then
+				if snap[key] == nil and not rec.d and Expired(spec, rec.v, now) then
+					Expire(id, spec, st, key, now)   -- past its end: gone everywhere at once, so no removal of mine
+				elseif snap[key] == nil and rec.a and not rec.d then
 					rec.a, rec.u = nil, true   -- written in, but the addon does not hold it: not a removal of mine
 				elseif snap[key] == nil and not rec.d and (rec.k or (not rec.p and not rec.u)) then
 					-- gone from the addon: a removal of mine (a kept value too: the addon held its own and removed it)
@@ -1139,9 +1206,14 @@ function Courier.New(o)
 		local encoded = c.encoded[id] or {}
 		local hashed = c.hashed[id] or {}
 		c.encoded[id], c.hashed[id] = encoded, hashed
+		local now = o.now()
 		for key, v in pairs(snap) do
 			breathe(1)
-			if type(key) == "string" and #key <= 120 and not touched[key] then
+			-- a value already past its topic's end is no record of mine (the addon's clock and mine may differ by a
+			-- second at the edge): left out, so it is never stamped and sent only to be dropped, and its record expires
+			if spec.expired and Expired(spec, v, now) then
+				snap[key] = nil
+			elseif type(key) == "string" and #key <= 120 and not touched[key] then
 				-- the value's hash and size, from the cache when it encodes to the same bytes as last time
 				local bytes = GK.Share.Encode(v)
 				local x = bytes and (encoded[key] == bytes and hashed[key] or nil)
@@ -1155,7 +1227,7 @@ function Courier.New(o)
 		for key in pairs(st.held or {}) do
 			if snap[key] == nil then st.held[key] = nil end
 		end
-		DiffGone(st, snap, touched, { encoded = encoded, hashed = hashed }, changed)
+		DiffGone(id, spec, st, snap, touched, { encoded = encoded, hashed = hashed }, changed)
 		c.scanning[id] = outer
 		return changed
 	end
@@ -1419,26 +1491,39 @@ function Courier.New(o)
 	--- Stops this courier: a timer it set (a follow-up hello) that fires later sends nothing.
 	function c.Stop() c.stopped = true end
 
-	--- Drops tombstones older than their topic's horizon and moves the topic's floor to the newest one dropped.
+	--- Drops tombstones older than their topic's horizon and moves the topic's floor to the newest one dropped; and
+	--- (2026-12-09) every record past its topic's own end (Expire). Gives way between records (o.breathe): it walks the
+	--- topics' ids and each replica's keys taken first, since records may be written in while it gives way.
+	--- Returns the tombstones dropped and the records expired.
 	function c.Collect()
 		local now = o.now()
-		local dropped = 0
-		for id, st in pairs(state.topics) do
+		local dropped, expired = 0, 0
+		local ids = {}
+		for id in pairs(state.topics) do ids[#ids + 1] = id end
+		for _, id in ipairs(ids) do
+			local st = state.topics[id]
 			local spec = Spec(id)
 			local horizon = spec and spec.horizon or Courier.HORIZON
-			for key, rec in pairs(st.rep) do
-				local stamp = rec.d and Clock.Decode(rec.h)
+			local keys = {}
+			for key in pairs(st and st.rep or {}) do keys[#keys + 1] = key end
+			for i, key in ipairs(keys) do
+				if i % 10 == 0 then breathe(1) end
+				local rec = st.rep[key]
+				local stamp = rec and rec.d and Clock.Decode(rec.h)
 				if stamp and now - stamp.t > horizon then
 					st.rep[key] = nil
 					st.floor = math.max(st.floor or 0, stamp.t)
 					Dirty(id, key)
 					dropped = dropped + 1
+				elseif rec and not rec.d and Expired(spec, rec.v, now) then
+					Expire(id, spec, st, key, now)
+					expired = expired + 1
 				end
 			end
-			c.HoldBelow(id, st)
+			if st then c.HoldBelow(id, st) end
 		end
 		stats.gced = stats.gced + dropped
-		return dropped
+		return dropped, expired
 	end
 
 	--- A topic's records are taken back into its addon after its Sync box comes on (the guild's copy wins), then

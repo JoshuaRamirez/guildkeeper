@@ -9,13 +9,21 @@ select(2, ...).Loaded[#select(2, ...).Loaded + 1] = "UI/WhisperWindow.lua" -- st
 -- it and have it show me a whisper history, and i'd like to have a mini im
 -- window there thats just slim and functional for temporary back and forth."
 --
--- WHERE THE WHISPERS COME FROM: ChatRecorder, and only ChatRecorder
--- (GK.ChatRecorder(), Core/Compat.lua; his decision of 2026-11-21: GuildKeeper
--- reads conversations from ChatRecorder, keeps no copy of its own and imports
--- nothing from WIM). Both directions, oldest first, with the time. A new
--- whisper either way redraws the window from ChatRecorder a moment after it
--- arrives. Without ChatRecorder the window says so, and shows only what is
--- said while it is open (held in memory for the window, never saved).
+-- WHERE THE WHISPERS COME FROM (2026-12-09, 0.10.1). Until then: ChatRecorder,
+-- and only ChatRecorder (his decision of 2026-11-21: GuildKeeper reads
+-- conversations, keeps no copy of its own and imports nothing from WIM). Since
+-- 2026-12-06 ChatRecorder is a stub and GuildKeeper's recorder keeps guild chat
+-- only, so the window said "ChatRecorder is not running" over a row whose
+-- tooltip quoted the person (the guild lead, 9 Dec 20:13: "nothing is showing
+-- up"). Now it reads, still saving no copy:
+--   * BoL Whispers' store (BoLWhispers.db: the conversation, and his pitch
+--     before they wrote back), the whisper addon that took ChatRecorder's place;
+--   * ChatRecorder's API, when an old one is still published;
+--   * every whisper this session, in and out, in memory (never saved);
+--   * the queue's own words: the row's reply and the ledger's saved reply, so a
+--     row with text never opens on an empty window.
+-- Both directions, oldest first, with the time; the same words from two
+-- sources are shown once.
 --
 -- One window, for one person at a time: a click on another row turns it to
 -- that person. Small, movable, closed with its X or Escape in the box.
@@ -58,7 +66,9 @@ local titleButton          -- the name in the title, shift-click to put it in ch
 WhisperWindow.FONT_MIN, WhisperWindow.FONT_MAX = 8, 24
 local target = nil         -- { key, name, realm, fullName }
 local scroll = 0           -- lines scrolled up from the newest
-local session = {}         -- without ChatRecorder: this window's lines only
+local heard = {}           -- this session's whispers, per person (lower-case short name): { t, dir, text }
+local HEARD_PER_PERSON, HEARD_PEOPLE = 50, 300
+local heardCount = 0
 
 local THEIRS = { 1.0, 0.5, 1.0 }
 local MINE   = { 0.6, 0.8, 1.0 }
@@ -85,24 +95,91 @@ end
 --- The whispers with `who` (a candidate, or a name), oldest first:
 --- { t, dir = "in" | "out", text }, at most `limit` (the newest).
 --- Empty without ChatRecorder.
-function WhisperWindow.History(who, limit)
-	if type(who) == "string" then who = { name = who } end
-	if type(who) ~= "table" then return {} end
-	local api = GK.ChatRecorder()
-	if not api or type(api.Conversation) ~= "function" then return {} end
-	local all, seen = {}, {}
+--- The short name, lower case, that keys a person here and in BoL Whispers.
+local function ShortKey(n)
+	if type(n) ~= "string" or n == "" or GK.API.IsSecret(n) then return nil end
+	local short = GK.SplitFullName(n) or n
+	short = (type(short) == "string" and short or n):gsub("%-.*$", ""):gsub("%s+", " ")
+	return short ~= "" and short:lower() or nil
+end
+
+--- BoL Whispers' lines for a person: the conversation, else the pitch kept apart until they write back.
+local function FromBoLWhispers(who, add)
+	local bw = rawget(_G, "BoLWhispers")
+	local db = type(bw) == "table" and bw.db
+	if type(db) ~= "table" or db.newer then return end
+	local seenKey = {}
 	for _, n in ipairs(NamesFor(who)) do
-		local ok, list = pcall(api.Conversation, n, nil, limit)
-		if ok and type(list) == "table" then
-			for i = 1, #list do
-				local m = list[i]
-				local id = tostring(m.t) .. "\0" .. tostring(m.dir) .. "\0" .. tostring(m.text)
-				if type(m.t) == "number" and type(m.text) == "string" and not seen[id] then
-					seen[id] = true
-					all[#all + 1] = { t = m.t, dir = m.dir == "out" and "out" or "in", text = m.text }
+		local key = ShortKey(n)
+		if key and not seenKey[key] then
+			seenKey[key] = true
+			for _, store in ipairs({ db.convs, db.pitches }) do
+				local c = type(store) == "table" and store[key]
+				if type(c) == "table" and type(c.lines) == "table" then
+					for i = 1, #c.lines do
+						local t, dir, text = tostring(c.lines[i]):match("^(%d+)\t([io])\t(.*)$")
+						if t then add(tonumber(t), dir == "o" and "out" or "in", text) end
+					end
 				end
 			end
 		end
+	end
+end
+
+--- ChatRecorder's API, when an old one is still published.
+local function FromRecorder(who, limit, add)
+	local api = GK.ChatRecorder()
+	if not api or type(api.Conversation) ~= "function" then return end
+	for _, n in ipairs(NamesFor(who)) do
+		local ok, list = pcall(api.Conversation, n, nil, limit)
+		if ok and type(list) == "table" then
+			for i = 1, #list do add(list[i].t, list[i].dir, list[i].text) end
+		end
+	end
+end
+
+--- The queue's own words: the row's reply, else the ledger's saved one, at the time the ledger has for it.
+local function FromQueue(who, add)
+	local entry = who.key and GK.Ledger and GK.Ledger.Get and GK.Ledger.Get(who.key) or nil
+	entry = type(entry) == "table" and entry or {}
+	local text = (type(who.reply) == "string" and who.reply ~= "" and who.reply) or entry.replyText
+	if type(text) ~= "string" or text == "" then return end
+	add(tonumber(entry.lastReplyAt) or tonumber(who.replyAt) or time(), "in", text, "queue")
+end
+
+function WhisperWindow.History(who, limit)
+	if type(who) == "string" then who = { name = who } end
+	if type(who) ~= "table" then return {} end
+	local all, seen, said = {}, {}, {}
+	-- `loose`: this session's lines and the queue's words, which a store (BoL Whispers, ChatRecorder) has too when
+	-- it is running: dropped when a store has the same words the same way, else shown, the session's first.
+	local loose = {}
+	local function add(t, dir, text, isLoose)
+		t = tonumber(t)
+		if not t or type(text) ~= "string" or text == "" or GK.API.IsSecret(text) then return end
+		dir = dir == "out" and "out" or "in"
+		local id = tostring(t) .. "\0" .. dir .. "\0" .. text
+		if seen[id] then return end
+		if isLoose then loose[#loose + 1] = { t = t, dir = dir, text = text, queue = isLoose == "queue" } return end
+		-- The same words both ways within a minute are one whisper heard by two sources.
+		local near = said[dir .. "\0" .. text]
+		if near and math.abs(near - t) <= 60 then return end
+		seen[id], said[dir .. "\0" .. text] = true, t
+		all[#all + 1] = { t = t, dir = dir, text = text }
+	end
+	FromBoLWhispers(who, add)
+	FromRecorder(who, limit, add)
+	for _, n in ipairs(NamesFor(who)) do
+		local key = ShortKey(n)
+		for _, m in ipairs(key and heard[key] or {}) do add(m.t, m.dir, m.text, true) end
+	end
+	FromQueue(who, add)
+	local stored = {}
+	for k in pairs(said) do stored[k] = true end
+	for _, m in ipairs(loose) do
+		-- The queue's words, whose time may be a guess, go when anything above has them.
+		local k = m.dir .. "\0" .. m.text
+		if not stored[k] and not (m.queue and said[k]) then add(m.t, m.dir, m.text) end
 	end
 	table.sort(all, function(a, b) return a.t < b.t end)
 	limit = tonumber(limit)
@@ -154,8 +231,7 @@ end
 
 local function CurrentLines()
 	if not target then return {} end
-	if GK.ChatRecorder() then return WhisperWindow.Lines(target, WhisperWindow.KEEP) end
-	return session
+	return WhisperWindow.Lines(target, WhisperWindow.KEEP)
 end
 
 --- The speaker's name on a drawn whisper is a button of its own (2.8.1), over
@@ -241,8 +317,7 @@ function WhisperWindow.Refresh()
 		end
 	end
 	if #lines == 0 then
-		emptyText:SetText(GK.ChatRecorder() and format(L["WHISPER_EMPTY"], target.name or "?")
-			or L["WHISPER_NO_RECORDER"])
+		emptyText:SetText(format(L["WHISPER_EMPTY"], target.name or "?"))
 		emptyText:Show()
 	else
 		emptyText:Hide()
@@ -410,8 +485,25 @@ local function Send()
 end
 WhisperWindow.Send = Send
 
--- A whisper either way: drawn again once ChatRecorder has it.
+--- Keeps one whisper of this session, in memory: at most HEARD_PER_PERSON a person, HEARD_PEOPLE people.
+local function Hear(event, text, sender)
+	if type(text) ~= "string" or GK.API.IsSecret(text) or GK.API.IsSecret(sender) then return end
+	local key = ShortKey(sender)
+	if not key then return end
+	local list = heard[key]
+	if not list then
+		if heardCount >= HEARD_PEOPLE then return end
+		list = {}
+		heard[key] = list
+		heardCount = heardCount + 1
+	end
+	list[#list + 1] = { t = time(), dir = event == "CHAT_MSG_WHISPER_INFORM" and "out" or "in", text = text }
+	if #list > HEARD_PER_PERSON then table.remove(list, 1) end
+end
+
+-- A whisper either way: kept for the session, and the window drawn again a moment later.
 local function OnWhisperEvent(event, text, sender)
+	Hear(event, text, sender)
 	if not target or not frame or not frame:IsShown() then return end
 	if GK.API.IsSecret(sender) then return end
 	local short = GK.SplitFullName(type(sender) == "string" and sender or "") or sender
@@ -421,18 +513,6 @@ local function OnWhisperEvent(event, text, sender)
 		if Lower(n) == mine or Lower(GK.SplitFullName(n) or n) == mine then match = true end
 	end
 	if not match then return end
-	if not GK.ChatRecorder() and type(text) == "string" and not GK.API.IsSecret(text) then
-		session[#session + 1] = {
-			id = "s" .. (#session + 1),
-			speaker = event ~= "CHAT_MSG_WHISPER_INFORM" and target.name or nil,
-			prefix = Stamp(time()) .. " ",
-			text = format("%s %s: %s", Stamp(time()),
-				event == "CHAT_MSG_WHISPER_INFORM" and L["WHISPER_YOU"] or (target.name or "?"), text),
-			r = (event == "CHAT_MSG_WHISPER_INFORM" and MINE or THEIRS)[1],
-			g = (event == "CHAT_MSG_WHISPER_INFORM" and MINE or THEIRS)[2],
-			b = (event == "CHAT_MSG_WHISPER_INFORM" and MINE or THEIRS)[3],
-		}
-	end
 	scroll = 0
 	GK.After(0.1, WhisperWindow.Refresh)
 end
@@ -710,15 +790,18 @@ function WhisperWindow.Open(who)
 	if type(who) ~= "table" or type(who.name) ~= "string" or who.name == "" then return false end
 	Build()
 	local same = target and Lower(target.name) == Lower(who.name)
-	target = { key = who.key, name = who.name, realm = who.realm, fullName = who.fullName }
+	target = { key = who.key, name = who.name, realm = who.realm, fullName = who.fullName, reply = who.reply }
 	if not same then
-		session = {}
 		scroll = 0
 		selected = {}
 		selection.anchor = nil
 		if input then input:SetText("") end
 	end
 	frame:Show()
+	-- In front (0.10.1): the queue is a top-level window in the same strata, and the client raised it on the very
+	-- press that opened this; Show does not raise. The guild lead, 9 Dec: "im clicking people but the chat isnt
+	-- showing up" -- it had opened behind the queue.
+	if frame.Raise then frame:Raise() end
 	UpdateCopy()
 	WhisperWindow.Refresh()
 	if input and input.SetFocus then input:SetFocus() end
@@ -730,7 +813,6 @@ function WhisperWindow.Close()
 	if input and input.ClearFocus then input:ClearFocus() end
 	frame:Hide()
 	target = nil
-	session = {}
 	selected = {}
 	selection.anchor = nil
 	copyValue = nil

@@ -7,6 +7,20 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 The version is the CurseForge release tag's, never written by hand. Builds before a release carry a build number
 (3.1.0-build.1 is a candidate for 3.1.0).
 
+## [0.10.3]
+
+### Fixed
+
+- **A Knight's promote rule now proposes what the guild master's does** (the guild lead, 2026-12-09 22:59: "share
+  join dates with Knights so their Promoter matches mine"). The census topic (`gk.census`, trust "trusted") was
+  already carried to every rank; the Knight's copy refused the guild master's records in `Census.NoteJoin`, which
+  took a date only of a strictly better grade, and both copies' dates were SINCE floors, the Knight's at its install
+  day. `Census.Better` takes the better grade, or between two floors the earlier (an earlier floor is a stronger
+  lower bound, so tenure never counts down); `NoteJoin`, the pending date claimed by `Upsert` and the topic's
+  `better` use it. Who may write a join date is unchanged (roster.trustRank). `Sync.CensusTopic(guildKey)` builds the
+  topic over any census; `Tests/joindates.lua` puts a guild master and a Knight on one simulated wire (fails first
+  without the fix: 0 proposed, 12 held).
+
 ## [0.9.1]
 
 ### Fixed
@@ -86,6 +100,25 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
 
 ### Fixed
 
+- **Shared recruiting contacts past their window now leave the saved file** (the guild lead, 2026-12-09 19:10: "yes:
+  expire shared recruiting contacts past the 30-day window and report how much the file shrinks"). His saved file was
+  18.4 MB, and about 13 MB of it was the 30,985 contacts recruiters share (the sync's copy of `gk.contacts`, and the
+  ledger's own). A contact only stops a second whisper for its recontact window, so past it it cost load time and sync
+  work for nothing. Now the sync drops every contact whose window has ended, with no removal record (every copy works
+  out the same end from the contact itself): at each round (`Courier.Collect`, a job of the runner: in slices of at
+  most `Sync.SLICE_UNITS`, never in combat or PvP), and at the scan when the recruiter's own list no longer has it. A
+  contact carries its writer's window as `w` (days) when that is not the default 30, else this copy's window
+  (`ledger.recontactDays`, the guild's when pushed) ends it. A guildmate on an older GuildKeeper cannot send one back:
+  an expired contact, or a removal of one no longer held, is dropped (`expired`, a new drop reason, worded in the
+  Sync log), and a removal of one not held is never asked for. A recruiter's board keeps, per person, the contact that
+  ends last, and forgets an expired one without walking every saved contact again (`b.Forget`). The Sync page's "Sync
+  now" and the collection's hold-back walk (`HoldBelow`) also go in slices. The Data page says how many went and when.
+  GuildKeeper 0.10.2. Suite `Tests/contact-expiry.lua` (41 checks;
+  `GK_LIVE_SV=<copy>` also runs his file: 30,985 contacts, none past its window on 9 Dec, all gone over 13 slices once
+  the newest one's window has run). The first contacts (10 to 11 November) end on 10 to 11 December; measured on a
+  copy of his file, about 13% of it goes by 15 December, 33% by 23 December and 47% by 8 January if no new contact is
+  made. The ledger's own contacts still follow the Data page's contacts trim (90 days on his file).
+
 - **The Roster Rules rank list drew over the rule editor** (an officer's stream, 2026-12-09). With a rule open and
   More conditions unfolded, the ladder's last rows (Familiar, its two rules, Any rank) sat on top of the editor's
   Action, Name and To rank fields. `UI.Layout` shrank the list when the fold opened but did not place its rows again;
@@ -100,6 +133,24 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
   queues one `"changed"` redraw per frame however many rules changed. A setup taken in, pasted or pushed by sync
   (`Setup.Apply`) goes the same way through `Rules.Replaced`, so it also disarms a loaded macro, as a local edit does.
   Suite: `Tests/run.lua`, "live rules:" checks (add, edit, switch, delete, and the same by sync). GuildKeeper 0.8.2.
+- **A click on a queue row opened the whisper window behind the queue** (the guild lead, 2026-12-09 19:02: "im
+  clicking people but the chat isnt showing up", then "click a person should open their whisper in the addon"). Both
+  are top-level windows in the DIALOG strata; the client raises the queue on the press, and `WhisperWindow.Open` only
+  called `Show`, which does not raise. His screenshot showed the whisper window's X and hint just past the queue's
+  edge. Now `Open` raises it. The harness's `Raise` records the order instead of doing nothing; suite
+  `Tests/run.lua`, "whispers 0.10.1:" checks (All, Questions and Outreach tabs, and Shift-click). The Reply button is
+  unchanged: it opens the reply bar in the queue. GuildKeeper 0.10.1.
+- **The whisper window was empty and said "ChatRecorder is not running"** (the guild lead, 2026-12-09 20:13: "nothing
+  is showing up", on a [QUESTION] row whose tooltip quoted the person). Since 2026-12-06 ChatRecorder is a stub and
+  `Chat/Recorder.lua` keeps guild chat only, so `GK.ChatRecorder()` is nil and the window had only what was said while
+  it was open. `WhisperWindow.History` now reads, saving no copy: BoL Whispers' store (`BoLWhispers.db.convs`, and
+  `pitches` before they write back), ChatRecorder's API if an old one is published, every whisper of the session in
+  memory (`heard`, 50 a person, 300 people), and the queue's own words (the row's `reply`, the ledger's `replyText` at
+  `lastReplyAt`). The same words from two sources are shown once. `WHISPER_NO_RECORDER` is gone; `WHISPER_EMPTY` no
+  longer names ChatRecorder. The other ChatRecorder, GoldLedger and GuildDemote names left are the one-time copies of
+  their old saved data (`Chat/Recorder.lua` `CR.SOURCES`, `GuildKeeper_GM` `GoldLedger.lua`) and the reply recovery
+  (`Observer.RecoverFromRecorder`, which does nothing without ChatRecorder's API). Checks "whispers 0.10.1:". GuildKeeper
+  0.10.1.
 - **"script ran too long" from the courier's scan, and no sync work in combat or PvP** (the guild lead, 2026-12-08
   20:49, in PvP: `Core/Share.lua:187: script ran too long`, from `Courier.Scan` -> `ValueHash` -> `Share.Checksum`;
   then "while i was pvping"). His saved file held 30,747 shared contacts (`gk.contacts`), and every scan encoded and

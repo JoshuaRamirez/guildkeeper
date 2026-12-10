@@ -295,10 +295,17 @@ function UI.SyncNow()
 		if widgets then widgets.result:SetText(L["SYNC_NOW_OFF"]) end
 		return false
 	end
-	live.Collect()
-	live.Scan()
-	live.ResolveSettings()
-	live.Hello("GUILD")
+	-- a job of the runner, as a periodic round is (2026-12-09): the collection now also expires shared contacts by the
+	-- thousand, so it goes in slices and waits out combat or PvP like every other courier job
+	local function Now()
+		if GK.Sync.Live() ~= live then return end
+		live.Collect()
+		live.Scan()
+		live.ResolveSettings()
+		live.Hello("GUILD")
+		if widgets then UI.Refresh() end
+	end
+	if GK.Sync.Runner then GK.Sync.Runner().Add(Now, "sync-now") else Now() end
 	if widgets then
 		widgets.result:SetText(L["SYNC_NOW_DONE"])
 		UI.Refresh()

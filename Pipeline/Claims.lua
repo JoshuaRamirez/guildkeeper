@@ -62,6 +62,30 @@ Claims.PAGE_BYTES = 160          -- and at most this many encoded bytes: one chu
 Claims.REASSERT_GAP = 5          -- seconds before saying the same claim again to settle a tie
 Claims.REPEAT = 2                -- seconds after which every claim is said once more: one lost message settles nothing
 Claims.TOPIC = "gk.contacts"
+Claims.WINDOW_DAYS = 30          -- the recontact window a contact carries no `w` for (ledger.recontactDays' default)
+Claims.WINDOW_MAX = 3650         -- the longest window a contact's `w` may name (ledger.recontactDays' rule)
+
+-- EXPIRY (2026-12-09, the guild lead: "expire shared recruiting contacts past the 30-day window and report how much
+-- the file shrinks"). A contact blocks re-contact for its window and then does nothing but cost load time and sync
+-- work (his file: 30,985 of them, about 13 of its 18.4 MB counting the courier's copy). Each contact carries its
+-- writer's window as `w` (days) when that is not the default 30, so every copy ends it on the same day; one without
+-- `w` ends after this copy's own window (ledger.recontactDays: the guild's, when the guild lead pushes it). The
+-- courier then drops it with no tombstone, in slices and never in combat or PvP (Core/Courier.lua, EXPIRY), refuses
+-- it from a guildmate, and the board here forgets it (b.Forget).
+
+--- A contact's window in seconds: its own `w` (days) when it carries a sane one, else `fallback` seconds.
+function Claims.WindowOf(v, fallback)
+	local w = type(v) == "table" and v.w or nil
+	if type(w) == "number" and w >= 1 and w <= Claims.WINDOW_MAX and w == math.floor(w) then return w * 86400 end
+	return fallback
+end
+
+--- Whether a contact `v` ({ t = when, w = days or nil }) is past its window at `now`, with `fallback` seconds for
+--- one that names none. A value that is not a contact is not this rule's to end.
+function Claims.Expired(v, now, fallback)
+	if type(v) ~= "table" or type(v.t) ~= "number" or type(now) ~= "number" then return false end
+	return now - v.t >= Claims.WindowOf(v, fallback)
+end
 --- The sources whose leads are held and dropped: the cold ones. A reply, an applicant and a welcome are answers to
 --- this recruiter, never a pitch somebody else could make.
 Claims.COLD = { who = true, chat = true }
@@ -175,6 +199,13 @@ function Claims.New(o)
 	local function Window() return tonumber(o.window()) or 0 end
 
 	--- The saved contacts, indexed by every key of each person (rebuilt when the guild's table is a new one).
+	--- When a saved contact stops blocking: its time plus its window (its own, else mine). The index keeps, per key,
+	--- the contact that ends LAST (not the newest: an older one may name a longer window), so when that one has
+	--- ended every other contact of the same person has too.
+	local function Ends(rec)
+		return (tonumber(rec.t) or 0) + (Claims.WindowOf(rec, Window()) or 0)
+	end
+
 	local function Index()
 		local store = o.store and o.store() or nil
 		if store ~= indexOf then
@@ -182,12 +213,12 @@ function Claims.New(o)
 			if store then
 				local now, window = o.now(), Window()
 				for rk, rec in pairs(store) do
-					if type(rec) ~= "table" or type(rec.t) ~= "number" or now - rec.t >= window then
+					if type(rec) ~= "table" or type(rec.t) ~= "number" or Claims.Expired(rec, now, window) then
 						store[rk] = nil   -- past the window (or unreadable): it blocks nobody any more
 					else
 						for _, k in ipairs(Claims.Keys(rec.n, rec.r, rec.g, o.bare)) do
 							local had = index[k]
-							if not had or had.t < rec.t then index[k] = rec end
+							if not had or Ends(had) < Ends(rec) then index[k] = rec end
 						end
 					end
 				end
@@ -197,7 +228,7 @@ function Claims.New(o)
 	end
 
 	local function LiveContact(rec)
-		return rec and type(rec.t) == "number" and o.now() - rec.t < Window()
+		return rec and type(rec.t) == "number" and not Claims.Expired(rec, o.now(), Window())
 	end
 
 	--- Who has this person, or nil: "contacted" (whispered or invited, within the window) or "held" (in their queue).
@@ -327,36 +358,55 @@ function Claims.New(o)
 		if o.lost then o.lost(person, by, kind) end
 	end
 
-	--- Writes another recruiter's contact in (a live claim or the courier's catch-up). Returns true when it is new.
-	function b.Learn(by, person, at)
+	--- Writes another recruiter's contact in (a live claim or the courier's catch-up). `days`: the writer's own window
+	--- when it is not the default (the record's `w`). Returns true when it is new.
+	function b.Learn(by, person, at, days)
 		by = NameKey(by)
 		if not by or by == me or type(at) ~= "number" then return false end
 		local now = o.now()
 		if at > now then at = now end   -- a clock ahead of mine does not stretch the window
-		if now - at >= Window() then return false end
+		local w = Claims.WindowOf({ w = days }, nil) and days or nil
+		if Claims.Expired({ t = at, w = w }, now, Window()) then return false end
 		local pk = PrimaryKey(person.name, person.realm, person.guid)
 		local store = o.store and o.store() or nil
 		if not pk or not store then return false end
 		local rk = by .. "|" .. pk
 		local old = store[rk]
 		if type(old) == "table" and type(old.t) == "number" and old.t >= at then return false end
-		local rec = { n = person.name, r = person.realm, g = person.guid, t = at, by = by }
+		local rec = { n = person.name, r = person.realm, g = person.guid, t = at, by = by, w = w }
 		store[rk] = rec
 		local idx = Index()
 		for _, k in ipairs(Claims.Keys(person.name, person.realm, person.guid, o.bare)) do
 			local had = idx[k]
-			if not had or (had.t or 0) <= at then idx[k] = rec end
+			if not had or Ends(had) <= Ends(rec) then idx[k] = rec end
 		end
 		b.stats.learned = b.stats.learned + 1
 		return true
 	end
 
-	--- Takes back what the courier says another recruiter's record no longer holds (past their window).
-	function b.Forget(by, pk)
+	--- Takes back what the courier says another recruiter's record no longer holds: a removal, or `expired` (past
+	--- its window).
+	function b.Forget(by, pk, expired)
 		local store = o.store and o.store() or nil
 		if not store or type(pk) ~= "string" then return end
-		store[(NameKey(by) or "?") .. "|" .. pk] = nil
-		indexOf = nil   -- rebuilt on the next read
+		local rk = (NameKey(by) or "?") .. "|" .. pk
+		local rec = store[rk]
+		store[rk] = nil
+		if type(rec) ~= "table" then return end
+		-- (2026-12-09) an expired one leaves the index by its own keys: a whole rebuild per forgotten contact walked every
+		-- saved one, and the courier now forgets them by the thousand as they expire. (The index holds the contact that
+		-- ends last, Ends: any other of the same person has ended too.) A removal of a live contact rebuilds, so
+		-- another live record of the same person is found again.
+		if indexOf ~= store then return end
+		for _, k in ipairs(Claims.Keys(rec.n, rec.r, rec.g, o.bare)) do
+			if index[k] == rec then
+				if not expired then
+					indexOf = nil
+					return
+				end
+				index[k] = nil
+			end
+		end
 	end
 
 	--- Says my claim again to settle a tie, unless it was said (or is about to be repeated) in the last few seconds:
@@ -599,8 +649,12 @@ end
 -- ---------------------------------------------------------------------------
 
 --- The topic over a board. `board()` is the board (nil while recruiting is off here); `own()` lists this
---- recruiter's own contacts within the window: { n, r, g, t } each.
-function Claims.TopicSpec(board, own)
+--- recruiter's own contacts within the window: { n, r, g, t, w } each. `window()` is this copy's recontact window in
+--- seconds (Claims.GuildWindow when nil): a contact naming no window of its own ends after it.
+--- The topic's records end by themselves (`expired`: Core/Courier.lua, EXPIRY), on every GuildKeeper that
+--- registers it, recruiting or not.
+function Claims.TopicSpec(board, own, window)
+	window = window or function() return Claims.GuildWindow() end
 	return {
 		id = Claims.TOPIC, addon = "GuildKeeper", title = "SYNC_T_CONTACTS", trust = "open",
 		available = function() return board() ~= nil end,
@@ -610,23 +664,24 @@ function Claims.TopicSpec(board, own)
 			if not b then return out end
 			for _, c in ipairs(own() or {}) do
 				local pk = PrimaryKey(c.n, c.r, c.g)
-				if pk then out[b.me .. "|" .. pk] = { n = c.n, r = c.r, g = c.g, t = c.t } end
+				if pk then out[b.me .. "|" .. pk] = { n = c.n, r = c.r, g = c.g, t = c.t, w = c.w } end
 			end
 			return out
 		end,
 		since = function(_, v) return type(v) == "table" and tonumber(v.t) or nil end,
-		apply = function(key, v)
+		expired = function(v, now) return Claims.Expired(v, now, window()) end,
+		apply = function(key, v, ctx)
 			local by, pk = key:match("^([^|]+)|(.+)$")
 			local b = board()
 			if not by or not b then return false end
 			if by == b.me then return true end   -- my own, come back: my ledger already has it
 			if v == nil then
-				b.Forget(by, pk)
+				b.Forget(by, pk, type(ctx) == "table" and ctx.expired == true)
 				return true
 			end
 			if type(v) ~= "table" or type(v.t) ~= "number" then return false end
 			local person = { name = v.n, realm = v.r, guid = v.g }
-			if b.Learn(by, person, v.t) and b.onLearned then b.onLearned(person, by) end
+			if b.Learn(by, person, v.t, v.w) and b.onLearned then b.onLearned(person, by) end
 			return true
 		end,
 	}
@@ -649,9 +704,16 @@ local function Store()
 	return bucket.peerContacts
 end
 
-local function Window()
-	return (tonumber(GK.Config.Get("ledger.recontactDays")) or 30) * 86400
+--- This copy's recontact window in days: ledger.recontactDays (the guild's, when the guild lead pushes it).
+local function WindowDays()
+	local days = tonumber(GK.Config and GK.Config.Get and GK.Config.Get("ledger.recontactDays"))
+	return days or Claims.WINDOW_DAYS
 end
+
+local function Window()
+	return WindowDays() * 86400
+end
+Claims.GuildWindow = Window
 
 local function Bare(realm)
 	if GK.IsForever and GK.IsForever() then return true end
@@ -682,10 +744,14 @@ local function Own()
 	local bucket = Ledger and Ledger.Bucket and Ledger.Bucket(Ledger.GuildKey())
 	if not bucket then return {} end
 	local out, now, window = {}, time(), Window()
+	-- my window rides on each contact only when it is not the default: a 30-day contact's value (and so its record's
+	-- hash) is the same as before 2026-12-09, so nothing already shared is sent again
+	local days = WindowDays()
+	local w = days ~= Claims.WINDOW_DAYS and days or nil
 	for _, e in pairs(bucket.entries or {}) do
 		if type(e) == "table" and type(e.lastContact) == "number" and now - e.lastContact < window
 			and (e.name or e.guid) then
-			out[#out + 1] = { n = e.name, r = e.realm, g = e.guid, t = e.lastContact }
+			out[#out + 1] = { n = e.name, r = e.realm, g = e.guid, t = e.lastContact, w = w }
 		end
 	end
 	return out
