@@ -1349,6 +1349,9 @@ local function Build()
 	list:SetPoint("TOPLEFT", frame, "TOPLEFT", 10, T - 36)
 	list:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -10, T - 36)
 	list:SetHeight(VISIBLE_ROWS * ROW_HEIGHT + 8)
+	-- Nothing the list holds draws outside it: a row the layout ever misplaces is cut at the list's
+	-- edge rather than drawn over the editor below.
+	if list.SetClipsChildren then list:SetClipsChildren(true) end
 	listTop = 36 - T
 
 	-- More are made as the ladder needs them (Fit).
@@ -1430,7 +1433,13 @@ function UI.Layout()
 		local pageHeight = frame:GetHeight() or 0
 		local formHeight = editing and ((form:GetHeight() or 0) + 8) or 0
 		local fill = pageHeight - listTop - formHeight - FOOTER_HEIGHT
-		list:SetHeight(math.max(MIN_ROWS * ROW_HEIGHT + 8, math.floor(fill)))
+		local height = math.max(MIN_ROWS * ROW_HEIGHT + 8, math.floor(fill))
+		local was = list:GetHeight()
+		list:SetHeight(height)
+		-- A list that changed height places its rows again (9 Dec 2026, an officer's stream). Opening
+		-- More conditions shrinks the list, and its rows stayed where the taller list had put them: the
+		-- last rungs and their rules were drawn through the editor's Action, Name and To rank rows.
+		if was ~= height and rows then Fit() end
 	end
 	if frame.buttons then
 		frame.buttons[1]:SetShown(editing)

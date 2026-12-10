@@ -113,7 +113,8 @@ local function NewPage(spec)
 	local Update
 	local list = spec.list
 	local shownNames = {}
-	local rosterHandler, regenHandler
+	local rosterHandler, regenHandler, rulesHandler
+	local rulesRedrawQueued = false
 
 	-- Clicking rows (2.5.20), the Level Bands way (UI/RowSelect.lua): the
 	-- selection IS the picks, so selecting is ticking. A greyed member is
@@ -1143,12 +1144,29 @@ local function NewPage(spec)
 		regenHandler = function() if frame and frame:IsVisible() then UI.Reload() end end
 		GK.On("GUILD_ROSTER_UPDATE", rosterHandler)
 		GK.On("PLAYER_REGEN_ENABLED", regenHandler)
+		-- A rule written, edited, deleted or switched, here or by a guildmate's sync (9 Dec 2026, "can that be real
+		-- time"): the list is worked out again on the next frame, once however many rules changed in this one. A page
+		-- not showing only marks it; it reads the roster afresh when it is opened anyway.
+		rulesHandler = function()
+			dirty = true
+			if rulesRedrawQueued or not (frame and frame:IsVisible()) then return end
+			rulesRedrawQueued = true
+			GK.After(0, function()
+				rulesRedrawQueued = false
+				if Update then Update() end
+			end)
+		end
+		GK.Bus.Subscribe("rules", rulesHandler)
 	end
 
 	function UI:OnDisable()
 		if rosterHandler then
 			GK.Off("GUILD_ROSTER_UPDATE", rosterHandler)
 			rosterHandler = nil
+		end
+		if rulesHandler then
+			GK.Bus.Unsubscribe("rules", rulesHandler)
+			rulesHandler = nil
 		end
 		if regenHandler then
 			GK.Off("PLAYER_REGEN_ENABLED", regenHandler)

@@ -1,7 +1,6 @@
-## 0.8.1: a sync log you can read in the game
+## 0.8.2: roster rules take effect at once, and the rule editor is readable again
 
-### New features
+### Bug fixes
 
-- **A Sync log page shows what the guild sync is doing, and why.** In Options > AddOns > GuildKeeper > Sync log, or by typing /gkeeper sync log, you see every message your GuildKeeper sent to guildmates, heard from them, dropped or held, with the guildmate's name, their GuildKeeper version and the reason in plain words: for example "refused: not in guild" or "peer version 0.8.0 speaks protocol 2, we speak 1: update to sync". Filter it by guildmate, topic or outcome, and press Copy to select it all for pasting to your guild master.
-- **See which guildmates' GuildKeepers you can hear.** The top of the Sync log lists each guildmate heard, their version, when they were last heard and how many messages went each way, and says "update to sync" when the two of you need the same version. /gkeeper sync peers prints the same list in chat.
-- **Keep logging across a reload.** The log records while its page is open. Tick Keep logging, or type /gkeeper sync log on, to record all the time; the newest 100 lines are kept over a /reload.
+- **A new or changed roster rule needed a /reload before it counted.** After you added, edited, switched off or deleted a rule in Options > AddOns > GuildKeeper > Roster Rules, the Remove, Promote and Demote tabs, their counts and their lists still showed the old rules until you typed /reload. Rules set by your guild master and received by sync were the same. Now every change shows in the tabs straight away, without a reload.
+- **The rank list was drawn over the rule editor.** On the Roster Rules page, opening a rule and then "More conditions" left the bottom of the rank list (the last ranks, their rules and "Any rank") drawn on top of the editor's Action, Name and To rank fields, so neither could be read. Now the rank list keeps to its own box above the editor and scrolls when it does not fit.

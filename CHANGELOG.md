@@ -39,6 +39,20 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
 
 ### Fixed
 
+- **The Roster Rules rank list drew over the rule editor** (an officer's stream, 2026-12-09). With a rule open and
+  More conditions unfolded, the ladder's last rows (Familiar, its two rules, Any rank) sat on top of the editor's
+  Action, Name and To rank fields. `UI.Layout` shrank the list when the fold opened but did not place its rows again;
+  now a change of the list's height runs `Fit`, and the list clips its children (`SetClipsChildren`). The rank summary
+  was right: the "rules" floating over the editor were the ladder's own rows under Familiar. Suite: `Tests/run.lua`,
+  "overlap:" checks, at three page heights. GuildKeeper 0.8.2.
+- **A roster rule needed a /reload before the Remove, Promote and Demote tabs counted it** (the guild lead,
+  2026-12-09: "after rules are added u have to reload - for the roster rules - can that be real time").
+  `Rules.Changed` only disarmed the action's macro; the pages (`UI/DemoteFrame.lua` `NewPage`) worked their lists out
+  again on a roster read alone, and nothing asked the tabs to redraw unless a macro was armed. Now it publishes
+  `"rules"` on the bus (the pages mark their lists stale and work them out again on the next frame when showing) and
+  queues one `"changed"` redraw per frame however many rules changed. A setup taken in, pasted or pushed by sync
+  (`Setup.Apply`) goes the same way through `Rules.Replaced`, so it also disarms a loaded macro, as a local edit does.
+  Suite: `Tests/run.lua`, "live rules:" checks (add, edit, switch, delete, and the same by sync). GuildKeeper 0.8.2.
 - **"script ran too long" from the courier's scan, and no sync work in combat or PvP** (the guild lead, 2026-12-08
   20:49, in PvP: `Core/Share.lua:187: script ran too long`, from `Courier.Scan` -> `ValueHash` -> `Share.Checksum`;
   then "while i was pvping"). His saved file held 30,747 shared contacts (`gk.contacts`), and every scan encoded and

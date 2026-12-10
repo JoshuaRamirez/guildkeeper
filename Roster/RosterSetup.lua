@@ -78,6 +78,9 @@ function Setup.Apply(db, data, merge)
 		bucket.rules = Copy(data.rules)
 		local list = GK.Rules.All()
 		lines[#lines + 1] = format(L["SETUP_ROSTER_RULES"], #(list or {}))
+		-- the same change as a rule written here (9 Dec 2026): a macro packed under the old rules is disarmed, and
+		-- the pages, tabs and standings show the new ones with no /reload
+		GK.Rules.Replaced()
 	end
 	-- a setup pushed by the courier sync carries no lists and no exceptions (Core/SyncCatalog.lua, SETUP_PRIVATE):
 	-- the helper's lists are then left as they are, and helper mode is not switched on

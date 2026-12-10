@@ -250,9 +250,37 @@ end
 --- answers it by disarming that action. Rules loads before Roster and cannot
 --- name it at file scope; it is looked up at call time, and absent in a suite
 --- that loaded the storage alone.
+--- AND EVERY PAGE THAT SHOWS WHAT THE RULES DECIDE WORKS IT OUT AGAIN (9 Dec 2026). The guild lead: "after rules
+--- are added u have to reload - for the roster rules - can that be real time". Until then this only disarmed: the
+--- Remove, Promote and Demote pages worked their lists out again on a roster read alone, and nothing told the tabs,
+--- the standings or the Roster bar to redraw unless a macro happened to be armed. So a write here now says so on the
+--- bus ("rules", the action: the pages mark their lists stale) and asks for one redraw on the next frame ("changed"),
+--- one however many rules a ladder or a guildmate's setup wrote in the same frame, so a 959-member roster is read
+--- once per frame and not once per rule.
+local redrawQueued = false
 function Rules.Changed(action)
 	local roster = GK.Roster
 	if roster and roster.OnRuleChanged then roster.OnRuleChanged(action) end
+	if not GK.Bus then return end
+	GK.Bus.Publish("rules", action)
+	if redrawQueued then return end
+	redrawQueued = true
+	local queued = GK.After and GK.After(0, function()
+		redrawQueued = false
+		GK.Bus.Changed()
+	end)
+	if not queued then
+		redrawQueued = false
+		GK.Bus.Changed()
+	end
+end
+
+--- The whole rule set was replaced at once: a roster setup taken in, pasted or pushed by a guildmate's sync
+--- (Roster/RosterSetup.lua). Every action's rules may differ, so it is the same change, said for each (9 Dec 2026).
+function Rules.Replaced()
+	Rules.Changed(KICK)
+	Rules.Changed(PROMOTE)
+	Rules.Changed(DEMOTE)
 end
 
 --- Replaces a rule in place, refusing an edit that would make it invalid.
