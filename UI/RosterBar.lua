@@ -44,13 +44,17 @@ local current = nil           -- what the button will do: { action, name, rec, i
 local stats = { refreshes = 0, presses = 0, settled = 0 }
 local inCombat = false
 local heldInCombat = false     -- a redraw was asked for in combat; done once when combat ends
+-- On Automatic the bar shows only while there is something to press or wait on (9 Dec 2026: an officer's screen
+-- carried a "Roster clear" bar all evening). Hidden that way it still redraws on the same signals and comes back.
+local autoHidden = false
 
 local WIDTH_MIN, WIDTH_MAX, HEIGHT = 220, 560, 32
 local CHROME_X = 44           -- 5 left + 3 gap + 26 R + 5 right + 5 spare
 local CONFIRM_SECONDS = 8
 RosterBar.CONFIRM_SECONDS = CONFIRM_SECONDS
---- Below the recruiting bar (CENTER 0,-180) with room for its totals line, so the two never overlap.
-RosterBar.DEFAULT_ANCHOR = { "CENTER", "CENTER", 0, -230 }
+--- Docked at the left edge below the recruiting bar (LEFT 20,120), with room for its totals line, so the two never
+--- overlap (9 Dec 2026: both sat in the middle of an officer's screen).
+RosterBar.DEFAULT_ANCHOR = { "LEFT", "LEFT", 20, 60 }
 
 local BACKDROP_SPEC = {
 	bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
@@ -217,7 +221,7 @@ end
 --- Works out the next click and draws the bar. Not in combat: then the bar keeps what it shows, and the redraw is
 --- held for the end of combat.
 function RosterBar.Refresh()
-	if not bar or not bar:IsShown() then return end
+	if not bar or not (bar:IsShown() or autoHidden) then return end
 	if GK.API.InCombatLockdown() or inCombat then
 		heldInCombat = true
 		return
@@ -283,6 +287,14 @@ function RosterBar.Refresh()
 	bar:SetWidth(width)
 	if fs and fs.SetWidth and need > WIDTH_MAX then fs:SetWidth(width - CHROME_X - 16) end
 	bar:SetHeight(HEIGHT + extra)
+	-- Automatic: up while there is someone on the button (ready, waiting for the roster, or in the press gap)
+	if (GK.Config.Get("ui.rosterButton") or "auto") == "auto" and not current then
+		autoHidden = true
+		bar:Hide()
+	else
+		autoHidden = false
+		bar:Show()
+	end
 	if GK.Diagnostics and GK.Diagnostics.Note then GK.Diagnostics.Note("rosterbar.refresh", GK.ClockMs() - started) end
 end
 
@@ -494,6 +506,7 @@ end
 function RosterBar.Sync()
 	if GK.API.InCombatLockdown() then return false end
 	if not RosterBar.EffectiveShown() then
+		autoHidden = false
 		if bar then bar:Hide() end
 		return false
 	end
@@ -503,13 +516,19 @@ function RosterBar.Sync()
 	return true
 end
 
+--- Whether the bar is on screen now (Automatic hides it while the roster is clear).
+function RosterBar.IsShown() return bar ~= nil and bar:IsShown() == true end
+
+-- On: up on screen, or on Automatic and hidden only until someone is ready (9 Dec 2026).
+function RosterBar.On() return bar ~= nil and (bar:IsShown() == true or autoHidden) end
+
 --- Shows or hides the bar, keeping the choice (ui.rosterButton).
 function RosterBar.Toggle()
 	if GK.API.InCombatLockdown() then
 		GK.Print(L["DEMOTE_NOT_IN_COMBAT"])
 		return false
 	end
-	GK.Config.Set("ui.rosterButton", RosterBar.EffectiveShown() and "off" or "on")
+	GK.Config.Set("ui.rosterButton", RosterBar.IsShown() and "off" or "on")
 	return RosterBar.Sync()
 end
 
@@ -538,8 +557,8 @@ function RosterBar:OnEnable()
 	enabled = true
 	-- every writer of ui.rosterButton (the panel, /gk set, /gk reset), not the panel's dropdown alone (round 2)
 	GK.Config.Watch("ui.rosterButton", OnSettingWritten)
-	busHandler = function() if bar and bar:IsShown() then RosterBar.Refresh() end end
-	rosterHandler = function() if bar and bar:IsShown() then RosterBar.Settle() end end
+	busHandler = function() if bar and (bar:IsShown() or autoHidden) then RosterBar.Refresh() end end
+	rosterHandler = function() if bar and (bar:IsShown() or autoHidden) then RosterBar.Settle() end end
 	-- entering combat changes nothing on the bar; leaving it does the one redraw (Sync, which also catches a setting
 	-- written in combat)
 	combatHandler = function() inCombat = true end

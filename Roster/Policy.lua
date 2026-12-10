@@ -599,7 +599,11 @@ function Policy.Matches(rule, record, context)
 		local needed = Days(rule.inGuildFor)
 		local tenure, floored = GK.Census.TenureDays(record, context.now)
 		local ok = Reaches(tenure, floored, needed)
-		if ok == nil then return false, L["ROSTER_TENURE_UNCERTAIN"], true end
+		-- the removal's words are about removing; a promotion or demotion held the same way says what is missing and
+		-- where it comes from (9 Dec 2026: an officer's promote rule held all 730 Neophytes with no reason shown)
+		if ok == nil then
+			return false, rule.action == KICK and L["ROSTER_TENURE_UNCERTAIN"] or L["RULE_TENURE_UNCERTAIN"], true
+		end
 		if not ok then
 			return false, format(L["RULE_TOO_NEW_GUILD"],
 				math.floor(tenure or 0), math.floor(needed))

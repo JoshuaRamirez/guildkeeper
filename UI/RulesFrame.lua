@@ -241,6 +241,18 @@ end
 ---
 --- `selected` is the id being edited, so a conflict with itself is not
 --- reported. Returns { ok = bool, text = ..., rule = the clean rule }.
+--- The commonest reason among a trial's held members, as " (N: reason)", or nil when none are held.
+function UI.HeldWhy(held)
+	if type(held) ~= "table" or #held == 0 then return nil end
+	local counts, best, bestN = {}, nil, 0
+	for _, e in ipairs(held) do
+		local r = tostring(e.reason or "?")
+		counts[r] = (counts[r] or 0) + 1
+		if counts[r] > bestN then best, bestN = r, counts[r] end
+	end
+	return format(L["RULES_STATUS_HELD_WHY"], bestN, best)
+end
+
 function UI.Status(rule, selected, guildKey)
 	if not rule or not rule.action then
 		return { ok = false, text = L["RULES_HINT"] }
@@ -251,6 +263,9 @@ function UI.Status(rule, selected, guildKey)
 	local trial = GK.Policy.Trial(rule, guildKey)
 	local line = format(L["RULES_STATUS_OK"], GK.Rules.Describe(rule),
 		trial and #trial.proposed or 0, trial and #trial.held or 0)
+	-- why they are held, the commonest reason with its count, so "hold 730" is never a bare number
+	local why = trial and UI.HeldWhy(trial.held)
+	if why then line = line .. why end
 
 	-- Conflicts with what is already saved, before saving (UC-A5).
 	for _, other in ipairs(GK.Rules.All(guildKey) or {}) do
@@ -342,6 +357,29 @@ function UI.ToggleLadder()
 	return true
 end
 
+-- The pushes that carry the rules (Roster/RosterSetup.lua, Core/SyncCatalog.lua RoleFeature).
+UI.RULE_SETUPS = { "gk.setup.roster", "gk.setup.kicker", "gk.setup.promoter" }
+
+--- Where an officer's rules come from, for the line under the ladder (9 Dec 2026: an officer's page read "no rule
+--- touches this rank" on every rank and said nothing of the guild master's push). Nil for the guild master, or
+--- while the sync is not running. `live` and `takeOn` default to the running sync's.
+function UI.SourceLine(live, takeOn)
+	live = live or (GK.Sync and GK.Sync.Live and GK.Sync.Live())
+	takeOn = takeOn or (GK.Sync and GK.Sync.TakeOn)
+	if not (live and takeOn) then return nil end
+	local mine = live.MyRank and live.MyRank()
+	if mine == nil or mine == 0 then return nil end
+	local from = live.state and live.state.appliedFrom
+	for _, id in ipairs(UI.RULE_SETUPS) do
+		if from and from[id] then return format(L["RULES_SOURCE_TAKEN"], tostring(from[id])) end
+	end
+	for _, id in ipairs(UI.RULE_SETUPS) do
+		local held = live.Winner and not takeOn(id) and live.Winner(id)
+		if held then return format(L["RULES_SOURCE_HELD"], tostring(held.o)) end
+	end
+	return L["RULES_SOURCE_NONE"]
+end
+
 --- The lines under the ladder when no rule is chosen: the ladder's state
 --- and the Discord claims file's.
 function UI.LadderLine()
@@ -401,7 +439,9 @@ local function SyncStatus()
 		-- Only on a page being looked at: built at login, the guild's ranks
 		-- are not known yet, and asking for them then only warns.
 		local extra = frame and frame:IsVisible() and UI.LadderLine() or nil
-		SetStatus({ ok = extra ~= nil, text = L["RULES_CHOOSE"] .. (extra and ("\n" .. extra) or "") })
+		local source = frame and frame:IsVisible() and UI.SourceLine() or nil
+		SetStatus({ ok = extra ~= nil, text = L["RULES_CHOOSE"] .. (source and ("\n" .. source) or "")
+			.. (extra and ("\n" .. extra) or "") })
 		return
 	end
 	local result = UI.Status(UI.Draft(), selectedId)

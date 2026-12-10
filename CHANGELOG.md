@@ -7,6 +7,28 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 The version is the CurseForge release tag's, never written by hand. Builds before a release carry a build number
 (3.1.0-build.1 is a candidate for 3.1.0).
 
+## [0.9.1]
+
+### Fixed
+
+- **The recruiting and Roster bars start at the left edge, and Automatic hides an idle Roster bar** (an officer's
+  screen, 9 Dec 2026: both bars in the middle of the screen, the Roster bar saying "Roster clear"). The defaults were
+  CENTER 0,-180 and CENTER 0,-230; now `Ticker.DEFAULT_POS` LEFT 20,120 and `RosterBar.DEFAULT_ANCHOR` LEFT 20,60. A
+  saved place (`ui.tickerPos`, `ui.rosterButtonPos`) still wins. `ui.rosterButton` "auto" now hides the bar while
+  `RosterBar.Next()` is nil and brings it back on the same redraw signals; "on" always shows it; `Toggle` reads what
+  is on screen (`RosterBar.IsShown`).
+
+- **A promote rule's preview says why it holds** (an officer's copy, 9 Dec 2026: "would propose 0, hold 730").
+  `RulesFrame.HeldWhy` adds the commonest held reason with its count (`RULES_STATUS_HELD_WHY`). An `inGuildFor` that
+  only meets a floored join date now says `RULE_TENURE_UNCERTAIN` (join date not known yet; the guild master's dates come by
+  sync) for a promotion or demotion; a removal keeps `ROSTER_TENURE_UNCERTAIN`.
+
+### Added
+
+- **The Roster Rules page says where an officer's rules came from** (`RulesFrame.SourceLine`): taken from whom
+  (`appliedFrom` of `gk.setup.roster`, `.kicker` or `.promoter`), held by an unticked Take box, or not arrived yet.
+  Nothing for rank 0. Five locales; the what's-new window's 0.9.1 line.
+
 ## [Unreleased]
 
 ### Added

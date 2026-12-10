@@ -182,8 +182,10 @@ Ticker.Refresh = Refresh
 -- Construction
 -- ---------------------------------------------------------------------------
 
--- Where the bar was dragged (3.1.0-build.6), "POINT,RELPOINT,X,Y" in ui.tickerPos; the default is where it always sat.
-local DEFAULT_POS = { "CENTER", "CENTER", 0, -180 }
+-- Where the bar was dragged (3.1.0-build.6), "POINT,RELPOINT,X,Y" in ui.tickerPos. Undragged, it starts docked at the
+-- left edge (9 Dec 2026: an officer's screen had it in the middle, where it sat before), the Roster bar below it.
+local DEFAULT_POS = { "LEFT", "LEFT", 20, 120 }
+Ticker.DEFAULT_POS = DEFAULT_POS
 local ANCHORS = { TOPLEFT = true, TOP = true, TOPRIGHT = true, LEFT = true, CENTER = true, RIGHT = true,
 	BOTTOMLEFT = true, BOTTOM = true, BOTTOMRIGHT = true }
 
