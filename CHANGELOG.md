@@ -33,6 +33,14 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
 
 ### Added
 
+- **A "#" column: each member's place in the guild by join order** (the guild lead, 2026-12-09: "i want to see what
+  number everyone is in the guild in the roster", then "is there any way to track the join order? if it's just date
+  and not time"). First on Remove, Promote, Demote, Standings and Exceptions; sortable; kept when a filter hides
+  others; the row's hover starts with `JoinTip`'s line. `Census.JoinWindow` gives each member's possible join window
+  by grade, `Census.ApproximatePlaces` marks a place `~#n` when another window overlaps it and the event log does not
+  order the two; `EventLog.Harvest` keeps the log's own order per read (`joinLog`). On his 8 Dec file: 428 of 978
+  places exact, 550 approximate (mostly exact joins inside the hour of an hour-only event-log join). Exceptions sorts
+  by every column.
 - **The Welcomer: exactly one greeter, by turn, with confirm-and-handover** (the guild lead, 2026-12-09: "fix the
   Welcomer with confirm-and-handover; officers and above take turns round robin, lower ranks step in only when no
   officer is online"). The copies running the Welcomer agree who greets each join: the pool is the online copies

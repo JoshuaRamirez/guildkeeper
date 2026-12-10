@@ -30,17 +30,22 @@ local rendered = {}
 local filter = { standing = nil, action = nil, search = "" }
 -- The sort within each group (2.5.18): nil keeps the plan's order.
 local sortKey, sortDesc
-local SORTS = { "name", "rank", "level", "laston", "joined" }
-local SORT_LABELS = { name = "DEMOTE_COL_NAME", rank = "DEMOTE_COL_RANK", level = "DEMOTE_COL_LEVEL",
+-- "#" first (2026-12-09): the member's place in the guild by join date (Census.JoinPlaces).
+local SORTS = { "place", "name", "rank", "level", "laston", "joined" }
+local SORT_LABELS = { place = "PLACE_HEADER", name = "DEMOTE_COL_NAME", rank = "DEMOTE_COL_RANK", level = "DEMOTE_COL_LEVEL",
 	laston = "STANDINGS_COL_SEEN", joined = "JOIN_HEADER" }
 local COLUMNS = {
-	name   = { x = 18,  w = 126 },
-	rank   = { x = 150, w = 90 },
-	level  = { x = 246, w = 52 },
-	laston = { x = 304, w = 80 },
-	joined = { x = 390, w = 90 },
+	place  = { x = 18,  w = 36 },
+	name   = { x = 58,  w = 110 },
+	rank   = { x = 174, w = 82 },
+	level  = { x = 262, w = 44 },
+	laston = { x = 312, w = 76 },
+	joined = { x = 394, w = 86 },
 	reason = { x = 486, w = 168 },
 }
+-- Every current member's place by join order, worked out once per list (UI.Rows): fullName -> place,
+-- and the approximate ones: fullName -> true.
+local places, approxPlaces = {}, {}
 local collapsed = {}
 local expanded = nil
 local scrollToExpanded = false
@@ -105,7 +110,8 @@ local function SortGroup(group, key, descending, now)
 	for i = 1, #group do
 		local r = group[i].record
 		shims[i] = { entry = group[i], name = r.name or "", rankIndex = r.rankIndex, level = r.level,
-			offlineDays = r.isOnline and 0 or GK.Census.OfflineDays(r, now), joinedAt = r.joinedAt }
+			offlineDays = r.isOnline and 0 or GK.Census.OfflineDays(r, now), joinedAt = r.joinedAt,
+			joinPlace = places[r.fullName] }
 	end
 	GK.Demote.Sort(shims, key, descending)
 	local out = {}
@@ -259,6 +265,9 @@ local function BuildMemberRow(rec, verdict, standing, now, rules, selfName, hexP
 		text = mark .. format(L["STANDINGS_ROW"], rec.name or "?", rec.rankName or "")
 			.. "  " .. hexPreview .. lastOnlineText .. "|r  " .. hexTip .. joinedFull .. "|r",
 		guid = rec.guid,
+		fullName = rec.fullName,
+		joinPlace = places[rec.fullName],
+		placeApprox = approxPlaces[rec.fullName] == true,
 		watched = watched,
 		offlineDays = days,
 		level = rec.level or 0,
@@ -348,6 +357,11 @@ function UI.Rows(plan, standingFilter, actionFilter, searchText)
 		return out
 	end
 
+	places, approxPlaces = {}, {}
+	if GK.Census and GK.Census.JoinPlaces then
+		local p, _, a = GK.Census.JoinPlaces()
+		places, approxPlaces = p or {}, a or {}
+	end
 	local query = searchText ~= nil and searchText or filter.search
 	local hexPreview = GK.Style.Hex("preview")
 	local hexTip = GK.Style.Hex("tip")
@@ -626,6 +640,12 @@ local function ShowMemberTooltip(row)
 	if meta ~= "" then
 		GameTooltip:AddLine(meta, 1, 1, 1)
 	end
+	-- Their number in the guild (2026-12-09), the line the game's own roster shows on hover.
+	if not item.departed and GK.JoinTip then
+		local placeLine, approximate = GK.JoinTip.For(item.fullName or item.name)
+		if placeLine then GameTooltip:AddLine(placeLine, 1, 0.82, 0) end
+		if approximate then GameTooltip:AddLine(L["PLACE_APPROX_TIP"], 0.7, 0.7, 0.7, true) end
+	end
 	if item.lastOnlineText and item.lastOnlineText ~= "" and item.lastOnlineText ~= "-" then
 		local p = GK.Style.TINTS.preview
 		GameTooltip:AddLine(L["LASTON_HEADER"] .. ": " .. item.lastOnlineText, p[1], p[2], p[3])
@@ -710,6 +730,7 @@ local function CreateRow(parent)
 		fs:Hide()
 		return fs
 	end
+	row.colPlace  = Cell("LABEL", nil, COLUMNS.place)
 	row.colName   = Cell("BODY", nil, COLUMNS.name)
 	row.colRank   = Cell("LABEL", nil, COLUMNS.rank)
 	row.colLevel  = Cell("BODY", nil, COLUMNS.level)
@@ -721,7 +742,7 @@ local function CreateRow(parent)
 	row.colReason:SetJustifyH("LEFT")
 	row.colReason:SetWordWrap(false)
 	row.colReason:Hide()
-	row.cells = { row.colName, row.colRank, row.colLevel, row.colSeen, row.colJoined, row.colReason }
+	row.cells = { row.colPlace, row.colName, row.colRank, row.colLevel, row.colSeen, row.colJoined, row.colReason }
 
 	row.detailText = GK.Style.Text(row, "HINT", "", "tip")
 	row.detailText:SetPoint("TOPLEFT", row, "TOPLEFT", 22, -4)
@@ -768,6 +789,7 @@ local function PaintMember(row, item)
 
 	local nameRole = item.departed and "MUTED" or "BODY"
 	GK.Style.Apply(row.colName, nameRole)
+	row.colPlace:SetText(item.departed and "" or GK.Demote.PlaceText(item.joinPlace, item.placeApprox))
 	row.colName:SetText((item.watchMark or "") .. (item.name or "?"))
 	row.colRank:SetText(item.rankName or "")
 	row.colLevel:SetText(item.level and item.level > 0 and tostring(item.level) or "")
@@ -1512,10 +1534,12 @@ end
 --- The tooltip line for a place and a census record: "#12, joined 11 Nov". A floor (already in the
 --- guild when GuildKeeper first looked) reads "joined before 10 Nov", one bracketed between two roster
 --- reads "joined ~11 Nov", as the Promote and Demote pages show them.
-function JoinTip.Text(place, record, now)
+function JoinTip.Text(place, record, now, approximate)
 	if type(place) ~= "number" or type(record) ~= "table" then return nil end
 	local at = record.joinedAt or record.firstSeen
 	if type(at) ~= "number" then return format(L["JOIN_TIP_NO_DATE"], place) end
+	-- An approximate place (2026-12-09) reads "~#12, joined 11 Nov".
+	if approximate then return "~" .. JoinTip.Text(place, record, now) end
 	local day = Day(at, now)
 	if record.tenureFrom == GK.Census.SINCE then day = format(L["JOIN_BEFORE"], day)
 	elseif record.tenureFrom == GK.Census.OBSERVED then day = format(L["JOIN_ABOUT"], day) end
@@ -1525,9 +1549,9 @@ end
 --- The line for a member by name, or nil when they are not a current member.
 function JoinTip.For(name, now)
 	if type(name) ~= "string" or name == "" then return nil end
-	local place, record = GK.Census.JoinPlace(name)
+	local place, record, approximate = GK.Census.JoinPlace(name, nil, now)
 	if not place then return nil end
-	return JoinTip.Text(place, record, now)
+	return JoinTip.Text(place, record, now, approximate), approximate
 end
 
 --- Who a tooltip owner stands for: a Guild & Communities roster entry, an old roster button, or nil.

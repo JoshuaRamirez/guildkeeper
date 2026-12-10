@@ -539,26 +539,28 @@ end
 -- The guild lead, 2026-11-23, yes to: "show each member's join number in the game, in a tooltip, like
 -- '#123, joined 11 Nov', kept up to date as people join and leave". NOT the join number above: that one
 -- counts everyone who ever joined and never changes. This is a PLACE among the people in the guild now,
--- in join order (Census.Current's order: join date, then name), so it moves up when someone ahead
+-- in join order (Census.Current's order: join date, then the earliest record of them, then name), so it moves up when someone ahead
 -- leaves and a newcomer is always last. Worked out on each ask, never stored, so it cannot go stale.
 
 --- Every current member's place in join order: fullName -> place (1 for the longest in the guild),
---- and how many current members there are.
-function Census.JoinPlaces(guildKey)
+--- how many current members there are, and which places are approximate (fullName -> true;
+--- Census.ApproximatePlaces).
+function Census.JoinPlaces(guildKey, now)
 	local current = Census.Current(guildKey)
 	local places = {}
 	for i = 1, #current do places[current[i].fullName] = i end
-	return places, #current
+	return places, #current, Census.ApproximatePlaces(current, now)
 end
 
---- A current member's place in join order and their record, or nil when they are not a current
---- member. `name` may carry a realm or not.
-function Census.JoinPlace(name, guildKey)
+--- A current member's place in join order, their record, and whether the place is approximate; nil when
+--- they are not a current member. `name` may carry a realm or not.
+function Census.JoinPlace(name, guildKey, now)
 	local record = Census.Find(name, guildKey)
 	if not record then return nil end
-	local place = Census.JoinPlaces(guildKey)[record.fullName]
+	local places, _, approx = Census.JoinPlaces(guildKey, now)
+	local place = places[record.fullName]
 	if not place then return nil end
-	return place, record
+	return place, record, approx[record.fullName] == true
 end
 
 -- ---------------------------------------------------------------------------
@@ -595,11 +597,76 @@ function Census.Current(guildKey)
 		if not record.left then out[#out + 1] = record end
 	end
 
-	table.sort(out, function(a, b)
-		if a.joinedAt ~= b.joinedAt then return (a.joinedAt or 0) < (b.joinedAt or 0) end
-		return (a.fullName or "") < (b.fullName or "")
-	end)
+	table.sort(out, Census.JoinsBefore)
 	return out
+end
+
+--- Join order (2026-12-09, the roster's "#" column): the join time; then, for two members in the same read
+--- of the guild event log, the log's own order (EventLog.Harvest's `joinLog`); then the earliest record
+--- GuildKeeper has of them; then the name.
+function Census.JoinsBefore(a, b)
+	if a.joinedAt ~= b.joinedAt then return (a.joinedAt or 0) < (b.joinedAt or 0) end
+	local la, lb = a.joinLog, b.joinLog
+	if type(la) == "table" and type(lb) == "table" and la.snap == lb.snap and la.pos ~= lb.pos then
+		return (la.pos or 0) < (lb.pos or 0)
+	end
+	local fa, fb = a.firstSeen or 0, b.firstSeen or 0
+	if fa ~= fb then return fa < fb end
+	return (a.fullName or "") < (b.fullName or "")
+end
+
+--- When a member may have joined, as the earliest and latest moments the evidence allows, by the grade of
+--- their date: KNOWN is the second itself; LOGGED is the event log's age, whole hours only, so up to an hour
+--- before (a nominal month either way once it is over 30 days old); OBSERVED is between two roster reads,
+--- taken as up to a day before (the reads are not kept); SINCE is a floor, any time before.
+function Census.JoinWindow(record, now)
+	local at = record.joinedAt or record.firstSeen or 0
+	local grade = record.tenureFrom or SINCE
+	if grade == KNOWN then return at, at end
+	if grade == LOGGED then
+		if (now or GK.Now()) - at > 30 * DAY then return at - 31 * DAY, at + 31 * DAY end
+		return at - HOUR, at
+	end
+	if grade == OBSERVED then return at - DAY, at end
+	return -math.huge, at
+end
+
+--- Whether two members' order is settled by the event log: both in the same read of it.
+local function LogOrdered(a, b)
+	local la, lb = a.joinLog, b.joinLog
+	return type(la) == "table" and type(lb) == "table" and la.snap == lb.snap and la.pos ~= lb.pos
+end
+
+--- The current members whose place is APPROXIMATE: someone else may have joined within their window
+--- (Census.JoinWindow) and the event log does not settle which came first. fullName -> true.
+function Census.ApproximatePlaces(current, now)
+	now = now or GK.Now()
+	local spans = {}
+	for i = 1, #current do
+		local lo, hi = Census.JoinWindow(current[i], now)
+		spans[i] = { r = current[i], lo = lo, hi = hi }
+	end
+	table.sort(spans, function(a, b)
+		if a.lo ~= b.lo then return a.lo < b.lo end
+		return Census.JoinsBefore(a.r, b.r)
+	end)
+	local approx = {}
+	-- Sorted by the window's start, every window that overlaps this one and starts later starts before
+	-- this one ends: the inner loop stops at the first that does not.
+	for i = 1, #spans do
+		local x = spans[i]
+		for j = i + 1, #spans do
+			local y = spans[j]
+			if y.lo > x.hi then break end
+			-- Two exact moments that differ are ordered; so is a pair the log orders.
+			local bothPoints = x.lo == x.hi and y.lo == y.hi and x.hi ~= y.hi
+			if not bothPoints and not LogOrdered(x.r, y.r) then
+				approx[x.r.fullName] = true
+				approx[y.r.fullName] = true
+			end
+		end
+	end
+	return approx
 end
 
 --- Every member recorded as having left the guild, most recent departure first.

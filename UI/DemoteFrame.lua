@@ -29,35 +29,41 @@ local ROW_H = 20
 -- has Join date in its place (the guild lead, 2026-11-21: "instead of last
 -- online i need join date").
 local COLUMNS = {
+	-- "#" first on every page (2026-12-09): the member's place in the guild by join date, 1 the longest in
+	-- the guild. The guild lead: "i want to see what number everyone is in the guild in the roster".
 	full = {
-		{ key = "name", label = "DEMOTE_COL_NAME", x = 26, w = 164 },
-		{ key = "rank", label = "DEMOTE_COL_RANK", x = 196, w = 114 },
-		{ key = "level", label = "DEMOTE_COL_LEVEL", x = 316, w = 56 },
-		{ key = "laston", label = "STANDINGS_COL_SEEN", x = 378, w = 120 },
+		{ key = "place", label = "PLACE_HEADER", x = 26, w = 38 },
+		{ key = "name", label = "DEMOTE_COL_NAME", x = 70, w = 140 },
+		{ key = "rank", label = "DEMOTE_COL_RANK", x = 216, w = 104 },
+		{ key = "level", label = "DEMOTE_COL_LEVEL", x = 326, w = 50 },
+		{ key = "laston", label = "STANDINGS_COL_SEEN", x = 382, w = 116 },
 		{ key = "joined", label = "JOIN_HEADER", x = 504, w = 156 },
 	},
 	-- And "Next rank" (2.6.0): due, or held and why ("hasn't said in Discord
 	-- which character this is"), from the same rules the pass uses.
 	promote = {
-		{ key = "name", label = "DEMOTE_COL_NAME", x = 26, w = 144 },
-		{ key = "rank", label = "DEMOTE_COL_RANK", x = 176, w = 92 },
-		{ key = "level", label = "DEMOTE_COL_LEVEL", x = 274, w = 52 },
+		{ key = "place", label = "PLACE_HEADER", x = 26, w = 38 },
+		{ key = "name", label = "DEMOTE_COL_NAME", x = 70, w = 116 },
+		{ key = "rank", label = "DEMOTE_COL_RANK", x = 192, w = 82 },
+		{ key = "level", label = "DEMOTE_COL_LEVEL", x = 280, w = 46 },
 		{ key = "joined", label = "JOIN_HEADER", x = 332, w = 142 },
 		{ key = "next", label = "NEXT_HEADER", x = 480, w = 180 },
 	},
 	-- Remove (2.12.0): and "Why", marked by hand, inactive, or both.
 	remove = {
-		{ key = "name", label = "DEMOTE_COL_NAME", x = 26, w = 134 },
-		{ key = "rank", label = "DEMOTE_COL_RANK", x = 166, w = 94 },
-		{ key = "level", label = "DEMOTE_COL_LEVEL", x = 266, w = 52 },
-		{ key = "laston", label = "STANDINGS_COL_SEEN", x = 324, w = 90 },
-		{ key = "joined", label = "JOIN_HEADER", x = 420, w = 122 },
+		{ key = "place", label = "PLACE_HEADER", x = 26, w = 38 },
+		{ key = "name", label = "DEMOTE_COL_NAME", x = 70, w = 114 },
+		{ key = "rank", label = "DEMOTE_COL_RANK", x = 190, w = 84 },
+		{ key = "level", label = "DEMOTE_COL_LEVEL", x = 280, w = 46 },
+		{ key = "laston", label = "STANDINGS_COL_SEEN", x = 332, w = 86 },
+		{ key = "joined", label = "JOIN_HEADER", x = 424, w = 118 },
 		{ key = "why", label = "REMOVE_COL_WHY", x = 548, w = 112 },
 	},
 }
 
 -- What each column shows for a member.
 local CELL_TEXT = {
+	place = function(rec) return GK.Demote.PlaceText(rec.joinPlace, rec.placeApprox) end,
 	name = function(rec) return rec.name end,
 	rank = function(rec) return rec.rank end,
 	level = function(rec) return tostring(rec.level) end,
@@ -1029,7 +1035,7 @@ local function NewPage(spec)
 		local cols = {}
 		for _, col in ipairs(columns) do
 			cols[#cols + 1] = { key = col.key, label = L[col.label], x = col.x, w = col.w,
-				font = GK.Style.ROLES[col.key == "rank" and "LABEL" or "BODY"].font,
+				font = GK.Style.ROLES[(col.key == "rank" or col.key == "place") and "LABEL" or "BODY"].font,
 				text = CELL_TEXT[col.key], color = col.key == "name" and NameColor or nil }
 		end
 		local warnC = GK.Style.TINTS.warn
@@ -1048,6 +1054,11 @@ local function NewPage(spec)
 			end,
 			tooltip = function(rec, why)
 				local lines = {}
+				-- Their number in the guild, as the game's own roster shows it on hover: "#207, joined 18 Nov".
+				local placeLine, approximate
+				if GK.JoinTip then placeLine, approximate = GK.JoinTip.For(rec.full or rec.name) end
+				if placeLine then lines[#lines + 1] = { placeLine, 1, 0.82, 0 } end
+				if approximate then lines[#lines + 1] = { L["PLACE_APPROX_TIP"], 0.7, 0.7, 0.7 } end
 				if why then lines[#lines + 1] = { format(L[spec.cant], L[why]), warnC[1], warnC[2], warnC[3] } end
 				-- Remove (2.12.0): why they are on the list.
 				if rec.marked then lines[#lines + 1] = { GK.Demote.MarkText(rec.marked), demoteC[1], demoteC[2], demoteC[3] } end

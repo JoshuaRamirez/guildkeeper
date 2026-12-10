@@ -67,6 +67,13 @@ function Demote.ReadRoster(now)
 	local myName = api.UnitName("player")
 	local total = api.GetNumGuildMembers() or 0
 	local missing = 0
+	-- Each member's place in the guild by join date (Census.JoinPlaces: 1 is the longest in the guild),
+	-- worked out once for the whole roster, so a filter or a sort never changes anyone's number.
+	local places, approx = {}, {}
+	if GK.Census and GK.Census.JoinPlaces then
+		local p, _, a = GK.Census.JoinPlaces(nil, now)
+		places, approx = p or {}, a or {}
+	end
 	for i = 1, total do
 		local name, rankName, rankIndex, level, className, _, _, _, online,
 			_, classFile = api.GetGuildRosterInfo(i)
@@ -80,6 +87,8 @@ function Demote.ReadRoster(now)
 			local census = GK.Census and GK.Census.Get(name)
 			rec.joinedAt = census and census.joinedAt or nil
 			rec.joinGrade = census and census.tenureFrom or nil
+			rec.joinPlace = census and places[census.fullName] or nil
+			rec.placeApprox = census and approx[census.fullName] == true or nil
 			list[#list + 1] = rec
 			if short == myName then me = rec end
 		end
@@ -103,6 +112,15 @@ function Demote.SortByOffline(list)
 	return list
 end
 
+--- The "#" column (2026-12-09): the member's place in the guild by join order, "#207", or "?" when the
+--- census does not know them yet. The guild lead: "i want to see what number everyone is in the guild in
+--- the roster". "~#207" when the place is approximate (Census.ApproximatePlaces): "~" as the join dates
+--- mark theirs, because the game's font has no "≈".
+function Demote.PlaceText(place, approximate)
+	if type(place) ~= "number" then return "?" end
+	return (approximate and "~#" or "#") .. tostring(place)
+end
+
 --- The join date and how sure it is (2.5.18). The guild lead, 2026-11-21:
 --- "instead of last online i need join date". From the census's grades:
 --- a date the game's event log or a roster change gave is shown plain;
@@ -124,6 +142,8 @@ end
 -- the longest offline first, the earliest join first. A second click reverses.
 -- Online sorts as 0 days offline; an unknown value always goes last.
 local SORT_KEYS = {
+	-- "#" (2026-12-09): the longest in the guild first.
+	place  = { value = function(r) return r.joinPlace end, desc = false },
 	name   = { value = function(r) return (r.name or ""):lower() end, desc = false },
 	rank   = { value = function(r) return r.rankIndex end, desc = false },
 	level  = { value = function(r) return r.level end, desc = true },

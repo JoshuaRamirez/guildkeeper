@@ -21,12 +21,26 @@ local frame, widgets, view
 local chosenDays = 30
 local selected = nil
 
+-- "#" first (2026-12-09): the person's place in the guild by join date, blank for someone not in it.
 local COLUMNS = {
-	{ key = "name",  label = "EXEMPT_COL_NAME",   x = 8,   w = 190 },
+	{ key = "place", label = "PLACE_HEADER",      x = 8,   w = 38 },
+	{ key = "name",  label = "EXEMPT_COL_NAME",   x = 52,  w = 146 },
 	{ key = "left",  label = "EXEMPT_COL_LEFT",   x = 202, w = 100 },
 	{ key = "by",    label = "EXEMPT_COL_BY",     x = 306, w = 150 },
 	{ key = "added", label = "EXEMPT_COL_ADDED",  x = 460, w = 84 },
 	{ key = "why",   label = "EXEMPT_COL_REASON", x = 548, w = 130 },
+}
+
+-- The sort (2026-12-09): nil keeps the list's own order, soonest to end first. Every column sorts; a
+-- second click on the same column reverses it; a blank always goes last.
+local sortKey, sortDesc = nil, false
+local SORT_VALUE = {
+	place = function(r) return r.place end,
+	name = function(r) return r.name:lower() end,
+	left = function(r) return r.expiresAt == 0 and math.huge or r.expiresAt end,
+	by = function(r) return (r.by or ""):lower() end,
+	added = function(r) return r.added ~= "" and r.added or nil end,
+	why = function(r) return r.why ~= "" and r.why:lower() or nil end,
 }
 
 local ORIGIN_WORDS = { file = "EXEMPT_FROM_FILE", setup = "EXEMPT_FROM_SETUP" }
@@ -72,9 +86,17 @@ end
 function UI.Rows(now)
 	now = now or GK.Now()
 	local out = {}
+	local places, approx = {}, {}
+	if GK.Census and GK.Census.JoinPlaces then
+		local p, _, a = GK.Census.JoinPlaces(nil, now)
+		places, approx = p or {}, a or {}
+	end
 	for _, entry in ipairs(GK.Policy.KickExceptions()) do
 		local origin = entry.origin or "file"
+		local census = GK.Census and GK.Census.Find and GK.Census.Find(entry.name)
 		out[#out + 1] = {
+			place = census and places[census.fullName] or nil,
+			placeApprox = census and approx[census.fullName] == true or nil,
 			name = entry.name,
 			left = GK.Exceptions.EndDate(entry),
 			["until"] = GK.Exceptions.UntilText(entry, now),
@@ -90,8 +112,32 @@ function UI.Rows(now)
 		if ea ~= eb then return ea < eb end
 		return a.name:lower() < b.name:lower()
 	end)
+	local value = sortKey and SORT_VALUE[sortKey]
+	if value then
+		for i = 1, #out do out[i].order = i end
+		table.sort(out, function(a, b)
+			local x, y = value(a), value(b)
+			if x ~= y then
+				if x == nil then return false end
+				if y == nil then return true end
+				if sortDesc then return x > y end
+				return x < y
+			end
+			return a.order < b.order
+		end)
+	end
 	return out
 end
+
+--- Sorts the list by a column (nil for its own order).
+function UI.SetSort(key, descending)
+	if key ~= nil and not SORT_VALUE[key] then key = nil end
+	sortKey, sortDesc = key, key ~= nil and descending == true
+	if view then view:SetSort(sortKey, sortDesc) end
+	if frame then UI.Refresh() end
+end
+
+function UI.SortedBy() return sortKey, sortDesc end
 
 local function SetStatus(text)
 	if widgets and widgets.status then widgets.status:SetText(text or "") end
@@ -283,14 +329,25 @@ local function Build(parent)
 	local cols = {}
 	for _, col in ipairs(COLUMNS) do
 		cols[#cols + 1] = { key = col.key, label = L[col.label], x = col.x, w = col.w,
-			font = GK.Style.ROLES[col.key == "left" and "LABEL" or "BODY"].font,
-			text = function(rec) return rec[col.key] end }
+			font = GK.Style.ROLES[(col.key == "left" or col.key == "place") and "LABEL" or "BODY"].font,
+			text = col.key == "place" and function(rec) return rec.place and GK.Demote.PlaceText(rec.place, rec.placeApprox) or "" end
+				or function(rec) return rec[col.key] end }
 	end
 	view = GK.ListView.New(frame, {
 		columns = cols,
 		rowHeight = GK.Style.LinesHeight(1, "BODY", ROW_H),
+		sort = {
+			key = sortKey, desc = sortDesc, tip = L["SORT_TIP"],
+			onChange = function(key, desc) UI.SetSort(key, desc) end,
+		},
 		tooltip = function(rec)
-			local lines = { { rec.name, 1, 0.82, 0 }, { rec["until"], 1, 1, 1 } }
+			local lines = { { rec.name, 1, 0.82, 0 } }
+			-- Their number in the guild (2026-12-09), the line the game's own roster shows on hover.
+			local placeLine, approximate
+			if rec.place and GK.JoinTip then placeLine, approximate = GK.JoinTip.For(rec.name) end
+			if placeLine then lines[#lines + 1] = { placeLine, 1, 0.82, 0 } end
+			if approximate then lines[#lines + 1] = { L["PLACE_APPROX_TIP"], 0.7, 0.7, 0.7 } end
+			lines[#lines + 1] = { rec["until"], 1, 1, 1 }
 			lines[#lines + 1] = { format(L["EXEMPT_TIP_ADDED"], rec.added ~= "" and rec.added or "?", rec.by), 0.7, 0.7, 0.7 }
 			if rec.why ~= "" then lines[#lines + 1] = { rec.why, 1, 1, 1 } end
 			return lines

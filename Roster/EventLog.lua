@@ -107,6 +107,21 @@ function EventLog.Harvest(guildKey)
 	-- here and filed once.
 	local latestRank = {}
 
+	-- THE LOG'S OWN ORDER (2026-12-09). The guild lead: "is there any way to track the join order? if it's
+	-- just date and not time". The log gives each join's age only to the hour, but it lists the joins in the
+	-- order they happened. Which end is the oldest is read off the ages themselves (the first entry older
+	-- than the last, or newer), never assumed; when every entry has the same age the order is not used.
+	-- Each member's join gets its place in this read (`joinLog = { snap, pos }`, pos 1 the oldest), and two
+	-- members carrying the same snap are ordered by it however close their hours are (Census.Current).
+	local oldestFirst
+	do
+		local _, _, _, _, y1, m1, d1, h1 = GK.API.GetGuildEventInfo(1)
+		local _, _, _, _, yn, mn, dn, hn = GK.API.GetGuildEventInfo(count)
+		local first = GK.Census.ElapsedSeconds(y1, m1, d1, h1)
+		local last = GK.Census.ElapsedSeconds(yn, mn, dn, hn)
+		if first > last then oldestFirst = true elseif first < last then oldestFirst = false end
+	end
+
 	-- one batch: the removals filed by one read are one change and one message to the guild (Departures.Batch)
 	local function Read()
 		for i = 1, count do
@@ -119,6 +134,9 @@ function EventLog.Harvest(guildKey)
 				local key = members and Resolve(members, player1)
 				if key and GK.Census.NoteJoin(key, at, GK.Census.LOGGED, guildKey) then
 					improved = improved + 1
+				end
+				if key and oldestFirst ~= nil and type(members[key]) == "table" then
+					members[key].joinLog = { snap = now, pos = oldestFirst and i or (count - i + 1) }
 				end
 
 			elseif kind == REMOVE then
