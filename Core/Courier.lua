@@ -446,8 +446,17 @@ function Courier.New(o)
 	end
 	c.Busy = Busy
 
+	-- what this courier sends, by its output pins on board A (Core/SyncBoards.lua): each wired to GKNet1's pin of the
+	-- same letter, built once
+	local sends = {}
+	for _, kind in pairs(Courier.KINDS) do
+		sends[kind] = function(payload, channel, target, prio) return c.ep.Send(kind, payload, channel, target, prio) end
+	end
+	local emit = GK.Board.Out(GK.Board.Get("A"), "Courier", { Net = sends })
+	c.emit = emit
+
 	local function Send(kind, payload, channel, target, prio, topic)
-		local ok, n = c.ep.Send(kind, Envelope(payload), channel, target, prio)
+		local ok, n = emit[kind](Envelope(payload), channel, target, prio)
 		if ok then
 			Count(stats.sent, kind)
 			if topic then
@@ -1704,30 +1713,31 @@ function Courier.New(o)
 		if st.away > 0 and o.now() - st.away > horizon then st.stale = true end
 	end
 
-	local handlers = {
-		[Courier.KINDS.HELLO] = OnHello, [Courier.KINDS.BUCKETS] = OnBuckets, [Courier.KINDS.KEYS] = OnKeys,
-		[Courier.KINDS.DELTA] = OnDelta, [Courier.KINDS.VERIFY] = OnVerify,
-	}
-	for kind, fn in pairs(handlers) do
-		c.ep.Subscribe(kind, function(payload, sender, _, member)
-			if type(payload) ~= "table" or payload.g == nil or payload.g ~= o.guildKey() then
-				return Drop("wrong-guild")
-			end
-			-- another protocol: one of us needs an update. Said so in the sync log and the peer table (Core/SyncLog.lua)
-			if tonumber(payload.v) ~= Courier.PROTOCOL then return Drop("protocol") end
+	--- One input pin: counted as heard, and the guildmate named as the roster names them: every answer and catch-up
+	--- is whispered to that name. The sender of an addon message may carry a ruleset suffix the roster's name lacks
+	--- (Forever's gap G-F22), and a whisper to such a name would fail with its error hidden (Net.HideEcho). Net found
+	--- the member by the name's key, so who it is does not change.
+	local function Pin(kind, fn)
+		return function(payload, sender, _, member)
 			Count(stats.heard, kind)
 			if type(payload.tp) == "string" then TopicStats(payload.tp).inn = TopicStats(payload.tp).inn + 1 end
-			-- the guildmate is named as the roster names them: every answer and catch-up is whispered to that name.
-			-- The sender of an addon message may carry a ruleset suffix the roster's name lacks (Forever's gap G-F22),
-			-- and a whisper to such a name would fail with its error hidden (Net.HideEcho). Net found the member by
-			-- the name's key, so who it is does not change.
 			local from = (type(member) == "table" and type(member.name) == "string" and member.name ~= "") and member.name
 				or sender
 			local ok, why = fn(payload, from, member)
 			if ok == false then return true end   -- counted here already; the transport need not count it again
 			return ok, why
-		end)
+		end
 	end
+	local K = Courier.KINDS
+	c.pins = { onHello = Pin(K.HELLO, OnHello), onBuckets = Pin(K.BUCKETS, OnBuckets), onKeys = Pin(K.KEYS, OnKeys),
+		onDelta = Pin(K.DELTA, OnDelta), onVerify = Pin(K.VERIFY, OnVerify) }
+	-- connected from board A: GKNet1's pins into these, through the standard gates (guild, protocol, rank, combat).
+	-- Another protocol means one of us needs an update: the gate says so in the sync log and the peer table.
+	-- o.hold is the combat gate's holder (the live courier: Sync's Holding); a simulated player has none.
+	c.inputs = GK.Board.Connect(GK.Board.Get("A"), "Courier", c.pins, {
+		guildKey = o.guildKey, guildField = "g", protocol = Courier.PROTOCOL, protocolField = "v", drop = Drop,
+		hold = o.hold,
+	}, c.ep.Subscribe)
 
 	return c
 end

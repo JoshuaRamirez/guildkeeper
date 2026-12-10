@@ -17,6 +17,8 @@ GK.Manifest = {
 		"Core/Schema.lua",
 		"Core/Share.lua",
 		"Core/Helper.lua",
+		"Core/Board.lua",
+		"Core/SyncBoards.lua",
 		"Core/SyncLog.lua",
 		"Core/Exceptions.lua",
 		"Core/Net.lua",

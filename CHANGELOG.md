@@ -7,6 +7,24 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 The version is the CurseForge release tag's, never written by hand. Builds before a release carry a build number
 (3.1.0-build.1 is a candidate for 3.1.0).
 
+## [0.12.3]
+
+### Changed
+
+- **The sync's wiring boards: the code is the diagram, board A first** (the guild lead, 2026-12-09 23:38: "yes: fix
+  the eight wiring faults, then rewire the sync board by board so the code is the diagram"). `Core/Board.lua` is the
+  layer (components with named input and output pins, edge connectors for the game, GKNet1 and SavedVariables, gates
+  on wires, nested boards); `Core/SyncBoards.lua` holds the boards. Board A, the courier, is moved: its five message
+  kinds leave by its output pins (`Board.Out`) and arrive through `Board.Connect`, each inbound wire through the
+  standard gates guild, protocol, rank, combat (`Board.INBOUND`). The live courier's combat holder moved from around
+  the whole subscription to the last gate, so a message for another guild or protocol is dropped at once instead of
+  held through combat first. A wire not yet on a connector names its call, and the suite checks that call is still in
+  the code. The picture is drawn from the table (`Tests/boards-dump.lua`, `Tests/boards-draw.py`). Suite
+  `Tests/boards.lua`: an inbound wire without the gates fails; each gate pin by pin; the courier's pins; the cost of
+  the four gates measured (no allocation per message). Design: `Forever/docs/design/2026-12-10-guildkeeper-sync-boards.md`.
+- **GuildKeeper.toc says the release's version** (it said 3.2.0, the plan's number); `Tests/whatsnew.lua` fails when
+  it differs from `Forever/Publish/GuildKeeper/RELEASE`.
+
 ## [0.12.2]
 
 ### Changed

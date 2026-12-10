@@ -734,9 +734,11 @@ function Sync.Start()
 			online = function(name) return GK.Net.Online(name) end,
 			Subscribe = function(kind, fn)
 				kinds[#kinds + 1] = kind
-				return GK.Net.Subscribe(kind, Holding(fn))
+				return GK.Net.Subscribe(kind, fn)
 			end,
 		},
+		-- board A's combat gate: what another player sends waits while busy (Core/SyncBoards.lua)
+		hold = function(fn) return Holding(fn) end,
 		me = GK.Share.Me(), guildKey = function() return GK.Ledger.GuildKey() end,
 		member = GK.Net.Member, now = GK.Now, state = state, catalog = Sync.catalog, version = GK.version,
 		trustRank = function() return tonumber(GK.Config.Get("roster.trustRank")) or 1 end,

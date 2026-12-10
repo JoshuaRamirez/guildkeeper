@@ -1,0 +1,103 @@
+select(2, ...).Loaded[#select(2, ...).Loaded + 1] = "Core/SyncBoards.lua" -- stamp
+-- SyncBoards.lua
+-- Layer: infrastructure. The sync's wiring boards, in one place (2026-12-10): which part's output pin goes to which
+-- part's input pin, and the gates on each wire. The parts connect themselves FROM these tables (Board.Connect,
+-- Board.Out), and the picture is drawn from them (Tests/boards-draw.py), so the picture is the code.
+-- Design: docs/design/2026-12-10-guildkeeper-sync-boards.md. The board layer: Core/Board.lua.
+--
+-- A wire with `call` is not connected through a connector yet: it is a direct call at that place in the code (the
+-- file, then the text of the call), and Tests/boards.lua checks the call is still there. Each board moved shrinks them.
+--
+-- Board A, the courier, moved 10 Dec 2026: every message between two players' couriers goes through the connector,
+-- and every one from another player through the standard gates (guild, protocol, rank, combat).
+
+local _, GK = ...
+local Board = GK.Board
+
+-- ===========================================================================
+-- A. The courier board: how any courier record travels between two players' GuildKeepers
+-- ===========================================================================
+Board.MAKERS = {
+	{ id = "A", make = function(B)
+		local A = B.New("A", "A. The courier board: how any courier record travels")
+
+		A.Edge("Game", "game", "WoW client", {}, {
+			{ "timer", "login +10 s, every 10 min" },
+			{ "busy", "combat / PvP / arena" },
+		}, "left")
+
+		A.Part("Runner", "SyncCatalog runner", {
+			{ "round", "round" },
+			{ "busy", "Sync.Busy" },
+		}, {
+			{ "hello", "Hello" },
+			{ "hold", "hold HELLO / BULK" },
+		}, "left")
+
+		A.Part("Courier", "Courier", {
+			{ "round", "Hello / Scan" },
+			{ "onHello", "C hello" },
+			{ "onBuckets", "B buckets" },
+			{ "onKeys", "P key page" },
+			{ "onDelta", "E records" },
+			{ "onVerify", "V verify" },
+		}, {
+			{ "C", "C count:root:floor" },
+			{ "B", "B bucket hashes" },
+			{ "P", "P key page" },
+			{ "E", "E records" },
+			{ "V", "V ask / answer" },
+			{ "apply", "believed record" },
+			{ "carry", "carried record" },
+			{ "drop", "dropped, and why" },
+		}, "mid")
+
+		-- GKNet1: the addon-message channel (Core/Net.lua). Its input pins send; its output pins hand on what another
+		-- player's GuildKeeper sent, named by the message's letter, from a sender in my guild only (Net drops the rest).
+		A.Edge("Net", "net", "GKNet1 addon messages", {
+			{ "C", "GUILD, HELLO priority" },
+			{ "B", "WHISPER, BULK" },
+			{ "P", "WHISPER, BULK" },
+			{ "E", "GUILD or WHISPER, BULK" },
+			{ "V", "WHISPER, NOW" },
+			{ "hold", "Net.Hold" },
+		}, {
+			{ "C", "C from a guildmate" },
+			{ "B", "B" },
+			{ "P", "P" },
+			{ "E", "E" },
+			{ "V", "V" },
+		}, "right")
+
+		A.Part("Stores", "Topic stores", { { "apply", "spec.apply" } }, {}, "right")
+		A.Part("Carried", "Carried store", { { "keep", "kept, never applied" } }, {}, "right")
+		A.Part("SyncLog", "SyncLog", { { "drop", "dropped" } }, {}, "right")
+
+		A.Wire("Game:timer", "Runner:round", "round", {}, { call = "Core/SyncCatalog.lua: Round(gen)" })
+		A.Wire("Game:busy", "Runner:busy", "busy", {}, { call = "Core/SyncCatalog.lua: busy = Sync.Busy" })
+		A.Wire("Runner:hello", "Courier:round", "Hello", {}, { call = "Core/SyncCatalog.lua: live.Hello(\"GUILD\")" })
+		A.Wire("Runner:hold", "Net:hold", "hold HELLO / BULK", {}, { call = "Core/SyncCatalog.lua: GK.Net.Hold = Sync.Busy" })
+
+		-- what this courier sends (Board.Out in Courier.New)
+		A.Wire("Courier:C", "Net:C", "C hello")
+		A.Wire("Courier:B", "Net:B", "B buckets")
+		A.Wire("Courier:P", "Net:P", "P key page")
+		A.Wire("Courier:E", "Net:E", "E records")
+		A.Wire("Courier:V", "Net:V", "V verify")
+
+		-- what another player's courier sent (Board.Connect in Courier.New): the standard gates on each
+		local IN = B.INBOUND
+		A.Wire("Net:C", "Courier:onHello", "C hello", IN)
+		A.Wire("Net:B", "Courier:onBuckets", "B buckets", IN)
+		A.Wire("Net:P", "Courier:onKeys", "P key page", IN)
+		A.Wire("Net:E", "Courier:onDelta", "E records", IN)
+		A.Wire("Net:V", "Courier:onVerify", "V verify", IN)
+
+		A.Wire("Courier:apply", "Stores:apply", "believed record", {}, { call = "Core/Courier.lua: pcall(spec.apply,",
+			note = "each record judged by its topic's trust: open, trusted, authority (Courier: Admit, Believed)" })
+		A.Wire("Courier:carry", "Carried:keep", "carried", {}, { call = "Core/Courier.lua: Courier.CARRY_RECORDS",
+			note = "a topic no addon here holds: kept for others, never applied" })
+		A.Wire("Courier:drop", "SyncLog:drop", "forged / untrusted / too large", {}, { call = "Core/Courier.lua: c.ep.log.Drop(" })
+		return A
+	end },
+}
