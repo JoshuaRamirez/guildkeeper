@@ -139,6 +139,9 @@ function UI.FeatureDetail(spec)
 	if not live then return "" end
 	local parts = {}
 	parts[#parts + 1] = UI.PushLine(spec)
+	-- below the guild master, a feature holding the trusted ranks says whose they are: a push from here leaves them
+	-- out, and a push from anyone but the guild master is not taken for them (9 Dec 2026, Core/SyncCatalog.lua GM_ONLY)
+	if spec.gmOnlyNote and live.MyRank and live.MyRank() ~= 0 then parts[#parts + 1] = L["SYNC_GM_ONLY"] end
 	local from = live.state and live.state.appliedFrom and live.state.appliedFrom[spec.id]
 	local held = not GK.Sync.TakeOn(spec.id) and live.Winner and live.Winner(spec.id)
 	if held then

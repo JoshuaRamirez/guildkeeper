@@ -71,7 +71,11 @@ end
 function Setup.Apply(db, data, merge)
 	local lines = {}
 	if type(data.roster) == "table" then
+		-- a push from below the guild master carries no trusted ranks (Core/SyncCatalog.lua, Sync.GM_ONLY): this
+		-- GuildKeeper's own stay, never reset to the default
+		local trustRank = type(db.roster) == "table" and db.roster.trustRank or nil
 		db.roster = Copy(data.roster)
+		if db.roster.trustRank == nil then db.roster.trustRank = trustRank end
 	end
 	local bucket = GK.Ledger.Bucket(GK.Ledger.GuildKey())
 	if bucket and type(data.rules) == "table" then

@@ -7,6 +7,36 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 The version is the CurseForge release tag's, never written by hand. Builds before a release carry a build number
 (3.1.0-build.1 is a candidate for 3.1.0).
 
+## [0.11.0]
+
+### Changed
+
+- **The sync log is on from the first load** (the guild lead, 9 Dec 2026 23:00: "can the sync log turn on
+  automatically", after a guildmate's install found bugs while its log was off). `SyncLog.live.keep` starts true;
+  only `/gkeeper sync log off` or unticking Keep logging writes `GuildKeeperDB.syncLog.off = true`, which holds over
+  every /reload until turned on again. A save from 0.8.1 to 0.10.0 wrote `keep = false` at every logout, touched or
+  not, so it is read as on and the old field is dropped at the next logout.
+- **The kept log is quiet in combat and inside a battleground or arena** (`log.quiet`, from PLAYER_REGEN_DISABLED,
+  PLAYER_REGEN_ENABLED, PLAYER_ENTERING_WORLD and ZONE_CHANGED_NEW_AREA through `Sync.Busy`): no entries there, one
+  field read per message. The page held open still logs.
+- **Smaller ring**: `SyncLog.MAX` 500 to 300 entries in memory; the newest `SyncLog.SAVE` 100 are saved at logout,
+  replacing the last slice (at most about 33 KB at the longest names and reasons, measured in Tests/synclog.lua).
+
+## [0.10.4]
+
+### Fixed
+
+- **Only the guild master's push sets the trusted ranks** (the guild lead, 9 Dec 2026 23:19: "only the guild master
+  pushes the trusted-rank setting"). `Sync.GM_ONLY` names `roster.trustRank`; a settings feature's `gmOnly(path, value)`
+  guard leaves it out (`ConfigFeature` for `gk.roster`, `Sync.SetupWithoutGmOnly` for the roster, kicker and promoter
+  setups, which carry the whole roster table). Below rank 0, `Courier.ScanSettings` sends the push without it; on
+  taking, `Resolve` drops it from any winner that is not rank 0 (whatever the Take box and the sender's version),
+  counts `gm-only` and writes a Sync log entry with the pusher's name, once per push. `RosterSetup.Apply` keeps this
+  GuildKeeper's own `trustRank` when a setup arrives without one. The Sync page's roster rows say
+  `SYNC_GM_ONLY` below rank 0.
+- **The push wording says where settings go**: `SYNC_GM_PUSH_DEFAULT` "to every lower rank", not "to officers";
+  `SYNC_PUSH_TOO_LARGE` no longer names officers. Five locales; the what's-new window's 0.10.4 line.
+
 ## [0.10.3]
 
 ### Fixed

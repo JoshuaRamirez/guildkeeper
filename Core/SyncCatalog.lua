@@ -28,6 +28,8 @@ select(2, ...).Loaded[#select(2, ...).Loaded + 1] = "Core/SyncCatalog.lua" -- st
 --   id, addon, title, group    as above ("deals.thresholds")
 --   collect    fn() -> { [path] = value }: the feature's settings as they are here
 --   apply      fn(path, value) -> false to refuse: one setting a higher rank pushed
+--   gmOnly     optional fn(path, value) -> what of it any rank may push (nil for none of it), and a list of the
+--              setting names left out: those only the guild master's push sets (Sync.GM_ONLY, 2026-12-09)
 -- A feature is pushed down the ranks when its Push box is ticked on the pusher's Sync screen (on until unticked for the
 -- guild master, 2026-12-06), and taken only where
 -- its Take box is ticked and the pusher's rank is above the taker's (Core/Courier.lua, "Settings").
@@ -100,9 +102,48 @@ end
 -- GuildKeeper's own settings: features over Config paths (each setting is checked by Config.Set's rules)
 -- ---------------------------------------------------------------------------
 
+--- The settings only the guild master's push sets (the guild lead, 9 Dec 2026 23:19: "only the guild master pushes
+--- the trusted-rank setting"). roster.trustRank says which ranks lower ranks believe with trusted data (join dates,
+--- the watch list, kick marks); every rank may push, so an officer's push could widen it. Another rank's push leaves
+--- these out, and a GuildKeeper drops them from any push but the guild master's (Core/Courier.lua).
+Sync.GM_ONLY = { ["roster.trustRank"] = true }
+
+--- A Config feature's guard: a setting in Sync.GM_ONLY is left out whole.
+local function ConfigGmOnly(path, value)
+	if Sync.GM_ONLY[path] then return nil, { path } end
+	return value
+end
+
+--- A setup push (a role's whole setup, Core/Share.lua) without the settings only the guild master sets: the roster
+--- setup carries the whole roster settings table (Roster/RosterSetup.lua), roster.trustRank in it. Returns a copy
+--- (the value itself when nothing is left out) and the names left out, or nil.
+function Sync.SetupWithoutGmOnly(_, value)
+	if type(value) ~= "table" or type(value.roster) ~= "table" then return value end
+	local gone
+	for key in pairs(value.roster) do
+		if Sync.GM_ONLY["roster." .. tostring(key)] then
+			gone = gone or {}
+			gone[#gone + 1] = "roster." .. tostring(key)
+		end
+	end
+	if not gone then return value end
+	local out = {}
+	for k, v in pairs(value) do out[k] = v end
+	out.roster = {}
+	for k, v in pairs(value.roster) do
+		if not Sync.GM_ONLY["roster." .. tostring(k)] then out.roster[k] = v end
+	end
+	table.sort(gone)
+	return out, gone
+end
+
 --- A settings feature over a list of Config paths.
 function Sync.ConfigFeature(id, title, group, paths, available)
+	local gmOnly = false
+	for _, path in ipairs(paths) do if Sync.GM_ONLY[path] then gmOnly = true end end
 	return {
+		-- the Sync screen's "set by the guild master" (UI/SyncFrame.lua): this feature holds one of those settings
+		gmOnly = gmOnly and ConfigGmOnly or nil, gmOnlyNote = gmOnly or nil,
 		id = id, addon = "GuildKeeper", title = title, group = group, paths = paths, available = available,
 		collect = function()
 			local out = {}
@@ -183,6 +224,8 @@ local function RoleFeature(role)
 		id = "gk.setup." .. role.key, addon = "GuildKeeper", title = role.title, group = "setup",
 		-- a pin on either name holds against a push under either (a pin made on 0.2.0 is saved under "setup")
 		samePin = leaf ~= "setup" and { setup = true, [leaf] = true } or nil,
+		-- the roster, kicker and promoter setups carry the roster settings, roster.trustRank among them
+		gmOnly = Sync.SetupWithoutGmOnly, gmOnlyNote = Sync.SETUP_LEAF[role.key] ~= nil or nil,
 		collect = function() return { [leaf] = Settings(role.collect(GK.db)) } end,
 		apply = function(path, value)
 			if (path ~= "setup" and path ~= leaf) or type(value) ~= "table" then return false end

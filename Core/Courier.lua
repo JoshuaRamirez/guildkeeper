@@ -37,8 +37,16 @@ select(2, ...).Loaded[#select(2, ...).Loaded + 1] = "Core/Courier.lua" -- stamp
 -- unticked; every other rank pushes only what it ticks (c.PushState). A push relayed by an officer is still held
 -- pending until the guild master is online to say yes: the game vouches only for who SENDS a message, so an
 -- officer relaying "the guild master's" settings could have written them, and nothing short of a public-key signature
--- (the client has none; GuildKeeper carries none) tells the two apart. Each guildmate who takes a push acknowledges it ("<feature>#ack@<me>", a record of
--- the settings topic, c.ScanAcks), so the pusher's Sync screen says when it went out and who took it.
+-- (the client has none; GuildKeeper carries none) tells the two apart. Each guildmate who takes a push acknowledges it
+-- ("<feature>#ack@<me>", a record of the settings topic, c.ScanAcks), so the pusher's Sync screen says when it went out
+-- and who took it.
+--
+-- THE GUILD MASTER'S OWN SETTINGS (2026-12-09, the guild lead 23:19: "only the guild master pushes the trusted-rank
+-- setting"). A feature's `gmOnly(path, value)` names what in it only the guild master's push may set (roster.trustRank:
+-- who lower ranks believe with trusted data such as join dates; any other rank's push could widen it). Below rank 0 a
+-- push leaves those settings out (c.ScanSettings); and a push taken from anyone but the guild master has them dropped
+-- here, whatever the Take box says and whatever version sent them, each drop written in the Sync log with the
+-- pusher's name (reason "gm-only").
 --
 -- REMOVALS. A removal is a record too (a tombstone), so a guildmate who was offline learns of it. A tombstone older
 -- than its topic's horizon (60 days by default) is dropped, and the topic's floor moves to its stamp: a record I do
@@ -86,7 +94,7 @@ Courier.PEER_FRESH = 1800        -- seconds a guildmate's hello counts toward ch
 -- the Welcomer's claims W, the recruiters' contact claims R): Tests/courier.lua holds them apart
 Courier.KINDS = { HELLO = "C", BUCKETS = "B", KEYS = "P", DELTA = "E", VERIFY = "V" }
 Courier.DROPS = { "wrong-guild", "malformed", "ttl", "future", "beyond-horizon", "origin-not-member", "untrusted-rank",
-	"forged", "too-large", "private", "carry-full", "topic-off", "protocol", "expired" }
+	"forged", "too-large", "private", "carry-full", "topic-off", "protocol", "expired", "gm-only" }
 
 local Clock = GK.Clock
 
@@ -1292,6 +1300,39 @@ function Courier.New(o)
 	-- Settings: pushed down the ranks
 	-- -----------------------------------------------------------------------
 
+	--- A push's settings without those only the guild master's push may set (f.gmOnly): a new table, and the names
+	--- left out (a list, or nil when none were).
+	local function WithoutGmOnlyNamed(f, leaves)
+		if type(f.gmOnly) ~= "function" then return leaves, nil end
+		local out, gone = {}, nil
+		for path, value in pairs(leaves) do
+			local ok, kept, names = pcall(f.gmOnly, path, value)
+			if not ok then kept, names = nil, { path } end   -- a guard that raised keeps nothing of that setting
+			if kept ~= nil then out[path] = kept end
+			for _, name in ipairs(type(names) == "table" and names or {}) do
+				gone = gone or {}
+				gone[#gone + 1] = name
+			end
+		end
+		return out, gone
+	end
+	local function WithoutGmOnly(f, leaves) return (WithoutGmOnlyNamed(f, leaves)) end
+
+	--- What a push applies here: all of it from the guild master; from anyone else, without what only the guild
+	--- master sets, each setting dropped counted and written in the Sync log with the pusher's name.
+	local function TakenPart(f, win)
+		local m = o.member(win.o)
+		if m and tonumber(m.rankIndex) == 0 then return win.v end
+		local kept, gone = WithoutGmOnlyNamed(f, win.v)
+		for _, name in ipairs(gone or {}) do
+			Count(stats.dropped, "gm-only")
+			TopicStats("settings").drops = TopicStats("settings").drops + 1
+			local log = c.ep.log
+			if log and log.on then log.Add("dropped", win.o, Courier.KINDS.DELTA, "settings", "gm-only", name) end
+		end
+		return kept
+	end
+
 	--- My push records: one per settings feature whose Push box is on (key "<feature>@<me>"); a box switched off
 	--- withdraws mine (a removal). Then my acknowledgements of the pushes I took (ScanAcks). Returns how many were
 	--- stamped.
@@ -1308,6 +1349,7 @@ function Courier.New(o)
 			local on = c.PushState(f.id)
 			if on == true then
 				local ok, leaves = pcall(f.collect)
+				if ok and type(leaves) == "table" and MyRank() ~= 0 then leaves = WithoutGmOnly(f, leaves) end
 				local x, size = nil, 0
 				if ok and type(leaves) == "table" then x, size = Courier.ValueHash(leaves) end
 				c.tooLarge[f.id] = nil
@@ -1442,7 +1484,7 @@ function Courier.New(o)
 				local before = state.applied[f.id]
 				state.applied[f.id] = win.h
 				local raised = false
-				for path, value in pairs(win.v) do
+				for path, value in pairs(TakenPart(f, win)) do
 					if PinnedPath(f, path) then
 						stats.pinsKept = stats.pinsKept + 1
 					elseif not pcall(f.apply, path, Copy(value)) then

@@ -11,8 +11,22 @@ select(2, ...).Loaded[#select(2, ...).Loaded + 1] = "Core/SyncLog.lua" -- stamp
 --   The LOG: a ring of the last SyncLog.MAX entries, one per message sent, received, dropped, held or refused: a time,
 --   a direction, the peer, their version, the topic and kind, the outcome and its reason. An entry is a small table of
 --   values the transport already holds; no text is made until the log page shows it. And none is made at all unless
---   the log is switched on (the "Keep logging" box, saved) or the log page is open: every call site reads `log.on`
---   first, so a log that is off costs one field read per message.
+--   the log is switched on (the "Keep logging" box) or the log page is open: every call site reads `log.on` first, so
+--   a log that is off costs one field read per message.
+--
+-- ON BY DEFAULT (9 Dec 2026, 23:00). The guild lead: "can the sync log turn on automatically", after a guildmate's
+-- install found bugs while its log was off, so the first failure was never written down. The live log keeps logging
+-- from the first load, for everyone. Only a player who turns it off (/gkeeper sync log off, or unticking the box) is
+-- marked `GuildKeeperDB.syncLog.off`, and that mark holds over every /reload until they turn it on again. A save from
+-- before this (0.8.1 to 0.10.0) wrote `keep = false` at every logout whether or not anyone touched the box, so it
+-- cannot tell "never ticked" from "unticked": it is read as on, and the old field is dropped at the next logout.
+--
+-- QUIET IN COMBAT AND PVP. While Sync.Busy would say so (in combat, inside a battleground or an arena) the kept log
+-- makes no entries (`log.quiet`, set from the combat and zone events, so a message costs one field read there too);
+-- the log page held open still shows what happens. The guild lead's 8 Dec "script ran too long" in PvP is why.
+--
+-- THE COST. SyncLog.MAX entries in memory (300), the newest SyncLog.SAVE (100) in the saved file at logout, replacing
+-- the last slice: the saved file never grows past it. Tests/synclog.lua measures 100 entries at their longest.
 --
 -- WHERE IT IS READ. Options -> Sync log (UI/SyncLogFrame.lua; "Show log" on the Sync page), /gkeeper sync log, and
 -- /gkeeper sync peers (the peer table, in chat). The last SyncLog.SAVE entries are kept at logout (GuildKeeperDB.syncLog),
@@ -28,7 +42,7 @@ local format = string.format
 local SyncLog = {}
 GK.SyncLog = SyncLog
 
-SyncLog.MAX = 500    -- entries kept in memory
+SyncLog.MAX = 300    -- entries kept in memory
 SyncLog.SAVE = 100   -- entries kept at logout
 
 -- What each message letter on the shared prefix is (Core/Net.lua's kinds): the sync it belongs to and what it does.
@@ -72,6 +86,7 @@ function SyncLog.New(opts)
 		on = false,        -- whether entries are made: kept or viewing (log.Refresh)
 		keep = false,      -- the "Keep logging" box
 		viewing = false,   -- the log page is open
+		quiet = false,     -- in combat, or inside a battleground or an arena: the kept log waits (the page still logs)
 		ring = {}, head = 0, count = 0,
 		built = 0,         -- entries made this session: the suite's proof that an off log makes none
 		peers = {},        -- nameKey -> { name, ver, proto, ours, status, last, inn, out }
@@ -82,7 +97,7 @@ function SyncLog.New(opts)
 		cur = { peer = nil, letter = nil, topic = nil, ver = nil, proto = nil, dropped = false },
 	}
 
-	function log.Refresh() log.on = log.keep or log.viewing end
+	function log.Refresh() log.on = log.viewing or (log.keep and not log.quiet) end
 
 	--- One entry. `dir` "sent" | "received" | "dropped" | "held" | "refused" | "throttled"; `reason` a word
 	--- (Net.DROP_REASONS, Courier.DROPS and the few below), `a1`, `a2` its values. Callers check log.on first.
@@ -324,6 +339,7 @@ end
 -- ---------------------------------------------------------------------------
 
 SyncLog.live = SyncLog.New({ clock = function() return GK.Now and GK.Now() or time() end })
+SyncLog.live.keep, SyncLog.live.on = true, true   -- on by default; SyncLog.Load reads the player's off mark
 
 local function Saved()
 	local db = GK.db
@@ -332,13 +348,28 @@ local function Saved()
 	return db.syncLog
 end
 
---- The "Keep logging" box.
+--- The "Keep logging" box, and /gkeeper sync log on|off: the player's own choice, so off is marked in the save.
 function SyncLog.SetKeep(on)
 	local log = SyncLog.live
 	log.keep = on and true or false
 	log.Refresh()
 	local saved = Saved()
-	if saved then saved.keep = log.keep end
+	if saved then
+		saved.off = (not log.keep) or nil
+		saved.keep = nil
+	end
+end
+
+--- In combat or PvP (true), or out of it: the kept log waits while quiet.
+function SyncLog.SetQuiet(on)
+	SyncLog.live.quiet = on and true or false
+	SyncLog.live.Refresh()
+end
+
+--- Looks again whether the log is quiet (Sync.Busy: in combat, in a battleground or an arena).
+function SyncLog.CheckQuiet()
+	local sync = GK.Sync
+	SyncLog.SetQuiet(sync and sync.Busy and sync.Busy() or false)
 end
 
 --- The log page opened or closed: entries are made while it is open.
@@ -359,7 +390,8 @@ function SyncLog.Save()
 			a1 = e.a1, a2 = e.a2, ver = e.ver }
 	end
 	saved.tail = tail
-	saved.keep = SyncLog.live.keep
+	saved.off = (not SyncLog.live.keep) or nil
+	saved.keep = nil
 end
 
 --- Reads the switch and the kept entries back (after the saved data is read), ahead of this session's.
@@ -367,7 +399,7 @@ function SyncLog.Load()
 	local saved = Saved()
 	if not saved then return end
 	local log = SyncLog.live
-	log.keep = saved.keep == true
+	log.keep = saved.off ~= true
 	log.Refresh()
 	if type(saved.tail) == "table" and log.count == 0 then
 		for _, e in ipairs(saved.tail) do
@@ -386,4 +418,9 @@ local Module = GK.NewModule("SyncLogLive")
 function Module:OnInit()
 	SyncLog.Load()
 	GK.On("PLAYER_LOGOUT", SyncLog.Save)
+	-- quiet in combat and PvP: InCombatLockdown is not yet true while PLAYER_REGEN_DISABLED runs, so that one says it
+	GK.On("PLAYER_REGEN_DISABLED", function() SyncLog.SetQuiet(true) end)
+	GK.On("PLAYER_REGEN_ENABLED", SyncLog.CheckQuiet)
+	GK.On("PLAYER_ENTERING_WORLD", SyncLog.CheckQuiet)
+	GK.OnIfPresent("ZONE_CHANGED_NEW_AREA", SyncLog.CheckQuiet)
 end
