@@ -11,6 +11,18 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
 
 ### Added
 
+- **A sync log you can read in the game** (the guild lead, 2026-12-09 19:33: "i'd like to see some logs on the sync
+  feature", "in the game i mean"; an officer's GuildKeeper said "0 guildmates seen with GuildKeeper" and nothing in the
+  game said why). Options -> **Sync log** (or **Show log** on the Sync page, or `/gkeeper sync log`): every message the
+  syncs sent, received, dropped, held or refused, with the guildmate, their GuildKeeper version, the kind (hello,
+  catch-up, push, verify, claim W, claim R), the topic and the reason in plain words ("refused: not in guild", "dropped:
+  peer version 0.8.0 speaks protocol 2, we speak 1: update to sync", "held: in combat or PvP", "throttled"). Filters by
+  peer, topic and outcome; **Copy** selects the whole log for pasting. At the top, the guildmates heard: version, when,
+  messages in and out, and **update to sync** when the two speak different sync protocols; `/gkeeper sync peers` prints
+  it in chat. The newest 500 entries are kept, the newest 100 across a /reload. Entries are made only while the page is
+  open or **Keep logging** is ticked (`/gkeeper sync log on`); off, nothing is built but the peer table's counts.
+  `Core/SyncLog.lua`, `UI/SyncLogFrame.lua`; suite `Tests/synclog.lua`. A sync protocol mismatch is now its own drop
+  reason ("protocol"), no longer "malformed".
 - **Recruiters coordinate with no overlap** (the guild lead, 2026-12-09: "yes: share holds with late joiners, hold finder
   and manual entries, and split /who scans among online recruiters"; GuildKeeper 0.8.0, `Pipeline/Claims.lua`).
   *Holds for latecomers:* each recruiter's unexpired holds go through the courier as the topic `gk.holds` (owned by the

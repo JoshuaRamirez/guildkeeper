@@ -440,14 +440,32 @@ Sync.Runner = Runner
 
 --- Wraps a courier subscription: while busy the message is held (up to Sync.HELD_MAX) and taken by a job after.
 local held = {}
+--- The sync log's entry for a message held (or, past HELD_MAX, left) while busy.
+local function LogHeld(reason, payload, sender)
+	local log = GK.SyncLog and GK.SyncLog.live
+	if not (log and log.on) then return end
+	local cur = log.cur
+	cur.dropped = true   -- logged here; not "received" as well
+	log.Add(reason == "held-full" and "dropped" or "held", sender, cur.letter,
+		type(payload) == "table" and payload.tp or nil, reason, nil, nil, cur.ver)
+end
+
 local function Holding(fn)
 	return function(...)
 		if not Sync.Busy() then return fn(...) end
-		if #held >= Sync.HELD_MAX then return true end
-		held[#held + 1] = { fn = fn, n = select("#", ...), args = { ... } }
+		if #held >= Sync.HELD_MAX then
+			LogHeld("held-full", ...)
+			return true
+		end
+		LogHeld("busy-in", ...)
+		local log = GK.SyncLog and GK.SyncLog.live
+		-- the message's context, put back when it is taken: its drops then name it, not the last one heard
+		held[#held + 1] = { fn = fn, n = select("#", ...), args = { ... }, ctx = log and log.on and log.Context() or nil }
 		Runner().Add(function()
 			while #held > 0 do
 				local m = table.remove(held, 1)
+				local syncLog = GK.SyncLog and GK.SyncLog.live
+				if syncLog then syncLog.Restore(m.ctx) end
 				m.fn(unpack(m.args, 1, m.n))
 				Runner().Breathe(1)
 			end
@@ -551,7 +569,7 @@ function Sync.Start()
 	local kinds = {}
 	live = GK.Courier.New({
 		ep = {
-			clock = Clock, stats = net.stats, Drop = net.Drop,
+			clock = Clock, stats = net.stats, Drop = net.Drop, log = net.log,
 			Send = function(...) return GK.Net.Send(...) end,
 			Pending = function(target, prio) return net.Pending and net.Pending(target, prio) or 0 end,
 			online = function(name) return GK.Net.Online(name) end,

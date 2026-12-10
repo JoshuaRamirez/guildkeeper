@@ -66,7 +66,9 @@ Net.HOLD_RETRY = 2   -- seconds between looks while background traffic is held (
 Net.DROP_REASONS = { "non-guild", "wrong-guild", "untrusted-rank", "bad-checksum", "malformed", "duplicate",
 	"timeout", "self", "wrong-prefix", "too-large", "send-failed", "unknown-kind", "offline",
 	-- an untrusted peer's summary inside the sync's gap (Core/ExceptionSync.lua, 2026-12-04)
-	"too-often" }
+	"too-often",
+	-- a guildmate's GuildKeeper speaks another sync protocol: one of the two needs an update (2026-12-09, Core/SyncLog.lua)
+	"protocol" }
 
 -- ---------------------------------------------------------------------------
 -- Names
@@ -120,6 +122,7 @@ end
 --   opts.online    fn(target) -> false when the roster shows the target offline (nil = not known: sent)
 --   opts.whispered fn(target)                                (a whisper left: Net.HideEcho may hide its echo)
 --   opts.hold      fn() -> true while background traffic waits   (3.2.1: in combat, a battleground or an arena)
+--   opts.log       a sync log (Core/SyncLog.lua, SyncLog.New): what was sent, heard, dropped, and the peer table
 
 function Net.NewEndpoint(opts)
 	local ep = {
@@ -141,13 +144,24 @@ function Net.NewEndpoint(opts)
 		online = opts.online,
 		whispered = opts.whispered,
 		hold = opts.hold,
+		log = opts.log,
 	}
+	local log = opts.log
 
 	local function Drop(reason)
 		ep.stats.dropped[reason] = (ep.stats.dropped[reason] or 0) + 1
+		if log then log.Drop(reason) end
 		return false, reason
 	end
 	ep.Drop = Drop
+
+	--- A drop of my own sending (or an expiry), about the message named here: never the one being received, whose
+	--- context (log.cur) a reply sent from inside its handler must not overwrite (2026-12-09 review).
+	local function DropFor(reason, peer, letter, topic)
+		ep.stats.dropped[reason] = (ep.stats.dropped[reason] or 0) + 1
+		if log and log.on then log.DropFor(reason, peer, letter, topic) end
+		return false, reason
+	end
 
 	--- Subscribes `fn(payload, sender, channel, member)` to messages of `kind` (one capital letter).
 	function ep.Subscribe(kind, fn)
@@ -183,7 +197,7 @@ function Net.NewEndpoint(opts)
 			end
 			local item = table.remove(ep.queue, 1)
 			if item.channel == "WHISPER" and ep.online and ep.online(item.target) == false then
-				Drop("offline")    -- logged off while it waited: not sent, no token spent
+				DropFor("offline", item.target, item.kind)    -- logged off while it waited: not sent, no token spent
 			else
 				ep.tokens = ep.tokens - 1
 				local waited = math.max(0, (ep.clock() - (item.at or ep.clock())) * 1000)
@@ -198,7 +212,7 @@ function Net.NewEndpoint(opts)
 					went = went + 1
 					if item.channel == "WHISPER" and ep.whispered then ep.whispered(item.target) end
 				else
-					Drop("send-failed")
+					DropFor("send-failed", item.target, item.kind)
 				end
 			end
 		end
@@ -223,13 +237,16 @@ function Net.NewEndpoint(opts)
 	--- Queues one payload (a table) of `kind` to `channel` (and `target` for a whisper), at `priority` (Net.PRIORITY,
 	--- default NOW). Returns true and the number of chunks, or false and why.
 	function ep.Send(kind, payload, channel, target, priority)
+		local topic = type(payload) == "table" and type(payload.tp) == "string" and payload.tp or nil
 		if not Net.CHANNELS[channel] or (channel == "WHISPER") ~= (type(target) == "string" and target ~= "") then
-			return Drop("malformed")
+			return DropFor("malformed", target, kind, topic)
 		end
-		if type(kind) ~= "string" or not kind:match("^%u$") then return Drop("malformed") end
-		if channel == "WHISPER" and ep.online and ep.online(target) == false then return Drop("offline") end
+		if type(kind) ~= "string" or not kind:match("^%u$") then return DropFor("malformed", target, kind, topic) end
+		if channel == "WHISPER" and ep.online and ep.online(target) == false then
+			return DropFor("offline", target, kind, topic)
+		end
 		local bytes = GK.Share.Encode(payload)
-		if not bytes then return Drop("malformed") end
+		if not bytes then return DropFor("malformed", target, kind, topic) end
 		local body = GK.Share.Checksum(bytes) .. bytes
 		local id = Base36(ep.nextId)
 		ep.nextId = (ep.nextId % 1679615) + 1
@@ -243,18 +260,34 @@ function Net.NewEndpoint(opts)
 			if need == n then break end
 			n = need
 		until false
-		if n > Net.MAX_CHUNKS then return Drop("too-large") end
+		if n > Net.MAX_CHUNKS then return DropFor("too-large", target, kind, topic) end
 		local prio = tonumber(priority) or Net.PRIORITY.NOW
 		local queuedAt = ep.clock()
 		for seq = 1, n do
 			local piece = body:sub((seq - 1) * room + 1, seq * room)
-			Enqueue({ text = kind .. id .. "." .. seq .. "." .. n .. "|" .. piece, channel = channel, target = target,
+			Enqueue({ text = kind .. id .. "." .. seq .. "." .. n .. "|" .. piece, channel = channel, target = target, kind = kind,
 				prio = prio, at = queuedAt })
 		end
 		ep.stats.sent = ep.stats.sent + 1
 		if n > 1 then ep.stats.chunked = ep.stats.chunked + 1 end
 		if #ep.queue > ep.stats.queuePeak then ep.stats.queuePeak = #ep.queue end
 		ep.Pump()
+		if log then
+			log.Sent(channel == "WHISPER" and target or nil)
+			if log.on then
+				-- how many of this payload's chunks still wait: the throttle, or held while in combat or PvP
+				local waiting = 0
+				local mark = kind .. id .. "."
+				for _, item in ipairs(ep.queue) do if item.text:sub(1, #mark) == mark then waiting = waiting + 1 end end
+				if waiting == 0 then
+					log.Add("sent", target, kind, topic, nil, nil, nil, nil)
+				elseif ep.hold and prio >= Net.PRIORITY.HELLO and ep.hold() then
+					log.Add("held", target, kind, topic, "busy-out", waiting, n)
+				else
+					log.Add("throttled", target, kind, topic, "throttled", waiting, n)
+				end
+			end
+		end
 		return true, n
 	end
 
@@ -275,7 +308,7 @@ function Net.NewEndpoint(opts)
 				if now - a.at > Net.ASSEMBLY_TIMEOUT then
 					list[id] = nil
 					gone = gone + 1
-					Drop("timeout")
+					DropFor("timeout", a.sender, a.kind)
 				end
 			end
 			if next(list) == nil then ep.assemblies[senderKey] = nil end
@@ -299,17 +332,64 @@ function Net.NewEndpoint(opts)
 	end
 	ep.Peer = Peer
 
+	--- A whole payload, put back together and read: noted in the log and the peer table, then handed to its
+	--- subscriber. (Out of ep.Receive, which the linter's complexity limit holds to the wire's own checks.)
+	local function Hand(kind, n, payload, channel, sender, senderKey, member)
+		local ver = type(payload.ver) == "string" and payload.ver or nil
+		if ver and #ver > 24 then ver = ver:sub(1, 24) end   -- kept in the log and its saved slice: bounded
+		local topic = type(payload.tp) == "string" and payload.tp or nil
+		if log then
+			local cur = log.cur
+			cur.letter, cur.topic, cur.ver, cur.proto = kind, topic, ver, tonumber(payload.v)
+			log.Heard(senderKey, member.name or sender, ver, tonumber(payload.v), kind)
+		end
+		ep.stats.received = ep.stats.received + 1
+		if n > 1 then ep.stats.reassembled = ep.stats.reassembled + 1 end
+		Peer(member, senderKey, sender, ver)
+		local ok, accepted, why = pcall(ep.handlers[kind], payload, sender, channel, member)
+		if not ok then return Drop("malformed") end
+		if accepted == false then
+			if why then
+				-- a subscriber that logged its own drop (the courier's Drop) is counted here, not logged twice
+				if log and log.cur.dropped then
+					ep.stats.dropped[why] = (ep.stats.dropped[why] or 0) + 1
+				else
+					Drop(why)
+				end
+			end
+			return false, why
+		end
+		-- a subscriber that dropped it itself (the courier counts its own) has logged why; else it was taken
+		if log and log.on and not log.cur.dropped then
+			log.Add("received", sender, kind, topic, nil, nil, nil, ver)
+		end
+		return true
+	end
+
 	--- One addon message as the client hands it over (CHAT_MSG_ADDON). Returns true when it completed a payload
 	--- that a subscriber took, or false and why it went no further.
 	function ep.Receive(prefix, text, channel, sender)
 		if prefix ~= Net.PREFIX then return false, "wrong-prefix" end   -- another addon's: not ours to count
 		local senderKey = Net.NameKey(sender)
+		if log then
+			local cur = log.cur
+			cur.dropped = false
+			cur.peer, cur.topic, cur.ver, cur.proto = sender, nil, nil, nil
+			-- the letter only while logging: no string is made for an off log
+			cur.letter = log.on and type(text) == "string" and text:sub(1, 1) or nil
+		end
 		if not senderKey then return Drop("malformed") end
-		if senderKey == ep.meKey then return Drop("self") end   -- the guild channel echoes our own back
+		if senderKey == ep.meKey then
+			ep.stats.dropped.self = (ep.stats.dropped.self or 0) + 1   -- the guild channel echoes our own back: not logged
+			return false, "self"
+		end
 		ep.stats.receivedChunks = ep.stats.receivedChunks + 1
 		ep.stats.receivedBytes = ep.stats.receivedBytes + (type(text) == "string" and #text or 0)
 		local member = ep.member(sender)
-		if not member then return Drop("non-guild") end
+		if not member then
+			if log then log.Stranger(senderKey, sender) end
+			return Drop("non-guild")
+		end
 		if type(text) ~= "string" or #text > Net.MESSAGE_LIMIT then return Drop("malformed") end
 		local kind, id, seq, n, piece = text:match("^(%u)(%w+)%.(%d+)%.(%d+)|(.*)$")
 		seq, n = tonumber(seq), tonumber(n)
@@ -329,7 +409,7 @@ function Net.NewEndpoint(opts)
 			local open = 0
 			for _ in pairs(list) do open = open + 1 end
 			if open >= Net.MAX_ASSEMBLIES then return Drop("malformed") end
-			a = { n = n, kind = kind, parts = {}, got = 0, at = ep.clock() }
+			a = { n = n, kind = kind, parts = {}, got = 0, at = ep.clock(), sender = sender }
 			list[id] = a
 		elseif a.n ~= n or a.kind ~= kind then
 			return Drop("malformed")
@@ -349,16 +429,7 @@ function Net.NewEndpoint(opts)
 		if #check ~= 8 or GK.Share.Checksum(bytes) ~= check then return Drop("bad-checksum") end
 		local payload = GK.Share.Decode(bytes)
 		if type(payload) ~= "table" then return Drop("malformed") end
-		ep.stats.received = ep.stats.received + 1
-		if a.n > 1 then ep.stats.reassembled = ep.stats.reassembled + 1 end
-		Peer(member, senderKey, sender, type(payload.ver) == "string" and payload.ver or nil)
-		local ok, accepted, why = pcall(ep.handlers[kind], payload, sender, channel, member)
-		if not ok then return Drop("malformed") end
-		if accepted == false then
-			if why then Drop(why) end
-			return false, why
-		end
-		return true
+		return Hand(kind, a.n, payload, channel, sender, senderKey, member)
 	end
 
 	return ep
@@ -450,6 +521,7 @@ function Net.Live()
 		whispered = Net.Whispered,
 		-- set by the courier (Core/SyncCatalog.lua: Sync.Busy), read at each pump
 		hold = function() return type(Net.Hold) == "function" and Net.Hold() == true end,
+		log = GK.SyncLog and GK.SyncLog.live,
 	})
 	return live
 end

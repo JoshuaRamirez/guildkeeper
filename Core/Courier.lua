@@ -78,7 +78,7 @@ Courier.PEER_FRESH = 1800        -- seconds a guildmate's hello counts toward ch
 -- the Welcomer's claims W, the recruiters' contact claims R): Tests/courier.lua holds them apart
 Courier.KINDS = { HELLO = "C", BUCKETS = "B", KEYS = "P", DELTA = "E", VERIFY = "V" }
 Courier.DROPS = { "wrong-guild", "malformed", "ttl", "future", "beyond-horizon", "origin-not-member", "untrusted-rank",
-	"forged", "too-large", "private", "carry-full", "topic-off" }
+	"forged", "too-large", "private", "carry-full", "topic-off", "protocol" }
 
 local Clock = GK.Clock
 
@@ -275,6 +275,7 @@ function Courier.New(o)
 	local function Drop(reason, topic)
 		Count(stats.dropped, reason)
 		if topic then TopicStats(topic).drops = TopicStats(topic).drops + 1 end
+		if c.ep.log then c.ep.log.Drop(reason, topic) end   -- the sync log (Core/SyncLog.lua): who, what, and why
 		return false, reason
 	end
 	c.Drop = Drop
@@ -1490,7 +1491,8 @@ function Courier.New(o)
 			if type(payload) ~= "table" or payload.g == nil or payload.g ~= o.guildKey() then
 				return Drop("wrong-guild")
 			end
-			if tonumber(payload.v) ~= Courier.PROTOCOL then return Drop("malformed") end
+			-- another protocol: one of us needs an update. Said so in the sync log and the peer table (Core/SyncLog.lua)
+			if tonumber(payload.v) ~= Courier.PROTOCOL then return Drop("protocol") end
 			Count(stats.heard, kind)
 			if type(payload.tp) == "string" then TopicStats(payload.tp).inn = TopicStats(payload.tp).inn + 1 end
 			-- the guildmate is named as the roster names them: every answer and catch-up is whispered to that name.

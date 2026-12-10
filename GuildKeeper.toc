@@ -50,6 +50,8 @@ Core/Share.lua
 Core/Helper.lua
 # The timed kick exceptions and the sync between guildmates' GuildKeepers (3.1.0-build.6): the store and the transport are
 # core and register nothing; the sync is the roster's (capability "roster") and wakes only with it.
+# The sync log (2026-12-09): what the syncs sent, heard and dropped, and why; read in the game (Options -> Sync log).
+Core/SyncLog.lua
 Core/Exceptions.lua
 Core/Net.lua
 Core/ExceptionSync.lua
@@ -95,6 +97,7 @@ UI/Minimap.lua
 UI/SlashCommands.lua
 UI/ShareFrame.lua
 UI/SyncFrame.lua
+UI/SyncLogFrame.lua
 UI/DataFrame.lua
 UI/WhatsNewFrame.lua
 

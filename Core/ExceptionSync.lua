@@ -284,7 +284,7 @@ function Sync.New(o)
 	-- GuildKeepers does not whisper a newcomer once each.
 	s.ep.Subscribe(kinds.hello, function(payload, sender, _, member)
 		if not SameGuild(payload) then return false, "wrong-guild" end
-		if not RightProtocol(payload) then return false, "malformed" end
+		if not RightProtocol(payload) then return false, "protocol" end
 		s.stats.hellosHeard = s.stats.hellosHeard + 1
 		local _, hash = o.store.Digest()
 		if payload.h == hash then return true end
@@ -310,7 +310,8 @@ function Sync.New(o)
 	-- S: send what they lack; and, once, my summary when they hold something newer.
 	s.ep.Subscribe(kinds.summary, function(payload, sender, _, member)
 		if not SameGuild(payload) then return false, "wrong-guild" end
-		if not RightProtocol(payload) or type(payload.m) ~= "table" then return false, "malformed" end
+		if not RightProtocol(payload) then return false, "protocol" end
+		if type(payload.m) ~= "table" then return false, "malformed" end
 		-- a summary in parts: kept until every part is in (a newer summary from the same peer starts over)
 		local parts = tonumber(payload.parts) or 1
 		if parts > 1 then
@@ -389,7 +390,8 @@ function Sync.New(o)
 	-- D: records, taken only from the trusted ranks.
 	s.ep.Subscribe(kinds.delta, function(payload, sender, _, member)
 		if not SameGuild(payload) then return false, "wrong-guild" end
-		if not RightProtocol(payload) or type(payload.r) ~= "table" then return false, "malformed" end
+		if not RightProtocol(payload) then return false, "protocol" end
+		if type(payload.r) ~= "table" then return false, "malformed" end
 		if not Trusted(member) then return false, "untrusted-rank" end
 		local started = GK.ClockMs()
 		local taken = 0

@@ -351,8 +351,18 @@ local function Build()
 	now:SetScript("OnClick", function() UI.SyncNow() end)
 	widgets.now = now
 
+	-- the sync log (2026-12-09): what was sent, heard and dropped, and why
+	local showLog = GK.CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+	showLog:SetSize(110, 22)
+	showLog:SetText(L["SYNCLOG_SHOW"])
+	local logFs = showLog.GetFontString and showLog:GetFontString()
+	showLog:SetWidth(math.max(110, math.ceil(Width(logFs) + 16)))
+	showLog:SetPoint("LEFT", now, "RIGHT", 8, 0)
+	showLog:SetScript("OnClick", function() if GK.SyncLogFrame then GK.SyncLogFrame.Show() end end)
+	widgets.showLog = showLog
+
 	local result = Text(frame, "HINT", "tip")
-	result:SetPoint("LEFT", now, "RIGHT", 10, 0)
+	result:SetPoint("LEFT", showLog, "RIGHT", 10, 0)
 	result:SetPoint("RIGHT", frame, "RIGHT", -14, 0)
 	widgets.result = result
 
@@ -383,6 +393,23 @@ local function Words()
 		local word = (rest or ""):lower():match("^%s*(%a+)")
 		if word == "status" then
 			for _, line in ipairs(UI.StatusLines()) do GK.Print(line) end
+			return
+		end
+		-- the sync log (2026-12-09): /gkeeper sync log opens it (log on / log off: the Keep logging box);
+		-- /gkeeper sync peers prints the peer table
+		if word == "log" then
+			local switch = (rest or ""):lower():match("^%s*log%s+(%a+)")
+			if switch == "on" or switch == "off" then
+				GK.SyncLog.SetKeep(switch == "on")
+				GK.Print(L[switch == "on" and "SYNCLOG_KEEP_ON" or "SYNCLOG_KEEP_OFF"])
+				return
+			end
+			GK.SyncLogFrame.Show()
+			return
+		end
+		if word == "peers" then
+			GK.Print(L["SYNCLOG_PEERS"])
+			for _, line in ipairs(GK.SyncLog.PeerLines(GK.SyncLog.live)) do GK.Print("  %s", line) end
 			return
 		end
 		if word == "pin" or word == "unpin" then
