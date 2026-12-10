@@ -499,30 +499,44 @@ end
 --- Forgets which guildmates tag (the suite's fresh start).
 function Net.ResetTagged() tagged = {} end
 
---- Wraps a subscriber of R or W: the tag's checks first. Returns what the subscriber returns, or false and why.
-function Net.TagGate(fn)
-	return function(payload, sender, channel, member)
-		if type(payload) ~= "table" then return fn(payload, sender, channel, member) end
-		local key = Net.NameKey(sender)
-		local log = GK.SyncLog and GK.SyncLog.live
-		if payload.gu ~= nil or payload.pv ~= nil then
+--- The tag's checks as board C's guild and protocol gates see them (Core/Board.lua, Core/SyncBoards.lua): the guild
+--- key and protocol in `gu` and `pv`, and one version of compatibility with an older GuildKeeper that tags nothing.
+local tagContext
+function Net.TagContext()
+	if tagContext then return tagContext end
+	tagContext = {
+		guildKey = function() return GK.Ledger and GK.Ledger.GuildKey and GK.Ledger.GuildKey() end,
+		guildField = "gu", protocol = Net.TAG_PROTOCOL, protocolField = "pv",
+		drop = function(reason) return false, reason end,
+		tagged = function(sender)
+			local key = Net.NameKey(sender)
 			if key then tagged[key] = true end
-			local mine = GK.Ledger and GK.Ledger.GuildKey and GK.Ledger.GuildKey()
-			if payload.gu ~= mine then return false, "wrong-guild" end
-			if tonumber(payload.pv) ~= Net.TAG_PROTOCOL then
-				if log then log.cur.proto = tonumber(payload.pv) end
-				return false, "protocol"
+		end,
+		wrongProtocol = function(payload)
+			local log = GK.SyncLog and GK.SyncLog.live
+			if log then log.cur.proto = tonumber(payload.pv) end
+		end,
+		-- untagged: taken from an older GuildKeeper this version (and said so in the sync log, once), refused from a
+		-- guildmate whose GuildKeeper has tagged before, or once compatibility ends (Net.ACCEPT_UNTAGGED false)
+		untagged = function(sender)
+			local key = Net.NameKey(sender)
+			if not Net.ACCEPT_UNTAGGED or (key and tagged[key]) then return false, "untagged" end
+			local log = GK.SyncLog and GK.SyncLog.live
+			if log and log.on then
+				local cur = log.cur
+				cur.dropped = true   -- logged here, once: taken, from an older GuildKeeper
+				log.Add("received", sender, cur.letter, nil, "untagged-older", nil, nil, cur.ver)
 			end
-			return fn(payload, sender, channel, member)
-		end
-		if not Net.ACCEPT_UNTAGGED or (key and tagged[key]) then return false, "untagged" end
-		if log and log.on then
-			local cur = log.cur
-			cur.dropped = true   -- logged here, once: taken, from an older GuildKeeper
-			log.Add("received", sender, cur.letter, nil, "untagged-older", nil, nil, cur.ver)
-		end
-		return fn(payload, sender, channel, member)
-	end
+			return true
+		end,
+	}
+	return tagContext
+end
+
+--- Wraps a subscriber of R or W in the tag's checks: board C's guild and protocol gates (no rank rule, no holder).
+function Net.TagGate(fn)
+	local ctx = Net.TagContext()
+	return GK.Board.gates.guild.make(GK.Board.gates.protocol.make(fn, ctx), ctx)
 end
 
 --- Whether the roster shows a guildmate online: false when it shows them offline, nil when they are not in it.

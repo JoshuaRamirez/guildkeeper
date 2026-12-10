@@ -808,13 +808,26 @@ local function Entry(key)
 	return e
 end
 
+-- what the greeters send, by their output pin on board C (Core/SyncBoards.lua), built once
+local out
+local function Out()
+	if not out then
+		out = GK.Board.Out(GK.Board.Get("C"), "Welcome", { Net = {
+			W = function(payload, channel, target, prio)
+				return GK.Net.Send(Welcome.CLAIM_KIND, payload, channel, target, prio)
+			end,
+		} })
+	end
+	return out
+end
+
 local function Tell(payload, twice)
 	if not netOn then return end
-	GK.Net.Tag(payload)   -- F8: the guild and the tag protocol, checked on arrival (Net.TagGate)
-	pcall(GK.Net.Send, Welcome.CLAIM_KIND, payload, "GUILD", nil, GK.Net.PRIORITY.URGENT)
+	GK.Net.Tag(payload)   -- F8: the guild and the tag protocol, checked on arrival (board C's guild and protocol gates)
+	pcall(Out().W, payload, "GUILD", nil, GK.Net.PRIORITY.URGENT)
 	if twice then
 		GK.After(Welcome.RESEND, function()
-			if netOn then pcall(GK.Net.Send, Welcome.CLAIM_KIND, payload, "GUILD", nil, GK.Net.PRIORITY.URGENT) end
+			if netOn then pcall(Out().W, payload, "GUILD", nil, GK.Net.PRIORITY.URGENT) end
 		end)
 	end
 end
@@ -1017,7 +1030,7 @@ local function OnClaim(payload, sender)
 	-- guildmate, so anyone could mark a greeting done or out-claim the greeter. Now only a copy that may greet now
 	-- (Welcome.MayGreet: its rank is in the pool) and only about someone who just joined (Welcome.FreshClaim) is
 	-- heard. A question ("q") is still answered from anyone: answering it sends nothing the asker can misuse.
-	-- (The guild is checked before this, on the tag: Net.TagGate.)
+	-- (The guild is checked before this, on the tag: board C's guild and protocol gates.)
 	if t ~= "q" then
 		if not Welcome.MayGreet(by) then return false, "not-greeter" end
 		if not Welcome.FreshClaim(key) then return false, "stale-claim" end
@@ -1211,6 +1224,13 @@ function Welcome:OnEnable()
 	-- The turns, recruiting on or off (2026-12-02): every officer's census path sees every join, so the copies agree
 	-- who greets before anyone does (Core/Net.lua: dormant until a feature uses it).
 	if not netOn and GK.Net and GK.Net.Subscribe then
-		netOn = GK.Net.Subscribe(Welcome.CLAIM_KIND, GK.Net.TagGate(OnClaim)) == true
+		-- connected from board C: through guild and protocol (the tag), rank (any guildmate here: a greeter's claim is
+		-- judged by its rank in OnClaim, MayGreet), combat (held while busy)
+		local ctx = setmetatable({ hold = function(fn) return GK.Sync.Holding(fn, "welcome") end },
+			{ __index = GK.Net.TagContext() })
+		local subscribed = false
+		GK.Board.Connect(GK.Board.Get("C"), "Welcome", { onClaim = OnClaim }, ctx,
+			function(kind, fn) subscribed = GK.Net.Subscribe(kind, fn) == true end)
+		netOn = subscribed
 	end
 end

@@ -824,13 +824,24 @@ function Claims.Priority(kind, again)
 	return (kind == "c" or again) and P.URGENT or P.NOW
 end
 
+-- what the claims send, by their output pin on board C (Core/SyncBoards.lua), built once
+local out
+local function Out()
+	if not out then
+		out = GK.Board.Out(GK.Board.Get("C"), "Claims", { Net = {
+			R = function(payload, channel, target, prio) return GK.Net.Send(Claims.KIND, payload, channel, target, prio) end,
+		} })
+	end
+	return out
+end
+
 function Claims.NewLive()
 	return Claims.New({
 		me = GK.Share.Me(),
 		send = function(payload, kind, again)
 			if not netOn then return false end
-			-- F8: tagged with the guild and the tag protocol (Net.Tag), checked on arrival (Net.TagGate)
-			local ok, sent = pcall(GK.Net.Send, Claims.KIND, GK.Net.Tag(payload), "GUILD", nil, Claims.Priority(kind, again))
+			-- F8: tagged with the guild and the tag protocol (Net.Tag), checked on arrival (board C's guild and protocol gates)
+			local ok, sent = pcall(Out().R, GK.Net.Tag(payload), "GUILD", nil, Claims.Priority(kind, again))
 			return ok and sent ~= false
 		end,
 		clock = function() return GK.API.GetTime() or 0 end,
@@ -855,8 +866,14 @@ function Claims:OnEnable()
 	live = Claims.NewLive()
 	live.onLearned = function(person) DropQueued(person) end
 	if not netOn and GK.Net and GK.Net.Subscribe then
-		netOn = GK.Net.Subscribe(Claims.KIND,
-			GK.Net.TagGate(function(payload, sender) return live and live.Receive(payload, sender) end)) == true
+		-- connected from board C: through guild and protocol (the tag), rank (any guildmate), combat (held while busy)
+		local ctx = setmetatable({ hold = function(fn) return GK.Sync.Holding(fn, "claims") end },
+			{ __index = GK.Net.TagContext() })
+		local subscribed = false
+		GK.Board.Connect(GK.Board.Get("C"), "Claims", {
+			onClaim = function(payload, sender) return live and live.Receive(payload, sender) end,
+		}, ctx, function(kind, fn) subscribed = GK.Net.Subscribe(kind, fn) == true end)
+		netOn = subscribed
 	end
 end
 

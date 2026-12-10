@@ -159,4 +159,53 @@ Board.MAKERS = {
 		b.Wire("DepartureSync:merge", "Departures:merge", "records taken", {}, { call = "Core/ExceptionSync.lua: o.store.Merge(wire)" })
 		return b
 	end },
+	-- =======================================================================
+	-- C. Claims between recruiters and greeters: who whispered whom (R), and who greets a newcomer (W). Any
+	-- guildmate may send them; a greeter's claims are judged further by its rank and the newcomer's join (Welcome:
+	-- MayGreet, FreshClaim). Both carry the tag (Net.Tag: gu, pv), with one version of compatibility for an older
+	-- GuildKeeper that tags nothing (Net.TagContext).
+	-- =======================================================================
+	{ id = "C", make = function(B)
+		local c = B.New("C", "C. Claims between recruiters and greeters: any guildmate, tagged with guild and version")
+
+		c.Edge("Game", "game", "WoW client", {}, {
+			{ "joined", "a newcomer joined (roster)" },
+			{ "contact", "a whisper, a hold, a scan" },
+		}, "left")
+
+		c.Part("Claims", "Claims (recruiters)", {
+			{ "local", "a contact made here" },
+			{ "onClaim", "R claim" },
+		}, {
+			{ "R", "R claim" },
+			{ "store", "claims kept" },
+		}, "mid")
+		c.Part("Welcome", "Welcome (greeters)", {
+			{ "joined", "a newcomer joined" },
+			{ "onClaim", "W claim / turn / greeted" },
+		}, {
+			{ "W", "W claim" },
+			{ "greet", "greet, or leave it" },
+		}, "mid")
+
+		c.Edge("Net", "net", "GKNet1 addon messages", {
+			{ "R", "GUILD" }, { "W", "GUILD, URGENT" },
+		}, {
+			{ "R", "R" }, { "W", "W" },
+		}, "right")
+
+		c.Part("ClaimStore", "Claims store", { { "keep", "kept" } }, {}, "right")
+		c.Part("Greeting", "Greeting", { { "say", "the welcome" } }, {}, "right")
+
+		c.Wire("Game:contact", "Claims:local", "contact", {}, { call = "Pipeline/Claims.lua: function Claims.Contact(candidate, force)" })
+		c.Wire("Game:joined", "Welcome:joined", "joined", {}, { call = "Pipeline/Welcome.lua: GK.Bus.Subscribe(\"joined\", Welcome.OnJoined)" })
+		c.Wire("Claims:R", "Net:R", "R claim, tagged")
+		c.Wire("Welcome:W", "Net:W", "W claim, tagged")
+		c.Wire("Net:R", "Claims:onClaim", "R claim", B.INBOUND)
+		c.Wire("Net:W", "Welcome:onClaim", "W claim", B.INBOUND,
+			{ note = "a greeter's claim also by its rank and a fresh join (Welcome: MayGreet, FreshClaim)" })
+		c.Wire("Claims:store", "ClaimStore:keep", "claims kept", {}, { call = "Pipeline/Claims.lua: store = Store" })
+		c.Wire("Welcome:greet", "Greeting:say", "greet", {}, { call = "Pipeline/Welcome.lua: local function OnClaim(" })
+		return c
+	end },
 }

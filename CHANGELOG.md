@@ -7,6 +7,18 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 The version is the CurseForge release tag's, never written by hand. Builds before a release carry a build number
 (3.1.0-build.1 is a candidate for 3.1.0).
 
+## [0.12.5]
+
+### Changed
+
+- **Board C moved: the recruiters' (R) and greeters' (W) claims are wired from the board table** (task:guildkeeper-sync-rewire-boards).
+  Claims and Welcome send by their output pins (`Board.Out`) and hear through `Board.Connect`, through guild, protocol,
+  rank (any guildmate; a greeter's claim is judged further by `Welcome.MayGreet` and `FreshClaim`) and combat
+  (`Sync.Holding`, owners "claims" and "welcome", so stopping the courier keeps them). The guild and protocol gates gain
+  the tag mode (`Net.TagContext`: fields `gu` and `pv`, one version of compatibility with untagged senders, logged
+  `untagged-older`, refused once a sender has tagged); `Net.TagGate` is now those two gates. New: claims wait out
+  combat (before, they were taken in combat). `Tests/boards.lua`: board C's wires, each gate in tag mode, held claims.
+
 ## [0.12.4]
 
 ### Changed

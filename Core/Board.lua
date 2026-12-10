@@ -132,6 +132,22 @@ Board.gates = {
 	--- guild: the payload names my guild (GKNet1 hands on only senders in my guild; this is the payload's own claim).
 	guild = { id = "guild", title = "for my guild", make = function(next, ctx)
 		local field, guildKey, drop = ctx.guildField or "g", ctx.guildKey, ctx.drop
+		local untagged, tagged, pf = ctx.untagged, ctx.tagged, ctx.protocolField or "v"
+		if untagged then
+			-- one version of compatibility (Net.TagContext): a message with neither tag is an older GuildKeeper's,
+			-- judged by ctx.untagged, and anything not a table goes on for its subscriber to judge
+			return function(payload, sender, channel, member)
+				if type(payload) ~= "table" then return next(payload, sender, channel, member) end
+				if payload[field] == nil and payload[pf] == nil then
+					local ok, why = untagged(sender)
+					if not ok then return drop(why) end
+					return next(payload, sender, channel, member)
+				end
+				if tagged then tagged(sender) end
+				if payload[field] ~= guildKey() then return drop("wrong-guild") end
+				return next(payload, sender, channel, member)
+			end
+		end
 		return function(payload, sender, channel, member)
 			if type(payload) ~= "table" or payload[field] == nil or payload[field] ~= guildKey() then
 				return drop("wrong-guild")
@@ -143,8 +159,16 @@ Board.gates = {
 	--- protocol: the payload speaks my protocol.
 	protocol = { id = "protocol", title = "my protocol", make = function(next, ctx)
 		local field, protocol, drop = ctx.protocolField or "v", ctx.protocol, ctx.drop
+		local untagged, gf, wrong = ctx.untagged, ctx.guildField or "g", ctx.wrongProtocol
 		return function(payload, sender, channel, member)
-			if tonumber(payload[field]) ~= protocol then return drop("protocol") end
+			-- an untagged message the guild gate let by (one version of compatibility) has no protocol to check
+			if untagged and (type(payload) ~= "table" or (payload[field] == nil and payload[gf] == nil)) then
+				return next(payload, sender, channel, member)
+			end
+			if tonumber(payload[field]) ~= protocol then
+				if wrong then wrong(payload) end
+				return drop("protocol")
+			end
 			return next(payload, sender, channel, member)
 		end
 	end },
