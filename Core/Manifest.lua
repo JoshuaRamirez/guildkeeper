@@ -24,6 +24,7 @@ GK.Manifest = {
 		"Core/Net.lua",
 		"Core/ExceptionSync.lua",
 		"Core/Clock.lua",
+		"Core/Seal.lua",
 		"Core/Courier.lua",
 		"Core/SyncCatalog.lua",
 		"Core/DepartureSync.lua",

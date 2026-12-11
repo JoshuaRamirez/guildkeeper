@@ -29,6 +29,10 @@ Exceptions.PERMANENT = 0
 --- The durations the Exceptions tab offers, in days; 0 is Permanent.
 Exceptions.PRESETS = { 7, 14, 30, 60, 90, 0 }
 Exceptions.MAX_DAYS = 3650
+-- (10 Dec 2026, crack 2 of the sync vault picture; his words, "yes: kick exceptions dated over a day ahead are refused,
+-- as removals are".) A version from a peer more than this ahead of our clock is refused: one stamped by a computer whose
+-- clock is wrong would otherwise beat every later edit until that date (Data/Departures.lua FUTURE_SLACK, the same).
+Exceptions.FUTURE_SLACK = DAY
 Exceptions.REASON_MAX = 80
 Exceptions.NAME_MAX = 48
 
@@ -98,6 +102,12 @@ end
 --- One record's version as text, "updatedAt:updatedBy", for summaries and the hash.
 function Exceptions.Version(rec)
 	return format("%d:%s", rec.updatedAt or 0, rec.updatedBy or "")
+end
+
+--- Whether a version is dated more than FUTURE_SLACK ahead of `now` (this computer's realm clock when nil).
+function Exceptions.Future(rec, now)
+	return type(rec) == "table" and type(rec.updatedAt) == "number"
+		and rec.updatedAt > (now or GK.Now()) + Exceptions.FUTURE_SLACK
 end
 
 --- True when `a` is a later version than `b`: later updatedAt, then the greater updatedBy, then (the same writer
@@ -205,10 +215,12 @@ end
 
 --- Takes in a record from elsewhere (a peer, a test). Last writer wins: "taken" when it was newer and is kept now,
 --- "older" when what is kept already wins, "same" when it is the same version (a reason it brings is kept if the
---- copy here had none), "malformed" when it is not a record, "noguild" outside a guild.
+--- copy here had none), "future" when it is dated over a day ahead, "malformed" when it is not a record, "noguild"
+--- outside a guild.
 function Exceptions.Merge(incoming, guildKey, source)
 	local rec = Exceptions.Validate(incoming)
 	if not rec then return "malformed" end
+	if Exceptions.Future(rec) then return "future" end
 	local store = Exceptions.Store(guildKey, true)
 	if not store then return "noguild" end
 	local mine = store[rec.key]

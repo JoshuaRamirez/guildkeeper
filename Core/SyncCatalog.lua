@@ -334,6 +334,11 @@ Sync.WATCH = {
 		local e = (WatchStore() or {})[id]
 		return type(e) == "table" and tonumber(e.updatedAt) or nil
 	end,
+	-- what an entry is, for the sync log when an edit of it loses to a later one (Courier: NoteLoss)
+	describe = function(id, v)
+		local names = type(v) == "table" and type(v.names) == "table" and table.concat(v.names, ", ") or ""
+		return names ~= "" and names or id
+	end,
 	apply = function(id, v)
 		local store = WatchStore()
 		if not store then return false end
@@ -447,6 +452,12 @@ Sync.MARKS = {
 		return out
 	end,
 	since = function(_, v) return type(v) == "table" and tonumber(v.at) or nil end,
+	-- what a mark is, for the sync log when an edit of it loses to a later one (Courier: NoteLoss)
+	describe = function(key, v)
+		if type(v) ~= "table" then return key end
+		local reason = type(v.reason) == "string" and v.reason ~= "" and (": " .. v.reason) or ""
+		return tostring(v.name or key) .. reason
+	end,
 	apply = function(key, v)
 		local marks = GK.Demote.Marks()
 		if not marks then return false end

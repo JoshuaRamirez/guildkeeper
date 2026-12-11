@@ -41,6 +41,18 @@ select(2, ...).Loaded[#select(2, ...).Loaded + 1] = "Core/Courier.lua" -- stamp
 -- ("<feature>#ack@<me>", a record of the settings topic, c.ScanAcks), so the pusher's Sync screen says when it went out
 -- and who took it.
 --
+-- THE GUILD MASTER'S SEAL (10 Dec 2026, crack 7 of the sync vault picture; his words, "yes: any officer may pass on
+-- the guild master's settings, so members get them without meeting him online", keeping his 9 Dec rule that only the
+-- guild master pushes the trusted-rank setting). The guild master's GuildKeeper makes itself a key (Core/Seal.lua,
+-- RSA over SHA-256) and seals each push record it writes: the record's key, stamp, writer and whole value, signed, with
+-- the public key beside it (`g` and `K` on the record). An officer relays it unchanged, as any record; a guildmate
+-- believes a relayed push of the guild master's when its seal is good and its key is the one known for him. The key
+-- is known for him straight from him (any record he sent himself: "direct"), or, before that, from the first
+-- guildmate of a trusted rank who relayed one ("relay"). Then: an altered or unsealed record in his name is refused
+-- (forged); a different key relayed later undoes what the first key let in and waits for him (key-conflict); his own
+-- key heard from him replaces one learned from a relay, and undoes what that one let in when they differ, naming who
+-- relayed it. An officer's own values go out under the officer's own name (a key ending "@<officer>"), never his.
+--
 -- THE GUILD MASTER'S OWN SETTINGS (2026-12-09, the guild lead 23:19: "only the guild master pushes the trusted-rank
 -- setting"). A feature's `gmOnly(path, value)` names what in it only the guild master's push may set (roster.trustRank:
 -- who lower ranks believe with trusted data such as join dates; any other rank's push could widen it). Below rank 0 a
@@ -94,7 +106,15 @@ Courier.PEER_FRESH = 1800        -- seconds a guildmate's hello counts toward ch
 -- the Welcomer's claims W, the recruiters' contact claims R): Tests/courier.lua holds them apart
 Courier.KINDS = { HELLO = "C", BUCKETS = "B", KEYS = "P", DELTA = "E", VERIFY = "V" }
 Courier.DROPS = { "wrong-guild", "malformed", "ttl", "future", "beyond-horizon", "origin-not-member", "untrusted-rank",
-	"forged", "too-large", "private", "carry-full", "topic-off", "protocol", "expired", "gm-only" }
+	"forged", "too-large", "private", "carry-full", "topic-off", "protocol", "expired", "gm-only", "unsealed",
+	"key-unknown", "key-conflict" }
+
+--- The text a guild master's seal signs for a settings record: its key, stamp, writer and whole value (or "x" for a
+--- withdrawal). The value's encoding is the same on every computer (Share.Encode writes keys in a fixed order).
+function Courier.SealText(key, rec)
+	return "GKS1\n" .. tostring(key) .. "\n" .. tostring(rec.h) .. "\n" .. tostring(GK.Net.NameKey(rec.o)) .. "\n"
+		.. (rec.d and "x" or (GK.Share.Encode(rec.v) or ""))
+end
 
 local Clock = GK.Clock
 
@@ -215,6 +235,7 @@ function Courier.New(o)
 		able = {},        -- topic -> whether its addon could write records in when last asked, this session
 		raised = {},      -- feature .. "#" .. push stamp -> how often its apply raised this session
 		tooLarge = {},    -- feature -> the bytes of a push too large to send, as last collected
+		lost = {},        -- topic .. "\n" .. key .. "\n" .. stamp -> true: an edit that lost, logged once (NoteLoss)
 	}
 	local stats = c.stats
 	local note = o.note or function(_, _) end
@@ -471,7 +492,7 @@ function Courier.New(o)
 
 	local function Wire(key, rec)
 		return { k = key, v = (not rec.d) and rec.v or nil, h = rec.h, o = rec.o, r = rec.r, d = rec.d, n = rec.n,
-			p = rec.p or nil }
+			p = rec.p or nil, g = rec.g, K = rec.K }
 	end
 
 	--- Splits a list into groups whose encoded size stays under `budget` (Courier.PAGE_BUDGET by default).
@@ -866,6 +887,115 @@ function Courier.New(o)
 	end
 
 	-- -----------------------------------------------------------------------
+	-- The guild master's seal (crack 7; THE GUILD MASTER'S SEAL above)
+	-- -----------------------------------------------------------------------
+
+	local function GmKeys()
+		state.gmKeys = state.gmKeys or {}
+		return state.gmKeys
+	end
+	local function IsGm(member) return member ~= nil and tonumber(member.rankIndex) == 0 end
+
+	--- A record of the guild master's seal judged on arrival (Admit): a seal it carries must be good ("forged"); one
+	--- with none, while his key is known here, is refused ("unsealed": he seals every push since 10 Dec 2026, so an
+	--- unsealed one is not his). Leaves c.sealGood true for a good seal, for Take to read.
+	function c.SealCheck(w, originMember)
+		c.sealGood = nil
+		if not (GK.Seal and IsGm(originMember)) then return true end
+		if type(w.g) ~= "string" or type(w.K) ~= "string" then
+			local pin = GmKeys()[GK.Net.NameKey(w.o)]
+			if pin and pin.k then return false, "unsealed" end
+			return true
+		end
+		if not GK.Seal.Verify(w.K, Courier.SealText(w.k, w), w.g) then return false, "forged" end
+		c.sealGood = true
+		return true
+	end
+
+	--- Writes one seal event in the sync log ("held", as the record waits for him): `reason`, the guild master, and the
+	--- guildmate who relayed the key concerned.
+	local function SealLog(reason, peer, gm, by)
+		stats.sealHeld = (stats.sealHeld or 0) + 1
+		local log = c.ep.log
+		if log and log.on then log.Add("held", peer, Courier.KINDS.DELTA, "settings", reason, gm, by) end
+	end
+
+	--- Takes back belief in the guild master's pushes that came by relay under another key than `keep` (every key when
+	--- nil): pending again until he says yes, and undone where taken (TakenGone reads `z`).
+	function c.Unbelieve(gmKey, keep)
+		local st = Topic("settings")
+		for key, rec in pairs(st and st.rep or {}) do
+			if GK.Net.NameKey(rec.o) == gmKey and (tonumber(rec.n) or 0) > 0 and not rec.p
+				and (keep == nil or rec.K ~= keep) then
+				rec.p, rec.z = true, true
+				Dirty("settings", key)
+				c.NotePending("settings", key, rec)
+			end
+		end
+	end
+
+	--- A relayed push of the guild master's with a good seal: believed when its key is the one known for him; the first
+	--- key, relayed by a guildmate of a trusted rank, becomes the known one until he is heard himself.
+	function c.SealedRelay(w, sender, senderMember, originMember)
+		if not IsGm(originMember) then return false end
+		local gmKey = GK.Net.NameKey(w.o)
+		local keys = GmKeys()
+		local pin = keys[gmKey]
+		if pin and pin.k == w.K then return true end
+		if pin and pin.how == "direct" then
+			SealLog("key-unknown", sender, w.o, nil)
+			return false
+		end
+		if pin then
+			if not pin.conflict then
+				-- two keys relayed for him: neither is believed until he is heard himself
+				keys[gmKey] = { conflict = true, from = pin.from, other = sender, at = o.now() }
+				c.Unbelieve(gmKey, nil)
+				SealLog("key-conflict", sender, w.o, pin.from)
+			end
+			return false
+		end
+		if not Trusted(senderMember.rankIndex) then return false end
+		keys[gmKey] = { k = w.K, how = "relay", from = sender, at = o.now() }
+		return true
+	end
+
+	--- The guild master's key heard from him: known from now on. One learned from a relay that differs is replaced,
+	--- what it let in is undone, and the log names who relayed it.
+	function c.PinDirect(writer, key)
+		if not IsGm(o.member(writer)) then return end
+		local gmKey = GK.Net.NameKey(writer)
+		local keys = GmKeys()
+		local pin = keys[gmKey]
+		if pin and pin.how == "direct" and pin.k == key then return end
+		if pin and pin.k ~= key then
+			c.Unbelieve(gmKey, key)
+			SealLog("key-replaced", writer, writer, pin.from or pin.other)
+		end
+		keys[gmKey] = { k = key, how = "direct", at = o.now() }
+	end
+
+	--- Seals one of my own push records when I am the guild master and it carries no seal of my key: a record already
+	--- out is stamped again first (`stamped` false), so guildmates who hold it unsealed take the sealed one. Makes my
+	--- key the first time (Core/Seal.lua; it gives way between steps). Returns whether it sealed one.
+	function c.SealOwn(st, key, stamped)
+		if not GK.Seal or MyRank() ~= 0 then return false end
+		local rec = st.rep[key]
+		if not rec then return false end
+		if type(state.seal) ~= "table" then
+			state.seal = GK.Seal.NewKey(nil, breathe)
+			if type(state.seal) ~= "table" then return false end
+		end
+		if c.sealFor ~= state.seal.n then c.sealPub, c.sealFor = GK.Seal.Public(state.seal), state.seal.n end
+		if not c.sealPub or (rec.g and rec.K == c.sealPub) then return false end
+		if not stamped then rec = c.Stamp(st, key, (not rec.d) and Copy(rec.v) or nil, rec.x) end
+		local g = GK.Seal.Sign(state.seal, Courier.SealText(key, rec), breathe)
+		if not g then return false end
+		rec.g, rec.K = g, c.sealPub
+		return true
+	end
+
+	-- -----------------------------------------------------------------------
 	-- DELTA: taking a record
 	-- -----------------------------------------------------------------------
 
@@ -873,7 +1003,7 @@ function Courier.New(o)
 	--- holds it believed relayed it. Open topics are always believed (anyone may write them anyway).
 	--- An owned open topic (spec.owner) and a settings push are not anyone's to write: those follow the rank rule. A
 	--- settings push is believed from a relay ranked strictly above its writer only (an equal could forge it).
-	local function Believed(spec, w, sender, senderMember, originMember)
+	local function Believed(spec, w, sender, senderMember, originMember, sealed)
 		if spec and spec.trust == "open" and not spec.owner then return true end
 		-- held pending where it comes from: not believed here either, whoever sends it (even its named writer, who
 		-- may hold a forgery of itself pending)
@@ -882,7 +1012,9 @@ function Courier.New(o)
 		if originMember == nil then return false end
 		local relay, writer = tonumber(senderMember.rankIndex) or 99, tonumber(originMember.rankIndex) or 99
 		local trust = spec and spec.trust or (w.k:find("@", 1, true) and "authority" or "carry")
-		if trust == "authority" then return relay < writer end
+		if trust == "authority" then
+			return relay < writer or (sealed == true and c.SealedRelay(w, sender, senderMember, originMember))
+		end
 		return relay <= writer
 	end
 
@@ -903,6 +1035,10 @@ function Courier.New(o)
 		if trust ~= "open" and not originMember then return false, "origin-not-member" end
 		if trust == "trusted" and not Trusted(originMember.rankIndex) then return false, "untrusted-rank" end
 		if trust == "authority" and w.k:match("@(.+)$") ~= GK.Net.NameKey(w.o) then return false, "forged" end
+		if trust == "authority" then
+			local sealOk, sealWhy = c.SealCheck(w, originMember)
+			if not sealOk then return false, sealWhy end
+		end
 		-- an owned key (a poll's "author|time"): only its owner writes it
 		if spec and spec.owner then
 			local ok, owner = pcall(spec.owner, w.k)
@@ -961,6 +1097,44 @@ function Courier.New(o)
 	end
 	c.AskWriter = AskWriter
 
+	--- What a record is, in a few words for the sync log: its topic's `describe(key, value)` when it has one, else
+	--- its key; "removed" for a removal.
+	local function Describe(spec, key, v, removed)
+		if removed then return key .. " (removed)" end
+		if spec and spec.describe then
+			local ok, text = pcall(spec.describe, key, v)
+			if ok and type(text) == "string" and text ~= "" then return text:sub(1, 120) end
+		end
+		return key
+	end
+
+	--- (10 Dec 2026, crack 1 of the sync vault picture; his words, "yes: an offline edit that loses is written to the
+	--- sync log with what it replaced".) A topic stamped at its data's own change time (spec.since: the watch list, the
+	--- kick marks) is the latest edit's: two officers who edit the same entry while not online together each keep
+	--- theirs until they meet, and then the earlier of the two is gone without a word. Now the officer whose own edit
+	--- was replaced is told, once per version, in the sync log ("overwritten": what the edit was, and whose later
+	--- edit replaced it). (The other side never sees the earlier edit: the catch-up sends only what is newer.)
+	local function NoteLoss(id, spec, key, h, lost, by, peer)
+		local tag = id .. "\n" .. key .. "\n" .. tostring(h)
+		if c.lost[tag] then return end
+		c.lost[tag] = true
+		stats.lost = (stats.lost or 0) + 1
+		local log = c.ep.log
+		if log and log.on then
+			log.Add("received", peer, Courier.KINDS.DELTA, id, "overwritten", Describe(spec, key, lost.v, lost.d), by)
+		end
+	end
+	c.NoteLoss = NoteLoss
+
+	--- Whether record `a` of a latest-edit-wins topic is another edit than `b`: another writer, both believed, and
+	--- another value (or one a removal and the other not).
+	local function OtherEdit(spec, a, b)
+		if spec.kind == "settings" or a.p or b.p then return false end
+		if GK.Net.NameKey(a.o) == GK.Net.NameKey(b.o) then return false end
+		if (a.d and 1 or 0) ~= (b.d and 1 or 0) then return true end
+		return not a.d and a.x ~= b.x
+	end
+
 	--- One incoming record. Returns "taken", "older", "same" or nil and why it was refused.
 	local function Take(id, spec, st, w, sender, senderMember)
 		if not Valid(w) then return nil, "malformed" end
@@ -976,10 +1150,20 @@ function Courier.New(o)
 		local fromWriter = GK.Net.NameKey(sender) == GK.Net.NameKey(w.o)
 		local rec = { v = (not w.d) and w.v or nil, h = w.h, o = w.o, r = originMember and originMember.rankIndex or tonumber(w.r),
 			d = w.d and 1 or nil, n = fromWriter and 0 or (tonumber(w.n) or 0) + 1 }
-		rec.p = not Believed(spec, w, sender, senderMember, originMember) or nil
+		local sealed = c.sealGood
+		c.sealGood = nil
+		if sealed then rec.g, rec.K = w.g, w.K end
+		-- the guild master's key, heard from him: the one his relayed pushes are judged by from now on
+		if fromWriter and sealed then c.PinDirect(w.o, rec.K) end
+		rec.p = not Believed(spec, w, sender, senderMember, originMember, sealed) or nil
 		local mine = st.rep[w.k]
+		-- crack 1: an edit that loses to another officer's, between my edit and theirs, is said in the sync log
 		if not Courier.Replaces(rec, mine) then
 			return Courier.Replaces(mine, rec) and "older" or "same"
+		end
+		if mine and GK.Net.NameKey(mine.o) == meKey and spec and spec.since then
+			if not rec.d then rec.x = Courier.ValueHash(rec.v) end
+			if OtherEdit(spec, rec, mine) then NoteLoss(id, spec, w.k, mine.h, mine, rec.o, sender) end
 		end
 		if not spec and not mine then
 			local n = 0
@@ -1055,7 +1239,7 @@ function Courier.New(o)
 		elseif st and rec and rec.p and rec.h == h and rec.x == x and GK.Net.NameKey(sender) == GK.Net.NameKey(rec.o) then
 			-- answered, by the writer itself (the game vouches for who sent it)
 			if payload.a == 1 then
-				rec.p = nil
+				rec.p, rec.z = nil, nil
 				Dirty(id, key)
 				stats.verified = stats.verified + 1
 				local spec = Spec(id)
@@ -1096,6 +1280,7 @@ function Courier.New(o)
 		stats.stamped = stats.stamped + 1
 		return rec
 	end
+	c.Stamp = Stamp
 
 	--- The highest floor this computer knows for a topic: its own, or any a guildmate has said.
 	local function FloorKnown(st) return math.max(st.floor or 0, st.heardFloor or 0) end
@@ -1358,6 +1543,7 @@ function Courier.New(o)
 		local st = Topic("settings", true)
 		if not st then return 0 end
 		local changed = {}
+		local stamped
 		for _, f in ipairs(o.catalog.Features()) do
 			local key = f.id .. "@" .. meKey
 			local rec = st.rep[key]
@@ -1378,11 +1564,14 @@ function Courier.New(o)
 				if x and (not rec or rec.d or rec.x ~= x) then
 					Stamp(st, key, Copy(leaves), x)
 					changed[#changed + 1] = key
+					stamped = key
 				end
 			elseif on == false and rec and not rec.d then
 				Stamp(st, key, nil)
 				changed[#changed + 1] = key
+				stamped = key
 			end
+			if c.SealOwn(st, key, stamped == key) and stamped ~= key then changed[#changed + 1] = key end
 		end
 		c.ScanAcks(changed)
 		if #changed > 0 then
@@ -1461,20 +1650,30 @@ function Courier.New(o)
 		return false
 	end
 
-	--- The push a feature takes here: the best-ranked believed push from a writer ranked above me (lower rank index),
-	--- the newest among equals. Nil when none applies, and why.
+	--- The push a feature takes here: the best-ranked believed push from a writer ranked above me (lower rank index).
+	--- Nil when none applies, and why.
+	--- Among pushers of the same rank (10 Dec 2026, crack 5 of the sync vault picture; his words, "yes: of two pushers
+	--- of the same rank, takers keep the first push until it is withdrawn"): the one this taker took already, while it
+	--- stands; else the one pushed first (the older stamp). Before, the newest won, so two officers editing in turn
+	--- flipped every taker between their values.
 	function c.Winner(fid)
 		local st = Topic("settings")
 		if not st then return nil, "none" end
 		local mine = MyRank()
 		local best, bestRank, why = nil, nil, "none"
 		local prefix = fid .. "@"
+		local held = state.appliedFrom and GK.Net.NameKey(state.appliedFrom[fid])
+		local function Before(rec, other)
+			local recHeld, otherHeld = GK.Net.NameKey(rec.o) == held, GK.Net.NameKey(other.o) == held
+			if recHeld ~= otherHeld then return recHeld end
+			return Clock.CompareText(rec.h, other.h) < 0
+		end
 		for key, rec in pairs(st.rep) do
 			if key:sub(1, #prefix) == prefix and not rec.d and not rec.p and type(rec.v) == "table" then
 				local m = o.member(rec.o)
 				local rank = m and tonumber(m.rankIndex)
 				if rank and rank < mine then
-					if not best or rank < bestRank or (rank == bestRank and Clock.CompareText(rec.h, best.h) > 0) then
+					if not best or rank < bestRank or (rank == bestRank and Before(rec, best)) then
 						best, bestRank = rec, rank
 					end
 				elseif rank then
@@ -1532,7 +1731,10 @@ function Courier.New(o)
 		local st = Topic("settings")
 		local rec = st and st.rep[fid .. "@" .. tostring(GK.Net.NameKey(from))]
 		if not rec then return false end
-		if rec.d then return true end
+		if rec.d or rec.z then return true end   -- withdrawn, or let in by a key found false (SealedRelay)
+		-- two keys relayed for its writer: nothing of theirs is believed until they are heard themselves
+		local pin = rec.p and state.gmKeys and state.gmKeys[GK.Net.NameKey(rec.o)]
+		if pin and pin.conflict then return true end
 		local m, me = o.member(rec.o), o.member(o.me)
 		local rank, mine = m and tonumber(m.rankIndex), me and tonumber(me.rankIndex)
 		return rank ~= nil and mine ~= nil and rank >= mine

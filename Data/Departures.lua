@@ -667,9 +667,11 @@ end
 -- ---------------------------------------------------------------------------
 
 --- Drops what cannot be a record from one guild's two lists (a damaged saved file), and departures too old to block
---- anyone, keeping at most QUITS_MAX. A kick tombstone is kept for MAX_DAYS after the clear (long enough for every
---- copy that could bring the block back to have heard of it), then dropped, so the list does not grow for ever.
---- Returns how many damaged entries went (old departures and old clears are not a loss).
+--- anyone, keeping at most QUITS_MAX. A cleared kick (its tombstone) is kept for good, as the kick exceptions keep
+--- every version (10 Dec 2026, crack 3 of the sync vault picture; his words, "so deleted rules and kicks stay
+--- deleted"): until then it was dropped a year after the clear, and an officer away longer brought the kick back
+--- with the copy they held, since nothing newer was left to beat it. A clear is about a hundred bytes, and clears are
+--- rare. Returns how many damaged entries went (old departures are not a loss).
 function Departures.RepairBucket(bucket, now)
 	if type(bucket) ~= "table" then return 0 end
 	local lost = 0
@@ -687,8 +689,6 @@ function Departures.RepairBucket(bucket, now)
 		if not valid or valid.key ~= key then
 			bucket.kicked[key] = nil
 			lost = lost + 1
-		elseif valid.removed and now - valid.updatedAt > Departures.MAX_DAYS * DAY then
-			bucket.kicked[key] = nil
 		end
 	end
 	-- an excused removal is kept while its removal is: one with no live removal behind it can never matter again

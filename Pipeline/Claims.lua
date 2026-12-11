@@ -738,7 +738,25 @@ local function DropQueued(person)
 	if dropped and GK.Controller and GK.Controller.Notify then GK.Controller.Notify() end
 end
 
---- My own contacts within the window, from the ledger (which outlives a /reload).
+--- How far the realm's clock is ahead of this computer's (10 Dec 2026, crack 4 of the sync vault picture; his words,
+--- "yes: recruiting contacts are dated by the realm's clock"). The ledger dates a contact by this computer's clock,
+--- which its own recontact window is right to use; the contacts shared with guildmates are judged by the realm's, so
+--- a computer whose clock was slow sent contacts already expired. Kept in the saved file and moved only when the
+--- clocks drift apart by more than SKEW_STEP, so a shared contact's date does not change from one scan to the next
+--- (each change would send every contact again).
+Claims.SKEW_STEP = 300
+local function Skew()
+	local now = (GK.Now() or 0) - time()
+	local db = GK.db
+	local kept = db and tonumber(db.contactSkew)
+	if kept and math.abs(now - kept) <= Claims.SKEW_STEP then return kept end
+	if db then db.contactSkew = now end
+	return now
+end
+Claims.Skew = Skew
+
+--- My own contacts within the window, from the ledger (which outlives a /reload), each dated by the realm's clock:
+--- its own time moved by the clocks' skew (Skew).
 local function Own()
 	local Ledger = GK.Ledger
 	local bucket = Ledger and Ledger.Bucket and Ledger.Bucket(Ledger.GuildKey())
@@ -748,14 +766,17 @@ local function Own()
 	-- hash) is the same as before 2026-12-09, so nothing already shared is sent again
 	local days = WindowDays()
 	local w = days ~= Claims.WINDOW_DAYS and days or nil
+	local skew
 	for _, e in pairs(bucket.entries or {}) do
 		if type(e) == "table" and type(e.lastContact) == "number" and now - e.lastContact < window
 			and (e.name or e.guid) then
-			out[#out + 1] = { n = e.name, r = e.realm, g = e.guid, t = e.lastContact, w = w }
+			skew = skew or Skew()
+			out[#out + 1] = { n = e.name, r = e.realm, g = e.guid, t = e.lastContact + skew, w = w }
 		end
 	end
 	return out
 end
+Claims.Own = Own
 
 local function Person(candidate)
 	return { name = candidate.name, realm = candidate.realm, guid = candidate.guid }

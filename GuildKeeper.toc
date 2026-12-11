@@ -63,6 +63,7 @@ Core/ExceptionSync.lua
 # is online. Clock is its hybrid logical clock, Courier the protocol, SyncCatalog the registry every addon joins
 # (GuildKeeper.Sync) and the live courier. Design: docs/design/2026-12-04-wow-core-p2p-courier-sync.md.
 Core/Clock.lua
+Core/Seal.lua
 Core/Courier.lua
 Core/SyncCatalog.lua
 # The guild's removals kept the same on every guildmate's GuildKeeper that recruits or works the roster (2026-12-04).

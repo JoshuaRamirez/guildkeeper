@@ -9,6 +9,18 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
 
 ## [Unreleased]
 
+## [0.14.0]
+
+### Added
+
+- **The guild master's seal: officers pass his settings on to members who never met him online** (crack 7 of the sync
+  vault picture, task:guildkeeper-sync-seven-cracks). `Core/Seal.lua`: SHA-256 and RSA-1024 in plain Lua 5.1. His
+  GuildKeeper makes a key and seals each push record (key, stamp, writer, whole value; `g` and `K` on the record);
+  a relayed push of his is believed when the seal is good and the key is the one known for him (from him, else the
+  first trusted relay). Altered: `forged`; unsealed while his key is known: `unsealed`; a second relayed key: both wait
+  for him (`key-conflict`); his own key replaces a relayed one and undoes what it let in (`key-replaced`, naming the
+  relayer). Board D: the Seal part and its wires. `Tests/seal.lua`, `Tests/seven-cracks.lua`.
+
 ### Changed
 
 - **The wiring picture is drawn like the first wiring diagram again, still from the code** (task:guildkeeper-wiring-drawn-in-first-style).
@@ -27,6 +39,17 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
   (`opts.checks`): drawn dashed, each one's text checked at its place by `Tests/boards.lua`, which also fails unless
   the boards are A to E.
 
+### Fixed
+
+- **An edit that loses is logged** (crack 1): `overwritten` in the Sync log, with what it was (`spec.describe`) and
+  whose later edit replaced it. Board A: Courier:lost -> SyncLog:lost.
+- **Kick exceptions dated over a day ahead are refused** (crack 2), as removals are: `Exceptions.FUTURE_SLACK`, `future`.
+- **A cleared kick is kept for good** (crack 3): it was dropped after a year, so an officer away longer brought the kick
+  back. The rules' half (the courier's 60 days) was already held by the returner rule; the suite now pins it.
+- **Shared contacts are dated by the realm's clock** (crack 4): `Claims.Skew`, kept in the saved file, moved only past
+  five minutes' drift.
+- **Same-rank pushers no longer flip takers** (crack 5): the push taken stays while it stands; else the earlier one.
+- **A reinstalled helper's results are taken** (crack 6): each install named (`install`, `base`); counted per install.
 ## [0.13.0]
 
 ### Added

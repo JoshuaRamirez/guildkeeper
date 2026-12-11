@@ -98,6 +98,7 @@ function Sync.MemoryStore(kind)
 	function store.Merge(incoming)
 		local rec = E().Validate(incoming)
 		if not rec then return "malformed" end
+		if E().Future and E().Future(rec) then return "future" end
 		local mine = records[rec.key]
 		-- a record module with its own rule (Departures.Takes: the future refused, a log reading yields) decides
 		if E().Takes then
@@ -407,6 +408,10 @@ function Sync.New(o)
 					s.ep.Drop("malformed")
 				elseif result == "older" then
 					s.stats.older = s.stats.older + 1
+				elseif result == "future" then
+					-- dated over a day ahead (a wrong clock): it would beat every later edit until then
+					s.stats.future = (s.stats.future or 0) + 1
+					s.ep.Drop("future")
 				end
 			end
 		end

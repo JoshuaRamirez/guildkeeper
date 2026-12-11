@@ -50,6 +50,7 @@ Board.MAKERS = {
 			{ "apply", "believed record" },
 			{ "carry", "carried record" },
 			{ "drop", "dropped, and why" },
+			{ "lost", "my edit replaced" },
 		}, "mid")
 
 		-- GKNet1: the addon-message channel (Core/Net.lua). Its input pins send; its output pins hand on what another
@@ -71,7 +72,7 @@ Board.MAKERS = {
 
 		A.Part("Stores", "Topic stores", { { "apply", "spec.apply" } }, {}, "right")
 		A.Part("Carried", "Carried store", { { "keep", "kept, never applied" } }, {}, "right")
-		A.Part("SyncLog", "SyncLog", { { "drop", "dropped" } }, {}, "right")
+		A.Part("SyncLog", "SyncLog", { { "drop", "dropped" }, { "lost", "an edit replaced" } }, {}, "right")
 
 		A.Wire("Game:timer", "Runner:round", "round", {}, { call = "Core/SyncCatalog.lua: Round(gen)" })
 		A.Wire("Game:busy", "Runner:busy", "busy", {}, { call = "Core/SyncCatalog.lua: busy = Sync.Busy" })
@@ -98,6 +99,9 @@ Board.MAKERS = {
 		A.Wire("Courier:carry", "Carried:keep", "carried", {}, { call = "Core/Courier.lua: Courier.CARRY_RECORDS",
 			note = "a topic no addon here holds: kept for others, never applied" })
 		A.Wire("Courier:drop", "SyncLog:drop", "forged / untrusted / too large", {}, { call = "Core/Courier.lua: c.ep.log.Drop(" })
+		-- 10 Dec 2026 (crack 1): an officer's own edit of a latest-edit-wins topic replaced by a later one, with what it was
+		A.Wire("Courier:lost", "SyncLog:lost", "my edit replaced, and what it was", {},
+			{ call = "Core/Courier.lua: NoteLoss(id, spec, w.k, mine.h, mine, rec.o, sender)" })
 		return A
 	end },
 	-- =======================================================================
@@ -155,8 +159,12 @@ Board.MAKERS = {
 			-- records: only from a sender at the trusted rank or above (roster.trustRank)
 			b.Wire("Net:" .. d, part .. ":onDelta", d .. " records", IN, { rank = "trusted" })
 		end
-		b.Wire("ExceptionSync:merge", "Exceptions:merge", "records taken", {}, { call = "Core/ExceptionSync.lua: o.store.Merge(wire)" })
-		b.Wire("DepartureSync:merge", "Departures:merge", "records taken", {}, { call = "Core/ExceptionSync.lua: o.store.Merge(wire)" })
+		b.Wire("ExceptionSync:merge", "Exceptions:merge", "records taken", {}, { call = "Core/ExceptionSync.lua: o.store.Merge(wire)",
+			checks = { { "dated no more than a day ahead (10 Dec 2026, crack 2)",
+				"Core/Exceptions.lua: if Exceptions.Future(rec) then return \"future\" end" } } })
+		b.Wire("DepartureSync:merge", "Departures:merge", "records taken", {}, { call = "Core/ExceptionSync.lua: o.store.Merge(wire)",
+			checks = { { "dated no more than a day ahead", "Data/Departures.lua: if rec.updatedAt > GK.Now() + Departures.FUTURE_SLACK then" },
+				{ "a cleared kick kept for good (10 Dec 2026, crack 3)", "Data/Departures.lua: A cleared kick (its tombstone) is kept for good" } } })
 		return b
 	end },
 	-- =======================================================================
@@ -215,8 +223,11 @@ Board.MAKERS = {
 	{ id = "D", make = function(B)
 		local d = B.New("D", "D. Settings pushes: the best-ranked push above me, judged per feature, written in")
 		d.Edge("Saved", "saved", "SavedVariables", {}, { { "pushes", "settings records kept (courier state)" } }, "left")
-		d.Part("Courier", "Courier: the settings topic", { { "pushes", "settings records" } },
-			{ { "winner", "the winning push" }, { "gone", "a push withdrawn" } }, "left")
+		d.Part("Courier", "Courier: the settings topic", { { "pushes", "settings records" }, { "sealed", "his seal: good, his key" } },
+			{ { "winner", "the winning push" }, { "gone", "a push withdrawn" }, { "seal", "a push in his name" } }, "left")
+		-- 10 Dec 2026 (crack 7): the guild master seals his pushes, so any officer passes them on unchanged
+		d.Part("Seal", "Seal: the guild master's key (Core/Seal.lua)", { { "check", "seal and key" } },
+			{ { "ok", "his, unaltered" } }, "mid")
 		d.Part("Resolve", "Courier: Resolve", { { "winner", "winner" }, { "gone", "withdrawn" } },
 			{ { "apply", "each setting" }, { "revert", "own values back" } }, "mid")
 		d.Part("Feature", "Settings feature (Config, Recruiter / Greeter setup)", { { "apply", "apply(path, value, pusher)" },
@@ -224,8 +235,19 @@ Board.MAKERS = {
 		d.Edge("Store", "saved", "SavedVariables: the settings", { { "write", "Config.Set" } }, {}, "right")
 
 		d.Wire("Saved:pushes", "Courier:pushes", "settings records", {}, { call = "Core/Courier.lua: state.topics" })
+		d.Wire("Courier:seal", "Seal:check", "a push in the guild master's name", {},
+			{ call = "Core/Courier.lua: GK.Seal.Verify(w.K, Courier.SealText(w.k, w), w.g)",
+				checks = { { "unsealed, while his key is known: refused", "Core/Courier.lua: if pin and pin.k then return false, \"unsealed\" end" } } })
+		d.Wire("Seal:ok", "Courier:sealed", "his, relayed by anyone", {},
+			{ call = "Core/Courier.lua: c.SealedRelay(w, sender, senderMember, originMember)",
+				checks = {
+					{ "his key: from him, else the first trusted relay", "Core/Courier.lua: keys[gmKey] = { k = w.K, how = \"relay\", from = sender, at = o.now() }" },
+					{ "a second key: both wait for him", "Core/Courier.lua: c.Unbelieve(gmKey, nil)" },
+					{ "his own key replaces a relayed one", "Core/Courier.lua: function c.PinDirect(writer, key)" },
+				} })
 		d.Wire("Courier:winner", "Resolve:winner", "the winning push", {}, { call = "Core/Courier.lua: local win, why = c.Winner(f.id)",
-			checks = { { "a rank above mine", "Core/Courier.lua: why == \"rank\"" } } })
+			checks = { { "a rank above mine", "Core/Courier.lua: why == \"rank\"" },
+				{ "same rank: the push taken first stays (10 Dec 2026, crack 5)", "Core/Courier.lua: if recHeld ~= otherHeld then return recHeld end" } } })
 		d.Wire("Courier:gone", "Resolve:gone", "withdrawn or demoted", {}, { call = "Core/Courier.lua: if not win and TakenGone(f.id) then" })
 		d.Wire("Resolve:apply", "Feature:apply", "each setting taken", {}, { call = "Core/Courier.lua: pcall(f.apply, path, Copy(value), win.o)",
 			checks = {

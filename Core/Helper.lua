@@ -21,6 +21,13 @@ select(2, ...).Loaded[#select(2, ...).Loaded + 1] = "Core/Helper.lua" -- stamp
 -- results string read twice changes nothing the second time: every act carries the helper's own running
 -- number and his GuildKeeper keeps the highest it has taken from each helper.
 --
+-- A REINSTALLED HELPER (10 Dec 2026, crack 6 of the sync vault picture; his words, "yes: a reinstalled helper is
+-- recognised and the count starts over for them"). A helper's numbers live in their saved file, so a reinstall starts
+-- them at 1 again, and his GuildKeeper dropped every act numbered at or below the highest it had taken: the new
+-- install's results, all of them. Now each install of a helper's GuildKeeper has its own name (`install`, made once,
+-- with `base`, the number it started from), the results carry it, and his side keeps the highest number per install:
+-- a new install's count starts over, and a results string from any install, pasted again, still changes nothing.
+--
 -- Helper mode is switched on by the first setup a fresh GuildKeeper takes, or by hand (/gkeeper helper on)
 -- on one that has history of its own; /gkeeper helper off ends it and keeps everything recorded.
 
@@ -49,12 +56,29 @@ function Helper.Active()
 	return s ~= nil and s.on == true
 end
 
+--- A name for this install of a helper's GuildKeeper: when it was made and a random part, so two installs never
+--- share one (it is never shown; only compared).
+local function NewInstall()
+	return format("%x-%x", GK.Now(), math.random(0, 0xfffffff))
+end
+
+--- This install's name and the number its count started from, made once (an install from before 10 Dec 2026 is
+--- named now, starting from the number it had reached, so his side takes nothing of it twice).
+local function Install(s)
+	if type(s.install) ~= "string" or s.install == "" then
+		s.install = NewInstall()
+		s.base = tonumber(s.seq) or 0
+	end
+	return s.install, tonumber(s.base) or 0
+end
+
 --- Switches helper mode on (keeping anything already recorded). Returns the state.
 function Helper.On()
 	if not db then return nil end
 	if type(db.helper) ~= "table" then
 		db.helper = { log = {}, seq = 0, roles = {}, lists = {}, exceptions = {}, startedAt = GK.Now() }
 	end
+	Install(db.helper)
 	db.helper.on = true
 	if GK.Roster and GK.Roster.InvalidateReadyCounts then GK.Roster.InvalidateReadyCounts() end
 	GK.Bus.Changed()
@@ -233,8 +257,11 @@ function Helper.ExportResults()
 	for i, rec in ipairs(Helper.Log()) do
 		log[i] = { seq = rec.seq, act = rec.act, name = rec.name, realm = rec.realm, rank = rec.rank, at = rec.at }
 	end
+	local install, base
+	if State() then install, base = Install(State()) end
 	return GK.Share.Pack("results", {
 		format = GK.Share.FORMAT, guild = guild, from = GK.Share.Me(), at = GK.Now(), addon = GK.version, log = log,
+		install = install, base = base,
 	})
 end
 
@@ -252,6 +279,33 @@ function Helper.Helpers()
 	return db and type(db.helperResults) == "table" and db.helperResults or {}
 end
 
+--- The acts of a results string not taken before, oldest first, and the counts to keep (crack 6): the highest number
+--- per install, `seen` for acts from before installs had names. Records the install's highest. Returns the acts and
+--- whether this is a reinstall (a new install starting from nothing, from a helper already heard from).
+local function FreshActs(mine, payload)
+	local install = type(payload.install) == "string" and payload.install ~= "" and payload.install or nil
+	local base = install and math.max(0, tonumber(payload.base) or 0) or nil
+	mine.installs = type(mine.installs) == "table" and mine.installs or {}
+	local reinstalled = install ~= nil and mine.installs[install] == nil and base == 0
+		and ((tonumber(mine.seen) or 0) > 0 or next(mine.installs) ~= nil)
+	local seen = tonumber(mine.seen) or 0
+	local seenHere = install and (tonumber(mine.installs[install]) or base) or seen
+	local fresh, highest, highestHere = {}, seen, seenHere
+	for _, rec in ipairs(type(payload.log) == "table" and payload.log or {}) do
+		local seq = type(rec) == "table" and tonumber(rec.seq)
+		local here = seq and install and seq > base
+		if seq and seq > (here and seenHere or seen) and Helper.ACTS[rec.act] and type(rec.name) == "string"
+			and rec.name ~= "" then
+			fresh[#fresh + 1] = rec
+			if here then highestHere = math.max(highestHere, seq) else highest = math.max(highest, seq) end
+		end
+	end
+	if install then mine.installs[install] = highestHere end
+	mine.seen = highest
+	table.sort(fresh, function(a, b) return a.seq < b.seq end)
+	return fresh, reinstalled
+end
+
 --- Takes a helper's results in (Share.Import calls this for a results string). Returns true and the
 --- lines saying what was taken, or false and the reason.
 function Helper.TakeResults(payload)
@@ -261,16 +315,7 @@ function Helper.TakeResults(payload)
 	if Key(from) == Key(GK.Share.Me()) then return false, { L["HELPER_RESULTS_OWN"] } end
 	local mine = Taken()[from] or { seen = 0, counts = {}, roster = {} }
 	Taken()[from] = mine
-	local seen = tonumber(mine.seen) or 0
-	local fresh, highest = {}, seen
-	for _, rec in ipairs(type(payload.log) == "table" and payload.log or {}) do
-		local seq = type(rec) == "table" and tonumber(rec.seq)
-		if seq and seq > seen and Helper.ACTS[rec.act] and type(rec.name) == "string" and rec.name ~= "" then
-			fresh[#fresh + 1] = rec
-			if seq > highest then highest = seq end
-		end
-	end
-	table.sort(fresh, function(a, b) return a.seq < b.seq end)
+	local fresh, reinstalled = FreshActs(mine, payload)
 	local counts = {}
 	for _, rec in ipairs(fresh) do
 		local at = tonumber(rec.at) or GK.Now()
@@ -297,11 +342,16 @@ function Helper.TakeResults(payload)
 		mine.counts = type(mine.counts) == "table" and mine.counts or {}
 		mine.counts[rec.act] = (mine.counts[rec.act] or 0) + 1
 	end
-	mine.seen = highest
 	mine.at = GK.Now()
 	GK.Bus.Changed()
-	if #fresh == 0 then return true, { format(L["HELPER_RESULTS_NOTHING_NEW"], from) } end
-	return true, { format(L["HELPER_RESULTS_TAKEN"], from, Helper.CountsText(counts)) }
+	local lines = {}
+	if reinstalled then lines[1] = format(L["HELPER_RESULTS_REINSTALLED"], from) end
+	if #fresh == 0 then
+		lines[#lines + 1] = format(L["HELPER_RESULTS_NOTHING_NEW"], from)
+	else
+		lines[#lines + 1] = format(L["HELPER_RESULTS_TAKEN"], from, Helper.CountsText(counts))
+	end
+	return true, lines
 end
 
 function Helper:OnInit(saved)
