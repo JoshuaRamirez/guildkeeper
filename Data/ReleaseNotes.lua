@@ -1,7 +1,7 @@
 select(2, ...).Loaded[#select(2, ...).Loaded + 1] = "Data/ReleaseNotes.lua" -- stamp
 -- ReleaseNotes.lua
 -- Layer: data. What GuildKeeper and each of its plugins show in the "what's new" window (Core/WhatsNew.lua) for
--- their CURRENT release, drawn from the release notes (Forever/Publish/<Folder>/RELEASE and notes/, CHANGELOG.md):
+-- their CURRENT release (and GuildKeeper's earlier ones, RN.History), drawn from the release notes (Forever/Publish/<Folder>/RELEASE and notes/, CHANGELOG.md):
 -- the few things a player would notice, one line each, the key words between ** and drawn in gold. The words are
 -- the locale's (WN_*), so every language gets its own.
 --
@@ -28,15 +28,54 @@ end
 --- The texture the Sync section shows.
 RN.SYNC_PICTURE = { texture = "Interface\\AddOns\\GuildKeeper\\Media\\WhatsNewSync", width = 384, height = 192 }
 
---- Each addon's notes, in the order the window shows them.
-function RN.Entries()
+--- GuildKeeper's earlier versions, oldest first: one page each behind the window's back arrow (2026-12-10; the guild
+--- lead: "show each version number with back and forth arrows"). Every version uploaded to CurseForge, from its
+--- release notes; a version that never went up on its own (0.10.1, 0.10.2, 0.10.4, 0.12.1) is inside the one that
+--- carried it. The 0.12.5 page is that window as it was, the Push and Take picture with its sync section: the picture
+--- stays with the notes it illustrates rather than on every page. When a release changes, the version it replaces
+--- moves here (its window as it was) and the new one becomes the entry's sections.
+function RN.History()
 	return {
-		{ key = "GuildKeeper", name = "GuildKeeper", version = "0.12.5", sections = {
+		{ version = "0.1.0", sections = { { heading = L["WN_V0_1_0_H"], items = { L["WN_V0_1_0_1"] } } } },
+		{ version = "0.2.0", sections = { { heading = L["WN_V0_2_0_H"], items = { L["WN_V0_2_0_1"], L["WN_V0_2_0_2"], L["WN_V0_2_0_3"] } } } },
+		{ version = "0.2.1", sections = { { heading = L["WN_V0_2_1_H"], items = { L["WN_V0_2_1_1"], L["WN_V0_2_1_2"], L["WN_V0_2_1_3"] } } } },
+		{ version = "0.2.2", sections = { { heading = L["WN_V0_2_2_H"], items = { L["WN_V0_2_2_1"], L["WN_V0_2_2_2"], L["WN_V0_2_2_3"] } } } },
+		{ version = "0.2.3", sections = { { heading = L["WN_V0_2_3_H"], items = { L["WN_V0_2_3_1"], L["WN_V0_2_3_2"], L["WN_V0_2_3_3"] } } } },
+		{ version = "0.2.4", sections = { { heading = L["WN_V0_2_4_H"], items = { L["WN_V0_2_4_1"], L["WN_V0_2_4_2"], L["WN_V0_2_4_3"] } } } },
+		{ version = "0.2.5", sections = { { heading = L["WN_V0_2_5_H"], items = { L["WN_V0_2_5_1"], L["WN_V0_2_5_2"] } } } },
+		{ version = "0.3.0", sections = { { heading = L["WN_V0_3_0_H"], items = { L["WN_V0_3_0_1"], L["WN_V0_3_0_2"], L["WN_V0_3_0_3"] } } } },
+		{ version = "0.4.0", sections = { { heading = L["WN_V0_4_0_H"], items = { L["WN_V0_4_0_1"], L["WN_V0_4_0_2"], L["WN_V0_4_0_3"] } } } },
+		{ version = "0.5.0", sections = { { heading = L["WN_V0_5_0_H"], items = { L["WN_V0_5_0_1"], L["WN_V0_5_0_2"] } } } },
+		{ version = "0.5.1", sections = { { heading = L["WN_V0_5_1_H"], items = { L["WN_V0_5_1_1"], L["WN_V0_5_1_2"] } } } },
+		{ version = "0.5.2", sections = { { heading = L["WN_V0_5_2_H"], items = { L["WN_V0_5_2_1"], L["WN_V0_5_2_2"] } } } },
+		{ version = "0.6.0", sections = { { heading = L["WN_V0_6_0_H"], items = { L["WN_V0_6_0_1"], L["WN_V0_6_0_2"], L["WN_V0_6_0_3"] } } } },
+		{ version = "0.7.0", sections = { { heading = L["WN_V0_7_0_H"], items = { L["WN_V0_7_0_1"], L["WN_V0_7_0_2"], L["WN_V0_7_0_3"] } } } },
+		{ version = "0.8.0", sections = { { heading = L["WN_V0_8_0_H"], items = { L["WN_V0_8_0_1"], L["WN_V0_8_0_2"], L["WN_V0_8_0_3"] } } } },
+		{ version = "0.8.1", sections = { { heading = L["WN_V0_8_1_H"], items = { L["WN_V0_8_1_1"], L["WN_V0_8_1_2"] } } } },
+		{ version = "0.8.2", sections = { { heading = L["WN_V0_8_2_H"], items = { L["WN_V0_8_2_1"], L["WN_V0_8_2_2"] } } } },
+		{ version = "0.9.0", sections = { { heading = L["WN_V0_9_0_H"], items = { L["WN_V0_9_0_1"], L["WN_V0_9_0_2"], L["WN_V0_9_0_3"] } } } },
+		{ version = "0.9.1", sections = { { heading = L["WN_V0_9_1_H"], items = { L["WN_V0_9_1_1"], L["WN_V0_9_1_2"], L["WN_V0_9_1_3"] } } } },
+		{ version = "0.10.0", sections = { { heading = L["WN_V0_10_0_H"], items = { L["WN_V0_10_0_1"], L["WN_V0_10_0_2"] } } } },
+		{ version = "0.10.3", sections = { { heading = L["WN_V0_10_3_H"], items = { L["WN_V0_10_3_1"] } } } },
+		{ version = "0.11.0", sections = { { heading = L["WN_V0_11_0_H"], items = { L["WN_V0_11_0_1"], L["WN_V0_11_0_2"] } } } },
+		{ version = "0.12.0", sections = { { heading = L["WN_V0_12_0_H"], items = { L["WN_V0_12_0_1"], L["WN_V0_12_0_2"], L["WN_V0_12_0_3"] } } } },
+		{ version = "0.12.2", sections = { { heading = L["WN_V0_12_2_H"], items = { L["WN_V0_12_2_1"], L["WN_V0_12_2_2"], L["WN_V0_12_2_3"] } } } },
+		{ version = "0.12.3", sections = { { heading = L["WN_V0_12_3_H"], items = { L["WN_V0_12_3_1"] } } } },
+		{ version = "0.12.4", sections = { { heading = L["WN_V0_12_4_H"], items = { L["WN_V0_12_4_1"] } } } },
+		{ version = "0.12.5", sections = {
 			{ heading = L["WN_GK_H_BOARDS"], items = { L["WN_GK_BOARDS"] } },
 			{ heading = L["WN_GK_H_BANDS"], items = { L["WN_GK_BANDS"] } },
 			{ heading = L["WN_GK_H_SYNCFIX"], items = { L["WN_GK_SYNCFIX"] } },
 			{ heading = L["WN_GK_H_SYNCLOG"], items = { L["WN_GK_SYNCLOG"] }, picture = RN.SYNC_PICTURE },
+		} },
+	}
+end
 
+--- Each addon's notes, in the order the window shows them.
+function RN.Entries()
+	return {
+		{ key = "GuildKeeper", name = "GuildKeeper", version = "0.13.0", history = RN.History(), sections = {
+			{ heading = L["WN_GK_H_PAGES"], items = { L["WN_GK_PAGES"], L["WN_GK_PAGES_OPEN"] } },
 		} },
 		{ key = "recruiting", name = "GuildKeeper Recruiter", version = "0.2.0",
 			shown = RN.On("recruiting"), sections = {

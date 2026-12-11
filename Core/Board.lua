@@ -216,6 +216,10 @@ function Board.Load()
 	return Board.all
 end
 
+-- A CHECK is a condition on a wire that is still inside a part's code (opts.checks = { { "title", "<file>: <text>" } }):
+-- drawn on the wire like a gate, dashed, and Tests/boards.lua checks its text is still at that place. Moving a check
+-- into a gate (Board.gates) turns it into a part of its own.
+
 --- Connects a board's inbound wires into one part: for each wire into `pid` from the net edge, the gates wrapped
 --- around `pins[toPin]`, and `subscribe(kind, fn)` called with the wire's source pin as the message kind (a GKNet1
 --- output pin is named by its letter). Returns the connected functions by kind (the pin tests call them).
@@ -271,7 +275,7 @@ function Board.Table()
 			local gates = {}
 			for i, g in ipairs(w.gates) do gates[i] = { g, Board.gates[g].title } end
 			wires[#wires + 1] = { from = w.from, to = w.to, label = w.label, gates = gates, inbound = w.inbound,
-				note = w.opts.note, call = w.opts.call, rank = w.opts.rank }
+				note = w.opts.note, call = w.opts.call, rank = w.opts.rank, checks = w.opts.checks }
 		end
 		t[#t + 1] = { id = id, title = b.title, parent = b.parent, parts = parts, wires = wires }
 	end

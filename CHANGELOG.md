@@ -7,6 +7,38 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 The version is the CurseForge release tag's, never written by hand. Builds before a release carry a build number
 (3.1.0-build.1 is a candidate for 3.1.0).
 
+## [Unreleased]
+
+### Changed
+
+- **The wiring picture is drawn like the first wiring diagram again, still from the code** (task:guildkeeper-wiring-drawn-in-first-style).
+  `Tests/boards-draw.py` now makes one sheet (`wiring.png`): a title and key, boards A to E as regions, and at the foot
+  the direct calls still in the code (numbered as on the dashed wires) and the notes the table carries. Each board
+  runs from the writer's install through the game's GKNet1 messages to a taker's install. A part that both sends and
+  hears appears in each install with only the pins it uses there. A wire's connector gates are one yellow part
+  inside the taker, and the checks made inside a part are one dashed yellow part. Only the picture changes; nothing
+  a player runs does.
+
+- **Boards D and E in the wiring table: all five boards of the diagram are in the code** (task:guildkeeper-sync-rewire-boards).
+  D, the settings pushes, and E, the screens and diagnostics, have no wire from another player (the pushes arrive as
+  courier records through board A's gates), so nothing a player runs changes. Their wires name the calls that carry
+  them, and their conditions the code still holds inline (the Take box, the winner's rank, the guild master's own
+  settings, pins, the setup-history check, the revert's still-the-pushed-value) are named checks on the wires
+  (`opts.checks`): drawn dashed, each one's text checked at its place by `Tests/boards.lua`, which also fails unless
+  the boards are A to E.
+
+## [0.13.0]
+
+### Added
+
+- **The "What's new" window pages through every version** (task:guildkeeper-whats-new-version-arrows). Notes may
+  carry `history`, the earlier versions' notes (`Core/WhatsNew.lua`: `pages`, `Page`, `Turn`); the window
+  (`UI/WhatsNewFrame.lua`) shows one version a page, titled with its version, with the spellbook's prev and next page
+  arrows and "n of m" in the title bar, greyed at either end, its top edge kept still as pages change height. It opens
+  on the newest; turning pages records nothing. GuildKeeper's 26 uploaded versions before 0.12.5 are
+  `Data/ReleaseNotes.lua` `RN.History` (`WN_V*` keys, all five locales), and the 0.12.5 page is that
+  window as it was, the Push and Take picture with it. `Tests/whatsnew.lua`: paging, ends, every uploaded version.
+
 ## [0.12.5]
 
 ### Changed

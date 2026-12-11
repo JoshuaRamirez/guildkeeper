@@ -1630,6 +1630,9 @@ GK.RegisterLocale("enUS", false, {
 	["WN_GK_SYNCLOG"] = "The **Sync log** now records **from your first login**, no command needed. If the sync goes wrong, open **/gk sync log** and press **Copy**. It **pauses in combat and PvP**; **/gk sync log off** turns it off.",
 	["WN_GK_H_BANDS"] = "Level bands ready, and yours to keep",
 	["WN_GK_BANDS"] = "A new install searches **one band per level** with nothing to set up. Your **level bands are your own**: a push no longer changes them.",
+	["WN_GK_H_PAGES"] = "Every version's notes, one page each",
+	["WN_GK_PAGES"] = "The **arrows** beside the title step **back through every version** of GuildKeeper, to the very first, and **forward** again.",
+	["WN_GK_PAGES_OPEN"] = "The window still opens on the **newest version**; **/gk new** brings it back any time, and **Got it** puts it away.",
 	["WN_GK_H_BOARDS"] = "One set of checks for every sync message",
 	["WN_GK_BOARDS"] = "Every message from another GuildKeeper, **claims and kick exceptions included**, now passes **the same four checks**: your guild, your version, the sender's rank, then it **waits out combat**. One that fails is **refused at once**.",
 	["WN_GK_H_SYNCFIX"] = "A steadier guild sync",
@@ -1647,4 +1650,120 @@ GK.RegisterLocale("enUS", false, {
 	["WN_PRO_H"] = "Promoting and demoting",
 	["WN_PRO_PAGES"] = "The **Promote** and **Demote Members** pages: **one press per person**, from the rules and the standings.",
 	["WN_PRO_FILTER"] = "**Filter** either page by **rank** or **join date**.",
+
+	-- What's new, GuildKeeper's earlier versions (2026-12-10): the pages the window's arrows step back through,
+	-- oldest first, from each release's notes, in every locale.
+	["WN_V0_1_0_H"] = "GuildKeeper's first release",
+	["WN_V0_1_0_1"] = "The shared base every guild addon needs: the **guild roster**, **setup strings** from the guild master, the **watch list**, and one **settings window** with a **minimap button**.",
+
+	["WN_V0_2_0_H"] = "Guild sync, and no recruiting people who were removed",
+	["WN_V0_2_0_1"] = "**Guild sync** quietly shares the guild's data and settings between guildmates online. The **Sync** page (**/gk sync**) shows what is shared and lets you turn each part off.",
+	["WN_V0_2_0_2"] = "People **removed from the guild** are never recruited again, and people who **left** are left alone for **90 days**. The **Removed & Left** page lists them, with **Unblock** on each.",
+	["WN_V0_2_0_3"] = "The **recruiting queue** survives a **/reload** and logging out.",
+
+	["WN_V0_2_1_H"] = "A safer guild sync and many small fixes",
+	["WN_V0_2_1_1"] = "A pushed setup no longer **empties a guildmate's kick and promote lists** or **kick exceptions**, and a setup you **pinned** stays pinned.",
+	["WN_V0_2_1_2"] = "**Two officers** no longer both greet the same new member, and the **Promote** page shows **Due** for the right people.",
+	["WN_V0_2_1_3"] = "Unticking the **Minimap button**, the **Recruiting bar** or the **Roster bar** now hides it at once, no /reload.",
+
+	["WN_V0_2_2_H"] = "Recruiters no longer whisper the same person twice",
+	["WN_V0_2_2_1"] = "Recruiters now **tell each other who they whisper**, so only **one recruiter** gets each person and the others leave them alone for **30 days**.",
+	["WN_V0_2_2_2"] = "Logging in later, you learn the evening's whispers **through the guild sync**, so you don't pitch the same people again.",
+	["WN_V0_2_2_3"] = "A **watch-listed** person gave a warning for every place they turned up; now it is **one red warning and one sound**.",
+
+	["WN_V0_2_3_H"] = "Move where the recruiting search is",
+	["WN_V0_2_3_1"] = "Changing your **level bands** now starts the search **from the lowest band**, instead of carrying on from the middle of the new list.",
+	["WN_V0_2_3_2"] = "A **gold arrow** marks the band the search is on, and **Search from here** starts the next search at the band you pick.",
+	["WN_V0_2_3_3"] = "The recruiting bar has **< and > buttons** to move the search one band, and **/gk from <level>** and **/gk restart** do it from chat.",
+
+	["WN_V0_2_4_H"] = "Kick exceptions by rule, for the whole guild",
+	["WN_V0_2_4_1"] = "**Exception rules** spare everyone who meets their conditions, such as **class, level, rank, notes or zone**, from ever being proposed for removal.",
+	["WN_V0_2_4_2"] = "Set them on **Roster > Exceptions > Rules**, which shows **how many members a rule spares** before you save.",
+	["WN_V0_2_4_3"] = "The rules reach **every guildmate's GuildKeeper**, and the **Remove** page says which rule spared someone.",
+
+	["WN_V0_2_5_H"] = "The bars stay still in combat",
+	["WN_V0_2_5_1"] = "The **Roster bar** no longer jumped and changed size going into or out of combat; it stays **the same size, place and text**.",
+	["WN_V0_2_5_2"] = "The **recruiting bar** no longer shrank in combat; it keeps its **label and buttons**, and a whisper mid-fight shows **when combat ends**.",
+
+	["WN_V0_3_0_H"] = "Guild chat recorded, with nothing else to install",
+	["WN_V0_3_0_1"] = "**Guild chat** is now recorded on every character, with **officer chat** when your rank can read it. Search it on the **Chat** page.",
+	["WN_V0_3_0_2"] = "You choose **how many days** and **how many lines** are kept, and **Clear now** empties it.",
+	["WN_V0_3_0_3"] = "Your **old chat history** from Blades of Law Chat or ChatRecorder is **copied over once** the first time you log in.",
+
+	["WN_V0_4_0_H"] = "Choose how long saved data is kept",
+	["WN_V0_4_0_1"] = "A **Data** page shows what GuildKeeper keeps and **how big each part is**.",
+	["WN_V0_4_0_2"] = "You choose **how long things are kept**, and old entries are trimmed a little at a time. **Nothing recruiting needs** is ever trimmed.",
+	["WN_V0_4_0_3"] = "Your **guild lead can recommend limits** through the sync; you can always set your own **lower**.",
+
+	["WN_V0_5_0_H"] = "The guild master's settings reach officers by themselves",
+	["WN_V0_5_0_1"] = "On the guild master's copy, every **Push** box on the **Sync** page **starts ticked**, so their settings go to lower ranks without setting anything up.",
+	["WN_V0_5_0_2"] = "Under each setting you push, the **Sync** page says **when it was sent and who took it**.",
+
+	["WN_V0_5_1_H"] = "Roster Rules uses the whole window",
+	["WN_V0_5_1_1"] = "The **Roster Rules** list was six rows tall; it now **fills the window**, with a scroll bar only when needed.",
+	["WN_V0_5_1_2"] = "Long **rule conditions** no longer ended in \"...\"; they **wrap onto a second line** so the whole condition shows.",
+
+	["WN_V0_5_2_H"] = "No more \"script ran too long\" from the sync",
+	["WN_V0_5_2_1"] = "The sync no longer stopped with **\"script ran too long\"**: its work is now done **a little at a time**.",
+	["WN_V0_5_2_2"] = "**Guild sync waits** in combat, battlegrounds and arenas, and **carries on by itself** afterwards.",
+
+	["WN_V0_6_0_H"] = "A \"what's new\" window after each update",
+	["WN_V0_6_0_1"] = "The first time you log in after an update, a **\"what's new\" window** says what changed. **Got it** puts it away, and it **never opens in combat**.",
+	["WN_V0_6_0_2"] = "Type **/gk new** to see the notes again any time.",
+	["WN_V0_6_0_3"] = "With **MelloUI**'s Gilded Slate look, the window **takes its panel and gold**.",
+
+	["WN_V0_7_0_H"] = "Asking not to be kicked adds the exception for you",
+	["WN_V0_7_0_1"] = "A **whisper asking not to be kicked**, such as \"on vacation, back Dec 20\", now adds a **kick exception** by itself until a week after the day given.",
+	["WN_V0_7_0_2"] = "**/gk exceptions** and the **Exceptions** tab show **the day each exception ends**, with the reason.",
+	["WN_V0_7_0_3"] = "A **kick macro** loaded earlier no longer kept the name of someone who **became an exception** since.",
+
+	["WN_V0_8_0_H"] = "Recruiters online share the search",
+	["WN_V0_8_0_1"] = "Recruiters pressing /who at the same time now **split the search** between them, by class and level band, with **nothing to set up**.",
+	["WN_V0_8_0_2"] = "Logging in mid-evening, you see **who the others are about to whisper**.",
+	["WN_V0_8_0_3"] = "**Guild Finder applicants** and **hand-added names** are only contacted **by one of you**.",
+
+	["WN_V0_8_1_H"] = "A sync log you can read in the game",
+	["WN_V0_8_1_1"] = "The **Sync log** page shows every message the guild sync **sent, heard, dropped or held**, and why, in plain words. **Copy** selects it for your guild master.",
+	["WN_V0_8_1_2"] = "The top of the log lists **which guildmates you can hear** and their version, and says **\"update to sync\"** when you need the same one.",
+
+	["WN_V0_8_2_H"] = "Roster rules take effect at once",
+	["WN_V0_8_2_1"] = "A new or changed **roster rule** needed a /reload before it counted; now it shows on the **Remove, Promote and Demote** tabs **straight away**.",
+	["WN_V0_8_2_2"] = "The **rank list** was drawn over the **rule editor**; it now keeps to its own box and scrolls.",
+
+	["WN_V0_9_0_H"] = "Officers take turns greeting new members",
+	["WN_V0_9_0_1"] = "Each new member is now greeted **once, by one officer**, and officers **take turns** in name order.",
+	["WN_V0_9_0_2"] = "If the officer whose turn it is can't greet, **the next one does**, usually within half a minute.",
+	["WN_V0_9_0_3"] = "A new member could be **whispered twice or not at all**; both no longer happen.",
+
+	["WN_V0_9_1_H"] = "Bars start at the left; rules say where they came from",
+	["WN_V0_9_1_1"] = "The **recruiting and Roster bars** started in the middle of the screen on a new install; they now start **at the left edge**.",
+	["WN_V0_9_1_2"] = "The **Roster Rules** page says **where your rules came from**, and a promote rule's preview says **why it holds** someone.",
+	["WN_V0_9_1_3"] = "On **Automatic**, the **Roster bar** no longer stayed up with nothing to do; it shows **only when someone is ready**.",
+
+	["WN_V0_10_0_H"] = "Every member's number in the guild",
+	["WN_V0_10_0_1"] = "The roster tabs start with a **# column**: each member's **place in join order**, #1 being the longest in the guild. **Hover** a row for the join date.",
+	["WN_V0_10_0_2"] = "The **Exceptions** tab now **sorts by any column**.",
+
+	["WN_V0_10_3_H"] = "Officers' promote rules match the guild master's",
+	["WN_V0_10_3_1"] = "An officer's **promote rule** held everyone while the guild master's promoted. Officers now take the guild master's **join dates**, so **the same members** are proposed.",
+
+	["WN_V0_11_0_H"] = "The sync log is on from the start",
+	["WN_V0_11_0_1"] = "The **Sync log** now records **from your first login**, no command needed. It keeps **the latest 300 lines**, and **/gk sync log off** turns it off.",
+	["WN_V0_11_0_2"] = "Only the **guild master's push** sets the **trusted ranks** now: an officer's push could widen them for everyone below.",
+
+	["WN_V0_12_0_H"] = "One plain number for every member",
+	["WN_V0_12_0_1"] = "Every member now has **one plain number** in join order, with no more **\"~\"** on the # column.",
+	["WN_V0_12_0_2"] = "People who joined **in the same hour** are ordered by **your welcome** or **their first guild message**.",
+	["WN_V0_12_0_3"] = "**Hover** a number to see **how it was set**.",
+
+	["WN_V0_12_2_H"] = "Level bands ready, and yours to keep",
+	["WN_V0_12_2_1"] = "A new install searches **one band per level** with nothing to set up, and a push no longer changes **your own level bands**.",
+	["WN_V0_12_2_2"] = "**Every greeter announces the same number** for a newcomer, and **withdrawing a push** gives everyone their own settings back.",
+	["WN_V0_12_2_3"] = "The **kick exception sync** no longer ran in combat, and greeters' messages are now **checked by rank and guild**.",
+
+	["WN_V0_12_3_H"] = "One set of checks for every sync message",
+	["WN_V0_12_3_1"] = "Every guild sync message now passes **the same four checks**: your guild, your version, the sender's rank, then it **waits out combat**. One for another guild is **dropped at once**.",
+
+	["WN_V0_12_4_H"] = "Kick exceptions get the same four checks",
+	["WN_V0_12_4_1"] = "**Kick exceptions and removals** from other GuildKeepers now pass **the same four checks**; one from below the **trusted ranks** is **refused at once**.",
 })

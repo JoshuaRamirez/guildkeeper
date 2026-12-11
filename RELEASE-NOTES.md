@@ -1,5 +1,5 @@
-## 0.12.5: recruiters' and greeters' claims pass the same four checks
+## 0.13.0: the "What's new" window pages through every version
 
-### Changes
+### New features
 
-- **Recruiters' and greeters' claims now pass the same four checks as the rest of the guild sync.** Each one is checked, in this order, for your guild, your version and the sender's rank, and then it waits until combat, a battleground or an arena is over. Before, these claims were taken in the middle of combat. A greeter's claim is still judged by its rank and by how recently the newcomer joined. Claims from a guildmate on an older GuildKeeper, which carry no guild or version, are still taken for this version, and each is written in the Sync log.
+- **Read the notes of every GuildKeeper version, one page at a time.** The "What's new" window now has back and forward arrows beside its title, the game's own page arrows, with "28 of 28" between them. It still opens on the newest version; the back arrow steps through every version uploaded here, down to the first, and the forward arrow comes back. The title names the version on the page. The Push and Take picture stays on the 0.12.5 page with the sync notes it belongs to. Type **/gk new** to open the window any time; Got it or the X puts it away, and turning pages changes nothing else.

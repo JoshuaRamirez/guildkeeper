@@ -1612,6 +1612,9 @@ GK.RegisterLocale("frFR", true, {
 	["WN_GK_SYNCLOG"] = "Le **Journal de synchro** enregistre **dès la première connexion**, sans commande. Si la synchro coince, ouvrez **/gk sync log** et appuyez sur **Copier**. Il **se met en pause en combat et JcJ** ; **/gk sync log off** le coupe.",
 	["WN_GK_H_BANDS"] = "Tranches de niveaux prêtes, et à vous",
 	["WN_GK_BANDS"] = "Une nouvelle installation cherche **une tranche par niveau**, sans réglage. Vos **tranches de niveaux sont à vous** : un envoi ne les change plus.",
+	["WN_GK_H_PAGES"] = "Les notes de chaque version, une page chacune",
+	["WN_GK_PAGES"] = "Les **flèches** à côté du titre remontent **chaque version** de GuildKeeper jusqu'à la toute première, puis **avancent** à nouveau.",
+	["WN_GK_PAGES_OPEN"] = "La fenêtre s'ouvre toujours sur la **version la plus récente** ; **/gk new** la rouvre à tout moment, et **Compris** la ferme.",
 	["WN_GK_H_BOARDS"] = "Les mêmes contrôles pour chaque message de synchro",
 	["WN_GK_BOARDS"] = "Chaque message d'un autre GuildKeeper, **réservations et exceptions comprises**, passe maintenant **les quatre mêmes contrôles** : guilde, version, rang de l'expéditeur, puis il **attend la fin du combat**. Un échec est **refusé tout de suite**.",
 	["WN_GK_H_SYNCFIX"] = "Une synchronisation de guilde plus sûre",
@@ -1629,4 +1632,119 @@ GK.RegisterLocale("frFR", true, {
 	["WN_PRO_H"] = "Promouvoir et rétrograder",
 	["WN_PRO_PAGES"] = "Les pages **Promouvoir** et **Rétrograder** : **un clic par personne**, depuis les règles et le classement.",
 	["WN_PRO_FILTER"] = "**Filtrez** chaque page par **rang** ou **date d'arrivée**.",
+
+	-- What's new, GuildKeeper's earlier versions (2026-12-10): the pages the window's arrows step back through.
+	["WN_V0_1_0_H"] = "Première version de GuildKeeper",
+	["WN_V0_1_0_1"] = "La base commune dont chaque addon de guilde a besoin : la **liste de guilde**, les **chaînes de réglage** du maître de guilde, la **liste de surveillance**, et une seule **fenêtre de réglages** avec un **bouton de minicarte**.",
+
+	["WN_V0_2_0_H"] = "Synchro de guilde, et plus de recrutement des personnes renvoyées",
+	["WN_V0_2_0_1"] = "La **synchro de guilde** partage discrètement les données et réglages de la guilde entre les membres en ligne. La page **Synchro** (**/gk sync**) montre ce qui est partagé et permet de désactiver chaque partie.",
+	["WN_V0_2_0_2"] = "Les personnes **renvoyées de la guilde** ne sont plus jamais recrutées, et celles qui sont **parties** sont laissées tranquilles **90 jours**. La page **Renvoyés et partis** les liste, avec **Débloquer** sur chacune.",
+	["WN_V0_2_0_3"] = "La **file de recrutement** survit à un **/reload** et à la déconnexion.",
+
+	["WN_V0_2_1_H"] = "Une synchro de guilde plus sûre et de nombreuses petites corrections",
+	["WN_V0_2_1_1"] = "Un réglage envoyé ne **vide plus les listes de renvoi et de promotion** d'un membre ni ses **exceptions de renvoi**, et un réglage que vous avez **épinglé** reste épinglé.",
+	["WN_V0_2_1_2"] = "**Deux officiers** n'accueillent plus le même nouveau membre, et la page **Promouvoir** affiche **À faire** pour les bonnes personnes.",
+	["WN_V0_2_1_3"] = "Décocher le **Bouton de minicarte**, la **Barre de recrutement** ou la **Barre de liste** la masque maintenant aussitôt, sans /reload.",
+
+	["WN_V0_2_2_H"] = "Les recruteurs ne chuchotent plus deux fois à la même personne",
+	["WN_V0_2_2_1"] = "Les recruteurs **se disent maintenant à qui ils chuchotent** : **un seul recruteur** contacte chaque personne et les autres la laissent tranquille **30 jours**.",
+	["WN_V0_2_2_2"] = "En vous connectant plus tard, vous apprenez les chuchotements de la soirée **par la synchro de guilde**, pour ne pas solliciter à nouveau les mêmes personnes.",
+	["WN_V0_2_2_3"] = "Une personne **sur la liste de surveillance** déclenchait un avertissement pour chaque endroit où elle apparaissait ; c'est maintenant **un seul avertissement rouge et un seul son**.",
+
+	["WN_V0_2_3_H"] = "Déplacez la recherche de recrutement",
+	["WN_V0_2_3_1"] = "Changer vos **tranches de niveaux** relance maintenant la recherche **depuis la tranche la plus basse**, au lieu de reprendre au milieu de la nouvelle liste.",
+	["WN_V0_2_3_2"] = "Une **flèche dorée** marque la tranche en cours de recherche, et **Chercher à partir d'ici** lance la prochaine recherche sur la tranche choisie.",
+	["WN_V0_2_3_3"] = "La barre de recrutement a des **boutons < et >** pour avancer ou reculer d'une tranche, et **/gk from <level>** et **/gk restart** le font depuis la discussion.",
+
+	["WN_V0_2_4_H"] = "Exceptions de renvoi par règle, pour toute la guilde",
+	["WN_V0_2_4_1"] = "Les **règles d'exception** épargnent tous ceux qui remplissent leurs conditions, comme **classe, niveau, rang, notes ou zone**, de toute proposition de renvoi.",
+	["WN_V0_2_4_2"] = "Réglez-les dans **Liste > Exceptions > Règles**, qui indique **combien de membres une règle épargne** avant d'enregistrer.",
+	["WN_V0_2_4_3"] = "Les règles atteignent **le GuildKeeper de chaque membre**, et la page **Renvoyer** dit quelle règle a épargné quelqu'un.",
+
+	["WN_V0_2_5_H"] = "Les barres restent immobiles en combat",
+	["WN_V0_2_5_1"] = "La **Barre de liste** ne saute plus et ne change plus de taille en entrant ou en sortant de combat ; elle garde **la même taille, la même place et le même texte**.",
+	["WN_V0_2_5_2"] = "La **barre de recrutement** ne rétrécit plus en combat ; elle garde **son libellé et ses boutons**, et un chuchotement reçu en plein combat s'affiche **à la fin du combat**.",
+
+	["WN_V0_3_0_H"] = "Discussion de guilde enregistrée, sans rien d'autre à installer",
+	["WN_V0_3_0_1"] = "La **discussion de guilde** est maintenant enregistrée sur chaque personnage, avec la **discussion officier** quand votre rang peut la lire. Cherchez-y depuis la page **Discussion**.",
+	["WN_V0_3_0_2"] = "Vous choisissez **combien de jours** et **combien de lignes** sont conservés, et **Vider maintenant** l'efface.",
+	["WN_V0_3_0_3"] = "Votre **ancien historique de discussion** de Blades of Law Chat ou ChatRecorder est **copié une seule fois** à votre première connexion.",
+
+	["WN_V0_4_0_H"] = "Choisissez combien de temps les données sont gardées",
+	["WN_V0_4_0_1"] = "Une page **Données** montre ce que GuildKeeper conserve et **la taille de chaque partie**.",
+	["WN_V0_4_0_2"] = "Vous choisissez **combien de temps les choses sont gardées**, et les anciennes entrées sont élaguées petit à petit. **Rien dont le recrutement a besoin** n'est jamais élagué.",
+	["WN_V0_4_0_3"] = "Votre **chef de guilde peut recommander des limites** par la synchro ; vous pouvez toujours fixer les vôtres **plus bas**.",
+
+	["WN_V0_5_0_H"] = "Les réglages du maître de guilde parviennent seuls aux officiers",
+	["WN_V0_5_0_1"] = "Chez le maître de guilde, chaque case **Envoyer** de la page **Synchro** **est cochée d'office**, pour que ses réglages aillent aux rangs inférieurs sans rien configurer.",
+	["WN_V0_5_0_2"] = "Sous chaque réglage que vous envoyez, la page **Synchro** indique **quand il a été envoyé et qui l'a reçu**.",
+
+	["WN_V0_5_1_H"] = "Les Règles de liste utilisent toute la fenêtre",
+	["WN_V0_5_1_1"] = "La liste des **Règles de liste** faisait six lignes de haut ; elle **remplit maintenant la fenêtre**, avec une barre de défilement seulement si besoin.",
+	["WN_V0_5_1_2"] = "Les longues **conditions de règle** ne se terminent plus par \"...\" ; elles **passent à la ligne** pour que toute la condition s'affiche.",
+
+	["WN_V0_5_2_H"] = "Plus de \"script trop long\" à cause de la synchro",
+	["WN_V0_5_2_1"] = "La synchro ne s'arrête plus avec **\"script trop long\"** : son travail se fait maintenant **petit à petit**.",
+	["WN_V0_5_2_2"] = "La **synchro de guilde attend** en combat, en champ de bataille et en arène, et **reprend d'elle-même** ensuite.",
+
+	["WN_V0_6_0_H"] = "Une fenêtre \"Quoi de neuf\" après chaque mise à jour",
+	["WN_V0_6_0_1"] = "À votre première connexion après une mise à jour, une **fenêtre \"Quoi de neuf\"** dit ce qui a changé. **Compris** la ferme, et elle **ne s'ouvre jamais en combat**.",
+	["WN_V0_6_0_2"] = "Tapez **/gk new** pour revoir les notes à tout moment.",
+	["WN_V0_6_0_3"] = "Avec l'apparence Gilded Slate de **MelloUI**, la fenêtre **prend son panneau et sa dorure**.",
+
+	["WN_V0_7_0_H"] = "Demander à ne pas être renvoyé ajoute l'exception pour vous",
+	["WN_V0_7_0_1"] = "Un **chuchotement demandant à ne pas être renvoyé**, comme \"en vacances, retour le 20 déc.\", ajoute maintenant de lui-même une **exception de renvoi** jusqu'à une semaine après la date donnée.",
+	["WN_V0_7_0_2"] = "**/gk exceptions** et l'onglet **Exceptions** montrent **le jour où chaque exception prend fin**, avec la raison.",
+	["WN_V0_7_0_3"] = "Une **macro de renvoi** chargée plus tôt ne garde plus le nom de quelqu'un **devenu une exception** depuis.",
+
+	["WN_V0_8_0_H"] = "Les recruteurs en ligne se partagent la recherche",
+	["WN_V0_8_0_1"] = "Les recruteurs qui lancent /who en même temps **se partagent maintenant la recherche**, par classe et tranche de niveaux, **sans rien régler**.",
+	["WN_V0_8_0_2"] = "En vous connectant en cours de soirée, vous voyez **à qui les autres s'apprêtent à chuchoter**.",
+	["WN_V0_8_0_3"] = "Les **candidats de l'outil de recherche de guilde** et les **noms ajoutés à la main** ne sont contactés **que par l'un d'entre vous**.",
+
+	["WN_V0_8_1_H"] = "Un journal de synchro lisible en jeu",
+	["WN_V0_8_1_1"] = "La page **Journal de synchro** montre chaque message que la synchro de guilde a **envoyé, reçu, écarté ou retenu**, et pourquoi, en clair. **Copier** le sélectionne pour votre maître de guilde.",
+	["WN_V0_8_1_2"] = "Le haut du journal liste **les membres que vous entendez** et leur version, et indique **\"mettre à jour pour synchroniser\"** quand il vous faut la même.",
+
+	["WN_V0_8_2_H"] = "Les règles de liste s'appliquent aussitôt",
+	["WN_V0_8_2_1"] = "Une **règle de liste** nouvelle ou modifiée demandait un /reload pour compter ; elle apparaît maintenant **tout de suite** dans les onglets **Renvoyer, Promouvoir et Rétrograder**.",
+	["WN_V0_8_2_2"] = "La **liste des rangs** se dessinait par-dessus l'**éditeur de règles** ; elle reste maintenant dans son propre cadre et défile.",
+
+	["WN_V0_9_0_H"] = "Les officiers accueillent les nouveaux membres à tour de rôle",
+	["WN_V0_9_0_1"] = "Chaque nouveau membre est maintenant accueilli **une seule fois, par un seul officier**, et les officiers **se relaient** par ordre alphabétique.",
+	["WN_V0_9_0_2"] = "Si l'officier dont c'est le tour ne peut pas accueillir, **le suivant s'en charge**, en général en moins d'une demi-minute.",
+	["WN_V0_9_0_3"] = "Un nouveau membre pouvait recevoir **deux chuchotements ou aucun** ; ni l'un ni l'autre n'arrive plus.",
+
+	["WN_V0_9_1_H"] = "Les barres partent de la gauche ; les règles disent d'où elles viennent",
+	["WN_V0_9_1_1"] = "La **barre de recrutement et la Barre de liste** démarraient au milieu de l'écran sur une nouvelle installation ; elles démarrent maintenant **contre le bord gauche**.",
+	["WN_V0_9_1_2"] = "La page **Règles de liste** indique **d'où viennent vos règles**, et l'aperçu d'une règle de promotion dit **pourquoi elle retient** quelqu'un.",
+	["WN_V0_9_1_3"] = "En mode **Automatique**, la **Barre de liste** ne reste plus affichée sans rien à faire ; elle n'apparaît **que lorsque quelqu'un est prêt**.",
+
+	["WN_V0_10_0_H"] = "Le numéro de chaque membre dans la guilde",
+	["WN_V0_10_0_1"] = "Les onglets de la liste commencent par une **colonne #** : la **place de chaque membre par ordre d'arrivée**, le n° 1 étant le plus ancien de la guilde. **Survolez** une ligne pour voir la date d'arrivée.",
+	["WN_V0_10_0_2"] = "L'onglet **Exceptions** se **trie maintenant par n'importe quelle colonne**.",
+
+	["WN_V0_10_3_H"] = "Les règles de promotion des officiers suivent celles du maître de guilde",
+	["WN_V0_10_3_1"] = "La **règle de promotion** d'un officier retenait tout le monde alors que celle du maître de guilde promouvait. Les officiers reprennent maintenant les **dates d'arrivée** du maître de guilde, et **les mêmes membres** sont proposés.",
+
+	["WN_V0_11_0_H"] = "Le journal de synchro tourne dès le départ",
+	["WN_V0_11_0_1"] = "Le **Journal de synchro** enregistre maintenant **dès la première connexion**, sans commande. Il garde **les 300 dernières lignes**, et **/gk sync log off** le coupe.",
+	["WN_V0_11_0_2"] = "Seul l'**envoi du maître de guilde** fixe désormais les **rangs de confiance** : l'envoi d'un officier pouvait les élargir pour tous les rangs inférieurs.",
+
+	["WN_V0_12_0_H"] = "Un numéro simple pour chaque membre",
+	["WN_V0_12_0_1"] = "Chaque membre a maintenant **un numéro simple** par ordre d'arrivée, sans plus de **\"~\"** dans la colonne #.",
+	["WN_V0_12_0_2"] = "Les personnes arrivées **dans la même heure** sont classées selon **votre message d'accueil** ou **leur premier message de guilde**.",
+	["WN_V0_12_0_3"] = "**Survolez** un numéro pour voir **comment il a été fixé**.",
+
+	["WN_V0_12_2_H"] = "Tranches de niveaux prêtes, et à vous",
+	["WN_V0_12_2_1"] = "Une nouvelle installation cherche **une tranche par niveau** sans réglage, et un envoi ne change plus **vos propres tranches de niveaux**.",
+	["WN_V0_12_2_2"] = "**Chaque accueillant annonce le même numéro** pour un nouveau, et **retirer un envoi** rend à chacun ses propres réglages.",
+	["WN_V0_12_2_3"] = "La **synchro des exceptions de renvoi** ne tourne plus en combat, et les messages des accueillants sont maintenant **vérifiés par rang et guilde**.",
+
+	["WN_V0_12_3_H"] = "Les mêmes contrôles pour chaque message de synchro",
+	["WN_V0_12_3_1"] = "Chaque message de synchro de guilde passe maintenant **les quatre mêmes contrôles** : votre guilde, votre version, le rang de l'expéditeur, puis il **attend la fin du combat**. Un message d'une autre guilde est **écarté tout de suite**.",
+
+	["WN_V0_12_4_H"] = "Les exceptions de renvoi passent les mêmes quatre contrôles",
+	["WN_V0_12_4_1"] = "Les **exceptions et retraits d'exceptions** venus d'autres GuildKeeper passent maintenant **les quatre mêmes contrôles** ; ceux venant d'en dessous des **rangs de confiance** sont **refusés tout de suite**.",
 })

@@ -1612,6 +1612,9 @@ GK.RegisterLocale("esES", true, {
 	["WN_GK_SYNCLOG"] = "El **Registro de sincronización** graba **desde tu primer inicio de sesión**, sin comandos. Si falla, abre **/gk sync log** y pulsa **Copiar**. Se **pausa en combate y JcJ**; **/gk sync log off** lo apaga.",
 	["WN_GK_H_BANDS"] = "Franjas de nivel listas, y tuyas",
 	["WN_GK_BANDS"] = "Una instalación nueva busca **una franja por nivel** sin configurar nada. Tus **franjas de nivel son tuyas**: un envío ya no las cambia.",
+	["WN_GK_H_PAGES"] = "Las notas de cada versión, una página cada una",
+	["WN_GK_PAGES"] = "Las **flechas** junto al título recorren **hacia atrás cada versión** de GuildKeeper hasta la primera, y **hacia delante** otra vez.",
+	["WN_GK_PAGES_OPEN"] = "La ventana sigue abriéndose en la **versión más reciente**; **/gk new** la vuelve a abrir cuando quieras, y **Entendido** la cierra.",
 	["WN_GK_H_BOARDS"] = "Las mismas comprobaciones para cada mensaje de sincronización",
 	["WN_GK_BOARDS"] = "Cada mensaje de otro GuildKeeper, **avisos y excepciones incluidos**, pasa ahora **las mismas cuatro comprobaciones**: hermandad, versión, rango de quien lo envía, y luego **espera a que acabe el combate**. Si falla, se **rechaza al momento**.",
 	["WN_GK_H_SYNCFIX"] = "Una sincronización de hermandad más fiable",
@@ -1629,4 +1632,119 @@ GK.RegisterLocale("esES", true, {
 	["WN_PRO_H"] = "Ascender y degradar",
 	["WN_PRO_PAGES"] = "Las páginas **Ascender** y **Degradar miembros**: **un clic por persona**, desde las reglas y la clasificación.",
 	["WN_PRO_FILTER"] = "**Filtra** cada página por **rango** o **fecha de ingreso**.",
+
+	-- What's new, GuildKeeper's earlier versions (2026-12-10): the pages the window's arrows step back through.
+	["WN_V0_1_0_H"] = "Primera versión de GuildKeeper",
+	["WN_V0_1_0_1"] = "La base común que necesita todo accesorio de hermandad: la **lista de miembros**, las **cadenas de configuración** del maestro de hermandad, la **lista de vigilancia** y una **ventana de ajustes** con un **botón en el minimapa**.",
+
+	["WN_V0_2_0_H"] = "Sincronización de hermandad, y nada de reclutar a quien fue expulsado",
+	["WN_V0_2_0_1"] = "La **sincronización de hermandad** comparte en silencio los datos y ajustes de la hermandad entre los miembros conectados. La página **Sincronización** (**/gk sync**) muestra qué se comparte y deja desactivar cada parte.",
+	["WN_V0_2_0_2"] = "Quien fue **expulsado de la hermandad** nunca se vuelve a reclutar, y a quien se **marchó** se le deja en paz **90 días**. La página **Expulsados y marchados** los muestra, con **Desbloquear** en cada uno.",
+	["WN_V0_2_0_3"] = "La **cola de reclutamiento** sobrevive a un **/reload** y al cierre de sesión.",
+
+	["WN_V0_2_1_H"] = "Una sincronización de hermandad más segura y muchos arreglos pequeños",
+	["WN_V0_2_1_1"] = "Una configuración enviada ya no **vacía las listas de expulsión y ascenso de otro miembro** ni sus **excepciones de expulsión**, y una configuración que **fijaste** sigue fijada.",
+	["WN_V0_2_1_2"] = "**Dos oficiales** ya no saludan los dos al mismo miembro nuevo, y la página **Ascender** muestra **Pendiente** para las personas correctas.",
+	["WN_V0_2_1_3"] = "Desmarcar el **botón del minimapa**, la **barra de reclutamiento** o la **barra de miembros** ahora la oculta al momento, sin /reload.",
+
+	["WN_V0_2_2_H"] = "Los reclutadores ya no susurran dos veces a la misma persona",
+	["WN_V0_2_2_1"] = "Los reclutadores ahora **se dicen a quién susurran**, así que **un solo reclutador** se queda con cada persona y los demás la dejan en paz **30 días**.",
+	["WN_V0_2_2_2"] = "Si te conectas más tarde, te enteras de los susurros de la noche **por la sincronización de hermandad**, y no vuelves a ofrecer a las mismas personas.",
+	["WN_V0_2_2_3"] = "Alguien de la **lista de vigilancia** daba un aviso por cada sitio donde aparecía; ahora es **un aviso rojo y un sonido**.",
+
+	["WN_V0_2_3_H"] = "Elige por dónde va la búsqueda de reclutamiento",
+	["WN_V0_2_3_1"] = "Cambiar tus **franjas de nivel** ahora empieza la búsqueda **por la franja más baja**, en vez de seguir desde la mitad de la lista nueva.",
+	["WN_V0_2_3_2"] = "Una **flecha dorada** marca la franja en la que va la búsqueda, y **Buscar desde aquí** empieza la siguiente búsqueda en la franja que elijas.",
+	["WN_V0_2_3_3"] = "La barra de reclutamiento tiene **botones < y >** para mover la búsqueda una franja, y **/gk from <nivel>** y **/gk restart** lo hacen desde el chat.",
+
+	["WN_V0_2_4_H"] = "Excepciones de expulsión por regla, para toda la hermandad",
+	["WN_V0_2_4_1"] = "Las **reglas de excepción** libran a todo el que cumpla sus condiciones, como **clase, nivel, rango, notas o zona**, de que se le proponga nunca para expulsión.",
+	["WN_V0_2_4_2"] = "Se configuran en **Miembros > Excepciones > Reglas**, que muestra **a cuántos miembros libra una regla** antes de guardar.",
+	["WN_V0_2_4_3"] = "Las reglas llegan al **GuildKeeper de cada miembro**, y la página **Expulsar** dice qué regla libró a alguien.",
+
+	["WN_V0_2_5_H"] = "Las barras se quedan quietas en combate",
+	["WN_V0_2_5_1"] = "La **barra de miembros** ya no salta ni cambia de tamaño al entrar o salir de combate; mantiene **el mismo tamaño, sitio y texto**.",
+	["WN_V0_2_5_2"] = "La **barra de reclutamiento** ya no encoge en combate; mantiene su **texto y botones**, y un susurro en mitad de la pelea se muestra **al acabar el combate**.",
+
+	["WN_V0_3_0_H"] = "El chat de hermandad grabado, sin instalar nada más",
+	["WN_V0_3_0_1"] = "El **chat de hermandad** se graba ahora en cada personaje, con el **chat de oficiales** si tu rango puede leerlo. Búscalo en la página **Chat**.",
+	["WN_V0_3_0_2"] = "Tú eliges **cuántos días** y **cuántas líneas** se guardan, y **Borrar ahora** lo vacía.",
+	["WN_V0_3_0_3"] = "Tu **historial de chat antiguo** de Blades of Law Chat o ChatRecorder se **copia una sola vez** la primera vez que inicias sesión.",
+
+	["WN_V0_4_0_H"] = "Elige cuánto tiempo se guardan los datos",
+	["WN_V0_4_0_1"] = "Una página **Datos** muestra lo que guarda GuildKeeper y **cuánto ocupa cada parte**.",
+	["WN_V0_4_0_2"] = "Tú eliges **cuánto tiempo se guardan las cosas**, y las entradas antiguas se recortan poco a poco. **Nada que necesite el reclutamiento** se recorta nunca.",
+	["WN_V0_4_0_3"] = "Tu **líder de hermandad puede recomendar límites** por la sincronización; siempre puedes poner los tuyos **más bajos**.",
+
+	["WN_V0_5_0_H"] = "Los ajustes del maestro de hermandad llegan solos a los oficiales",
+	["WN_V0_5_0_1"] = "En la copia del maestro de hermandad, cada casilla **Enviar** de la página **Sincronización** **viene marcada**, así que sus ajustes llegan a los rangos inferiores sin configurar nada.",
+	["WN_V0_5_0_2"] = "Bajo cada ajuste que envías, la página **Sincronización** dice **cuándo se envió y quién lo recibió**.",
+
+	["WN_V0_5_1_H"] = "Reglas de miembros usa toda la ventana",
+	["WN_V0_5_1_1"] = "La lista de **Reglas de miembros** tenía seis filas de alto; ahora **llena la ventana**, con barra de desplazamiento solo cuando hace falta.",
+	["WN_V0_5_1_2"] = "Las **condiciones de regla** largas ya no acaban en \"...\"; **pasan a una segunda línea** para que se vea la condición entera.",
+
+	["WN_V0_5_2_H"] = "Se acabó el \"script ran too long\" de la sincronización",
+	["WN_V0_5_2_1"] = "La sincronización ya no se detiene con **\"script ran too long\"**: ahora hace su trabajo **poco a poco**.",
+	["WN_V0_5_2_2"] = "La **sincronización de hermandad espera** en combate, campos de batalla y arenas, y **sigue sola** después.",
+
+	["WN_V0_6_0_H"] = "Una ventana de \"novedades\" tras cada actualización",
+	["WN_V0_6_0_1"] = "La primera vez que inicias sesión tras una actualización, una **ventana de \"novedades\"** cuenta qué cambió. **Entendido** la cierra, y **nunca se abre en combate**.",
+	["WN_V0_6_0_2"] = "Escribe **/gk new** para ver las notas otra vez cuando quieras.",
+	["WN_V0_6_0_3"] = "Con el aspecto Gilded Slate de **MelloUI**, la ventana **toma su panel y su dorado**.",
+
+	["WN_V0_7_0_H"] = "Pedir que no te expulsen añade la excepción por ti",
+	["WN_V0_7_0_1"] = "Un **susurro pidiendo que no te expulsen**, como \"de vacaciones, vuelvo el 20 dic\", ahora añade solo una **excepción de expulsión** hasta una semana después del día indicado.",
+	["WN_V0_7_0_2"] = "**/gk exceptions** y la pestaña **Excepciones** muestran **el día en que acaba cada excepción**, con el motivo.",
+	["WN_V0_7_0_3"] = "Una **macro de expulsión** cargada antes ya no conserva el nombre de alguien que **pasó a ser excepción** después.",
+
+	["WN_V0_8_0_H"] = "Los reclutadores conectados se reparten la búsqueda",
+	["WN_V0_8_0_1"] = "Los reclutadores que usan /who a la vez ahora **se reparten la búsqueda**, por clase y franja de nivel, **sin configurar nada**.",
+	["WN_V0_8_0_2"] = "Si te conectas a media noche, ves **a quién van a susurrar los demás**.",
+	["WN_V0_8_0_3"] = "A los **solicitantes del Buscador de hermandades** y a los **nombres añadidos a mano** solo los contacta **uno de vosotros**.",
+
+	["WN_V0_8_1_H"] = "Un registro de sincronización que puedes leer en el juego",
+	["WN_V0_8_1_1"] = "La página **Registro de sincronización** muestra cada mensaje que la sincronización **envió, oyó, descartó o retuvo**, y por qué, en palabras claras. **Copiar** lo selecciona para tu maestro de hermandad.",
+	["WN_V0_8_1_2"] = "Arriba, el registro muestra **a qué miembros puedes oír** y su versión, y dice **\"actualiza para sincronizar\"** cuando necesitas la misma.",
+
+	["WN_V0_8_2_H"] = "Las reglas de miembros se aplican al momento",
+	["WN_V0_8_2_1"] = "Una **regla de miembros** nueva o cambiada necesitaba un /reload para contar; ahora aparece en las pestañas **Expulsar, Ascender y Degradar** **al momento**.",
+	["WN_V0_8_2_2"] = "La **lista de rangos** se dibujaba encima del **editor de reglas**; ahora se queda en su propio recuadro y se desplaza.",
+
+	["WN_V0_9_0_H"] = "Los oficiales se turnan para saludar a los nuevos",
+	["WN_V0_9_0_1"] = "Cada miembro nuevo recibe ahora **un solo saludo, de un solo oficial**, y los oficiales **se turnan** por orden de nombre.",
+	["WN_V0_9_0_2"] = "Si el oficial al que le toca no puede saludar, **lo hace el siguiente**, normalmente en medio minuto.",
+	["WN_V0_9_0_3"] = "A un miembro nuevo se le podía **susurrar dos veces o ninguna**; ya no pasa ni lo uno ni lo otro.",
+
+	["WN_V0_9_1_H"] = "Las barras empiezan a la izquierda; las reglas dicen de dónde vienen",
+	["WN_V0_9_1_1"] = "Las **barras de reclutamiento y de miembros** empezaban en el centro de la pantalla en una instalación nueva; ahora empiezan **en el borde izquierdo**.",
+	["WN_V0_9_1_2"] = "La página **Reglas de miembros** dice **de dónde vienen tus reglas**, y la vista previa de una regla de ascenso dice **por qué retiene** a alguien.",
+	["WN_V0_9_1_3"] = "En **Automático**, la **barra de miembros** ya no se queda a la vista sin nada que hacer; aparece **solo cuando alguien está listo**.",
+
+	["WN_V0_10_0_H"] = "El número de cada miembro en la hermandad",
+	["WN_V0_10_0_1"] = "Las pestañas de miembros empiezan con una **columna #**: el **puesto de cada miembro por orden de ingreso**, siendo el #1 el más antiguo. **Pasa el ratón** por una fila para ver la fecha de ingreso.",
+	["WN_V0_10_0_2"] = "La pestaña **Excepciones** ahora **se ordena por cualquier columna**.",
+
+	["WN_V0_10_3_H"] = "Las reglas de ascenso de los oficiales coinciden con las del maestro",
+	["WN_V0_10_3_1"] = "La **regla de ascenso** de un oficial retenía a todos mientras la del maestro de hermandad ascendía. Los oficiales toman ahora las **fechas de ingreso** del maestro, así que se proponen **los mismos miembros**.",
+
+	["WN_V0_11_0_H"] = "El registro de sincronización funciona desde el principio",
+	["WN_V0_11_0_1"] = "El **Registro de sincronización** graba ahora **desde tu primer inicio de sesión**, sin comandos. Guarda **las últimas 300 líneas**, y **/gk sync log off** lo apaga.",
+	["WN_V0_11_0_2"] = "Solo el **envío del maestro de hermandad** fija ahora los **rangos de confianza**: el envío de un oficial podía ampliarlos para todos los de debajo.",
+
+	["WN_V0_12_0_H"] = "Un número sencillo para cada miembro",
+	["WN_V0_12_0_1"] = "Cada miembro tiene ahora **un número sencillo** por orden de ingreso, sin más **\"~\"** en la columna #.",
+	["WN_V0_12_0_2"] = "Quienes ingresaron **en la misma hora** se ordenan por **tu bienvenida** o por **su primer mensaje en la hermandad**.",
+	["WN_V0_12_0_3"] = "**Pasa el ratón** por un número para ver **cómo se fijó**.",
+
+	["WN_V0_12_2_H"] = "Franjas de nivel listas, y tuyas",
+	["WN_V0_12_2_1"] = "Una instalación nueva busca **una franja por nivel** sin configurar nada, y un envío ya no cambia **tus propias franjas de nivel**.",
+	["WN_V0_12_2_2"] = "**Todos los que saludan anuncian el mismo número** para un nuevo, y **retirar un envío** devuelve a cada uno sus propios ajustes.",
+	["WN_V0_12_2_3"] = "La **sincronización de excepciones de expulsión** ya no se ejecuta en combate, y los mensajes de quienes saludan se **comprueban por rango y hermandad**.",
+
+	["WN_V0_12_3_H"] = "Las mismas comprobaciones para cada mensaje de sincronización",
+	["WN_V0_12_3_1"] = "Cada mensaje de sincronización pasa ahora **las mismas cuatro comprobaciones**: tu hermandad, tu versión, el rango de quien lo envía, y luego **espera a que acabe el combate**. Uno de otra hermandad se **descarta al momento**.",
+
+	["WN_V0_12_4_H"] = "Las excepciones de expulsión pasan las mismas cuatro comprobaciones",
+	["WN_V0_12_4_1"] = "Las **excepciones y expulsiones** de otros GuildKeeper pasan ahora **las mismas cuatro comprobaciones**; una de debajo de los **rangos de confianza** se **rechaza al momento**.",
 })

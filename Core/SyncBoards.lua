@@ -208,4 +208,56 @@ Board.MAKERS = {
 		c.Wire("Welcome:greet", "Greeting:say", "greet", {}, { call = "Pipeline/Welcome.lua: local function OnClaim(" })
 		return c
 	end },
+	-- =======================================================================
+	-- D. Settings pushes: a pusher's settings, as courier records (board A's gates on the way in), judged per feature
+	-- and written in. The checks on the way are still inside the courier's code (Courier: Resolve).
+	-- =======================================================================
+	{ id = "D", make = function(B)
+		local d = B.New("D", "D. Settings pushes: the best-ranked push above me, judged per feature, written in")
+		d.Edge("Saved", "saved", "SavedVariables", {}, { { "pushes", "settings records kept (courier state)" } }, "left")
+		d.Part("Courier", "Courier: the settings topic", { { "pushes", "settings records" } },
+			{ { "winner", "the winning push" }, { "gone", "a push withdrawn" } }, "left")
+		d.Part("Resolve", "Courier: Resolve", { { "winner", "winner" }, { "gone", "withdrawn" } },
+			{ { "apply", "each setting" }, { "revert", "own values back" } }, "mid")
+		d.Part("Feature", "Settings feature (Config, Recruiter / Greeter setup)", { { "apply", "apply(path, value, pusher)" },
+			{ "restore", "own value or default" } }, { { "write", "the setting" } }, "right")
+		d.Edge("Store", "saved", "SavedVariables: the settings", { { "write", "Config.Set" } }, {}, "right")
+
+		d.Wire("Saved:pushes", "Courier:pushes", "settings records", {}, { call = "Core/Courier.lua: state.topics" })
+		d.Wire("Courier:winner", "Resolve:winner", "the winning push", {}, { call = "Core/Courier.lua: local win, why = c.Winner(f.id)",
+			checks = { { "a rank above mine", "Core/Courier.lua: why == \"rank\"" } } })
+		d.Wire("Courier:gone", "Resolve:gone", "withdrawn or demoted", {}, { call = "Core/Courier.lua: if not win and TakenGone(f.id) then" })
+		d.Wire("Resolve:apply", "Feature:apply", "each setting taken", {}, { call = "Core/Courier.lua: pcall(f.apply, path, Copy(value), win.o)",
+			checks = {
+				{ "Take box ticked", "Core/Courier.lua: elseif win and not c.TakeOn(f.id) then" },
+				{ "guild master's settings: only from him", "Core/Courier.lua: local kept, gone = WithoutGmOnlyNamed(f, win.v)" },
+				{ "not pinned here", "Core/Courier.lua: if PinnedPath(f, path) then" },
+				{ "setup: no years of history here", "Core/SyncCatalog.lua: local may = GK.Share.MayTakeSetup(GK.db)" },
+			} })
+		d.Wire("Resolve:revert", "Feature:restore", "own values back", {}, { call = "Core/Courier.lua: local function Revert(f)",
+			checks = { { "still the pushed value", "Core/Courier.lua: local function Revert(f)" } } })
+		d.Wire("Feature:write", "Store:write", "written", {}, { call = "Core/SyncCatalog.lua: function Sync.ConfigFeature(" })
+		return d
+	end },
+
+	-- =======================================================================
+	-- E. Screens and diagnostics: what the player reads about the sync. Every wire reads; none writes.
+	-- =======================================================================
+	{ id = "E", make = function(B)
+		local e = B.New("E", "E. Screens and diagnostics: what the player reads about the sync")
+		e.Part("Net", "Net endpoint (GKNet1)", {}, { { "stats", "sent, heard, dropped, queued" } }, "left")
+		e.Part("Courier", "Sync (courier)", {}, { { "status", "topics, peers, pushes" } }, "left")
+		e.Part("ExcSync", "ExceptionSync / DepartureSync", {}, { { "status", "records, rounds, hash" } }, "left")
+		e.Part("Log", "SyncLog", {}, { { "entries", "every drop, with who and why" } }, "left")
+		e.Part("Diag", "/gk diag", { { "net", "transport" }, { "sync", "courier" }, { "exc", "exceptions" } }, {}, "right")
+		e.Part("SyncScreen", "Sync screen", { { "status", "status" } }, {}, "right")
+		e.Part("LogScreen", "Sync log page", { { "entries", "entries" } }, {}, "right")
+
+		e.Wire("Net:stats", "Diag:net", "transport stats", {}, { call = "Core/Diagnostics.lua: net, queued = GK.Net.Stats()" })
+		e.Wire("Courier:status", "Diag:sync", "courier status", {}, { call = "Core/Diagnostics.lua: local status = Sync and Sync.Status and Sync.Status()" })
+		e.Wire("ExcSync:status", "Diag:exc", "exception sync status", {}, { call = "Core/Diagnostics.lua: GK.ExceptionSync.Status()" })
+		e.Wire("Courier:status", "SyncScreen:status", "status and push report", {}, { call = "UI/SyncFrame.lua: local status = GK.Sync.Status()" })
+		e.Wire("Log:entries", "LogScreen:entries", "entries, filtered", {}, { call = "UI/SyncLogFrame.lua: GK.SyncLog.Text(log, UI.Filters())" })
+		return e
+	end },
 }

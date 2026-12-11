@@ -1612,6 +1612,9 @@ GK.RegisterLocale("deDE", true, {
 	["WN_GK_SYNCLOG"] = "Das **Abgleichsprotokoll** zeichnet jetzt **ab dem ersten Login** auf, ohne Befehl. Hakt der Abgleich, öffne **/gk sync log** und drücke **Kopieren**. Es **pausiert im Kampf und PvP**; **/gk sync log off** schaltet es aus.",
 	["WN_GK_H_BANDS"] = "Stufenbereiche sofort bereit, und Ihre eigenen",
 	["WN_GK_BANDS"] = "Eine neue Installation sucht **einen Bereich pro Stufe**, ohne Einrichtung. Ihre **Stufenbereiche gehören Ihnen**: ein Push ändert sie nicht mehr.",
+	["WN_GK_H_PAGES"] = "Die Notizen jeder Version, je eine Seite",
+	["WN_GK_PAGES"] = "Die **Pfeile** neben dem Titel blättern **durch jede Version** von GuildKeeper zurück bis zur allerersten und wieder **vorwärts**.",
+	["WN_GK_PAGES_OPEN"] = "Das Fenster öffnet weiterhin mit der **neuesten Version**; **/gk new** holt es jederzeit zurück, und **Verstanden** schließt es.",
 	["WN_GK_H_BOARDS"] = "Eine Prüfung für jede Sync-Nachricht",
 	["WN_GK_BOARDS"] = "Jede Nachricht eines anderen GuildKeeper, **auch Ansprüche und Kick-Ausnahmen**, durchläuft jetzt **dieselben vier Prüfungen**: Gilde, Version, Rang des Absenders, dann **wartet sie das Kampfende ab**. Was durchfällt, wird **sofort abgelehnt**.",
 	["WN_GK_H_SYNCFIX"] = "Eine verlässlichere Gilden-Synchronisierung",
@@ -1629,4 +1632,119 @@ GK.RegisterLocale("deDE", true, {
 	["WN_PRO_H"] = "Befördern und Zurückstufen",
 	["WN_PRO_PAGES"] = "Die Seiten **Befördern** und **Zurückstufen**: **ein Klick pro Person**, aus den Regeln und der Rangliste.",
 	["WN_PRO_FILTER"] = "**Filtere** beide Seiten nach **Rang** oder **Beitrittsdatum**.",
+
+	-- What's new, GuildKeeper's earlier versions (2026-12-10): the pages the window's arrows step back through.
+	["WN_V0_1_0_H"] = "Die erste Version von GuildKeeper",
+	["WN_V0_1_0_1"] = "Die gemeinsame Grundlage, die jedes Gilden-Addon braucht: die **Gildenliste**, **Einrichtungstexte** vom Gildenmeister, die **Beobachtungsliste** und ein **Einstellungsfenster** mit einem **Minikartenknopf**.",
+
+	["WN_V0_2_0_H"] = "Gildenabgleich, und keine Anwerbung entfernter Spieler",
+	["WN_V0_2_0_1"] = "Der **Gildenabgleich** teilt Daten und Einstellungen der Gilde still zwischen Gildenmitgliedern, die online sind. Die Seite **Abgleich** (**/gk sync**) zeigt, was geteilt wird, und lässt dich jeden Teil abschalten.",
+	["WN_V0_2_0_2"] = "Wer **aus der Gilde entfernt** wurde, wird nie wieder angeworben, und wer **gegangen** ist, bleibt **90 Tage** in Ruhe. Die Seite **Entfernt & Gegangen** listet sie auf, mit **Freigeben** bei jedem.",
+	["WN_V0_2_0_3"] = "Die **Anwerbewarteschlange** übersteht ein **/reload** und das Ausloggen.",
+
+	["WN_V0_2_1_H"] = "Ein sichererer Gildenabgleich und viele kleine Korrekturen",
+	["WN_V0_2_1_1"] = "Eine gesendete Einrichtung **leert die Kick- und Beförderungslisten eines Gildenmitglieds** oder dessen **Kick-Ausnahmen** nicht mehr, und eine Einrichtung, die du **angeheftet** hast, bleibt angeheftet.",
+	["WN_V0_2_1_2"] = "**Zwei Offiziere** begrüßen nicht mehr beide dasselbe neue Mitglied, und die Seite **Befördern** zeigt **Fällig** bei den richtigen Leuten.",
+	["WN_V0_2_1_3"] = "Wer den **Minikartenknopf**, die **Anwerbeleiste** oder die **Mitgliederleiste** abwählt, blendet sie jetzt sofort aus, ohne /reload.",
+
+	["WN_V0_2_2_H"] = "Anwerber flüstern nicht mehr zweimal dieselbe Person an",
+	["WN_V0_2_2_1"] = "Anwerber **sagen sich jetzt gegenseitig, wen sie anflüstern**, sodass nur **ein Anwerber** jede Person bekommt und die anderen sie **30 Tage** in Ruhe lassen.",
+	["WN_V0_2_2_2"] = "Wenn du dich später einloggst, erfährst du die Flüstereien des Abends **über den Gildenabgleich** und sprichst nicht dieselben Leute erneut an.",
+	["WN_V0_2_2_3"] = "Eine Person auf der **Beobachtungsliste** löste für jeden Ort, an dem sie auftauchte, eine Warnung aus; jetzt ist es **eine rote Warnung und ein Ton**.",
+
+	["WN_V0_2_3_H"] = "Bestimme, wo die Anwerbesuche steht",
+	["WN_V0_2_3_1"] = "Wenn du deine **Stufenbereiche** änderst, beginnt die Suche jetzt **beim niedrigsten Bereich**, statt in der Mitte der neuen Liste weiterzumachen.",
+	["WN_V0_2_3_2"] = "Ein **goldener Pfeil** markiert den Bereich, in dem die Suche steht, und **Ab hier suchen** startet die nächste Suche im gewählten Bereich.",
+	["WN_V0_2_3_3"] = "Die Anwerbeleiste hat **Knöpfe < und >**, um die Suche um einen Bereich zu verschieben, und **/gk from <level>** und **/gk restart** tun das im Chat.",
+
+	["WN_V0_2_4_H"] = "Kick-Ausnahmen per Regel, für die ganze Gilde",
+	["WN_V0_2_4_1"] = "**Ausnahmeregeln** verschonen alle, die ihre Bedingungen erfüllen, etwa **Klasse, Stufe, Rang, Notizen oder Gebiet**, davor, je zum Entfernen vorgeschlagen zu werden.",
+	["WN_V0_2_4_2"] = "Lege sie unter **Mitgliederliste > Ausnahmen > Regeln** fest; dort siehst du vor dem Speichern, **wie viele Mitglieder eine Regel verschont**.",
+	["WN_V0_2_4_3"] = "Die Regeln erreichen **den GuildKeeper jedes Gildenmitglieds**, und die Seite **Entfernen** nennt die Regel, die jemanden verschont hat.",
+
+	["WN_V0_2_5_H"] = "Die Leisten bleiben im Kampf ruhig",
+	["WN_V0_2_5_1"] = "Die **Mitgliederleiste** springt beim Betreten oder Verlassen des Kampfes nicht mehr und ändert ihre Größe nicht; sie behält **Größe, Platz und Text**.",
+	["WN_V0_2_5_2"] = "Die **Anwerbeleiste** schrumpft im Kampf nicht mehr; sie behält ihre **Beschriftung und Knöpfe**, und ein Flüstern mitten im Kampf erscheint, **sobald der Kampf endet**.",
+
+	["WN_V0_3_0_H"] = "Gildenchat wird aufgezeichnet, ohne weitere Installation",
+	["WN_V0_3_0_1"] = "Der **Gildenchat** wird jetzt auf jedem Charakter aufgezeichnet, dazu der **Offizierschat**, wenn dein Rang ihn lesen kann. Durchsuche ihn auf der Seite **Chat**.",
+	["WN_V0_3_0_2"] = "Du bestimmst, **wie viele Tage** und **wie viele Zeilen** behalten werden, und **Jetzt leeren** leert ihn.",
+	["WN_V0_3_0_3"] = "Dein **alter Chatverlauf** aus Blades of Law Chat oder ChatRecorder wird beim ersten Login **einmal übernommen**.",
+
+	["WN_V0_4_0_H"] = "Bestimme, wie lange gespeicherte Daten bleiben",
+	["WN_V0_4_0_1"] = "Eine Seite **Daten** zeigt, was GuildKeeper speichert und **wie groß jeder Teil ist**.",
+	["WN_V0_4_0_2"] = "Du bestimmst, **wie lange Dinge behalten werden**, und alte Einträge werden nach und nach gekürzt. **Nichts, was die Anwerbung braucht**, wird je gekürzt.",
+	["WN_V0_4_0_3"] = "Deine **Gildenleitung kann über den Abgleich Grenzen empfehlen**; deine eigenen kannst du immer **niedriger** setzen.",
+
+	["WN_V0_5_0_H"] = "Die Einstellungen des Gildenmeisters erreichen Offiziere von selbst",
+	["WN_V0_5_0_1"] = "Beim Gildenmeister ist jedes Kästchen **Push** auf der Seite **Abgleich** **von Anfang an angehakt**, sodass seine Einstellungen ohne Einrichtung an niedrigere Ränge gehen.",
+	["WN_V0_5_0_2"] = "Unter jeder Einstellung, die du sendest, zeigt die Seite **Abgleich**, **wann sie gesendet wurde und wer sie übernommen hat**.",
+
+	["WN_V0_5_1_H"] = "Die Mitgliederregeln nutzen das ganze Fenster",
+	["WN_V0_5_1_1"] = "Die Liste der **Mitgliederregeln** war sechs Zeilen hoch; jetzt **füllt sie das Fenster**, mit einer Bildlaufleiste nur bei Bedarf.",
+	["WN_V0_5_1_2"] = "Lange **Regelbedingungen** endeten nicht mehr mit \"...\"; sie **brechen in eine zweite Zeile um**, damit die ganze Bedingung sichtbar ist.",
+
+	["WN_V0_5_2_H"] = "Kein \"Skript lief zu lange\" mehr durch den Abgleich",
+	["WN_V0_5_2_1"] = "Der Abgleich bricht nicht mehr mit **\"Skript lief zu lange\"** ab: seine Arbeit wird jetzt **nach und nach** erledigt.",
+	["WN_V0_5_2_2"] = "Der **Gildenabgleich wartet** im Kampf, auf Schlachtfeldern und in Arenen und **macht danach von selbst weiter**.",
+
+	["WN_V0_6_0_H"] = "Ein Fenster \"Was ist neu\" nach jedem Update",
+	["WN_V0_6_0_1"] = "Beim ersten Login nach einem Update zeigt ein **Fenster \"Was ist neu\"**, was sich geändert hat. **Verstanden** schließt es, und es **öffnet sich nie im Kampf**.",
+	["WN_V0_6_0_2"] = "Gib **/gk new** ein, um die Notizen jederzeit wieder zu sehen.",
+	["WN_V0_6_0_3"] = "Mit dem Gilded-Slate-Stil von **MelloUI** **übernimmt das Fenster dessen Rahmen und Gold**.",
+
+	["WN_V0_7_0_H"] = "Wer bittet, nicht gekickt zu werden, bekommt die Ausnahme von selbst",
+	["WN_V0_7_0_1"] = "Ein **Flüstern mit der Bitte, nicht gekickt zu werden**, etwa \"im Urlaub, zurück am 20. Dez\", legt jetzt von selbst eine **Kick-Ausnahme** an, bis eine Woche nach dem genannten Tag.",
+	["WN_V0_7_0_2"] = "**/gk exceptions** und der Reiter **Ausnahmen** zeigen **den Tag, an dem jede Ausnahme endet**, mit dem Grund.",
+	["WN_V0_7_0_3"] = "Ein vorher geladenes **Kick-Makro** behält nicht mehr den Namen von jemandem, der inzwischen **eine Ausnahme geworden** ist.",
+
+	["WN_V0_8_0_H"] = "Anwerber, die online sind, teilen sich die Suche",
+	["WN_V0_8_0_1"] = "Anwerber, die gleichzeitig /who benutzen, **teilen die Suche** jetzt nach Klasse und Stufenbereich untereinander auf, **ohne jede Einrichtung**.",
+	["WN_V0_8_0_2"] = "Wenn du dich mitten am Abend einloggst, siehst du, **wen die anderen gleich anflüstern**.",
+	["WN_V0_8_0_3"] = "**Bewerber aus der Gildensuche** und **von Hand eingetragene Namen** werden nur **von einem von euch** angesprochen.",
+
+	["WN_V0_8_1_H"] = "Ein Abgleichsprotokoll, das du im Spiel lesen kannst",
+	["WN_V0_8_1_1"] = "Die Seite **Abgleichsprotokoll** zeigt jede Nachricht, die der Gildenabgleich **gesendet, empfangen, verworfen oder zurückgehalten** hat, und warum, in klaren Worten. **Kopieren** markiert es für deinen Gildenmeister.",
+	["WN_V0_8_1_2"] = "Oben im Protokoll steht, **welche Gildenmitglieder du hörst** und ihre Version, und es zeigt **\"zum Abgleichen aktualisieren\"**, wenn du dieselbe brauchst.",
+
+	["WN_V0_8_2_H"] = "Mitgliederregeln wirken sofort",
+	["WN_V0_8_2_1"] = "Eine neue oder geänderte **Mitgliederregel** brauchte ein /reload, bevor sie zählte; jetzt erscheint sie **sofort** auf den Reitern **Entfernen, Befördern und Degradieren**.",
+	["WN_V0_8_2_2"] = "Die **Rangliste** wurde über den **Regeleditor** gezeichnet; jetzt bleibt sie in ihrem eigenen Feld und lässt sich scrollen.",
+
+	["WN_V0_9_0_H"] = "Offiziere begrüßen neue Mitglieder abwechselnd",
+	["WN_V0_9_0_1"] = "Jedes neue Mitglied wird jetzt **einmal, von einem Offizier** begrüßt, und die Offiziere **wechseln sich** in Namensreihenfolge ab.",
+	["WN_V0_9_0_2"] = "Kann der Offizier, der an der Reihe ist, nicht begrüßen, **übernimmt der nächste**, meist innerhalb einer halben Minute.",
+	["WN_V0_9_0_3"] = "Ein neues Mitglied konnte **zweimal oder gar nicht angeflüstert** werden; beides passiert nicht mehr.",
+
+	["WN_V0_9_1_H"] = "Leisten starten links; Regeln sagen, woher sie kommen",
+	["WN_V0_9_1_1"] = "Die **Anwerbe- und Mitgliederleiste** starteten bei einer neuen Installation in der Bildschirmmitte; jetzt starten sie **am linken Rand**.",
+	["WN_V0_9_1_2"] = "Die Seite **Mitgliederregeln** zeigt, **woher deine Regeln kommen**, und die Vorschau einer Beförderungsregel sagt, **warum sie jemanden zurückhält**.",
+	["WN_V0_9_1_3"] = "Auf **Automatisch** blieb die **Mitgliederleiste** nicht mehr ohne Aufgabe sichtbar; sie erscheint **nur, wenn jemand bereit ist**.",
+
+	["WN_V0_10_0_H"] = "Jedes Mitglied hat seine Nummer in der Gilde",
+	["WN_V0_10_0_1"] = "Die Reiter der Mitgliederliste beginnen mit einer **Spalte #**: der **Platz jedes Mitglieds in der Beitrittsreihenfolge**, #1 ist am längsten in der Gilde. **Fahre** über eine Zeile für das Beitrittsdatum.",
+	["WN_V0_10_0_2"] = "Der Reiter **Ausnahmen** lässt sich jetzt **nach jeder Spalte sortieren**.",
+
+	["WN_V0_10_3_H"] = "Die Beförderungsregeln der Offiziere stimmen mit denen des Gildenmeisters überein",
+	["WN_V0_10_3_1"] = "Die **Beförderungsregel** eines Offiziers hielt alle zurück, während die des Gildenmeisters beförderte. Offiziere übernehmen jetzt die **Beitrittsdaten** des Gildenmeisters, sodass **dieselben Mitglieder** vorgeschlagen werden.",
+
+	["WN_V0_11_0_H"] = "Das Abgleichsprotokoll läuft von Anfang an",
+	["WN_V0_11_0_1"] = "Das **Abgleichsprotokoll** zeichnet jetzt **ab dem ersten Login** auf, ohne Befehl. Es behält **die letzten 300 Zeilen**, und **/gk sync log off** schaltet es aus.",
+	["WN_V0_11_0_2"] = "Nur der **Push des Gildenmeisters** legt jetzt die **vertrauenswürdigen Ränge** fest: der Push eines Offiziers konnte sie für alle darunter erweitern.",
+
+	["WN_V0_12_0_H"] = "Eine einfache Nummer für jedes Mitglied",
+	["WN_V0_12_0_1"] = "Jedes Mitglied hat jetzt **eine einfache Nummer** in Beitrittsreihenfolge, ohne **\"~\"** in der Spalte #.",
+	["WN_V0_12_0_2"] = "Wer **in derselben Stunde** beigetreten ist, wird nach **deiner Begrüßung** oder **seiner ersten Gildennachricht** geordnet.",
+	["WN_V0_12_0_3"] = "**Fahre** über eine Nummer, um zu sehen, **wie sie festgelegt wurde**.",
+
+	["WN_V0_12_2_H"] = "Stufenbereiche sofort bereit, und deine eigenen",
+	["WN_V0_12_2_1"] = "Eine neue Installation sucht ohne Einrichtung **einen Bereich pro Stufe**, und ein Push ändert **deine eigenen Stufenbereiche** nicht mehr.",
+	["WN_V0_12_2_2"] = "**Jeder Begrüßer nennt dieselbe Nummer** für Neue, und **eine zurückgezogene Sendung** gibt allen ihre eigenen Einstellungen zurück.",
+	["WN_V0_12_2_3"] = "Der **Abgleich der Kick-Ausnahmen** läuft nicht mehr im Kampf, und Nachrichten der Begrüßer werden jetzt **nach Rang und Gilde geprüft**.",
+
+	["WN_V0_12_3_H"] = "Eine Prüfung für jede Sync-Nachricht",
+	["WN_V0_12_3_1"] = "Jede Nachricht des Gildenabgleichs durchläuft jetzt **dieselben vier Prüfungen**: deine Gilde, deine Version, der Rang des Absenders, dann **wartet sie das Kampfende ab**. Eine für eine andere Gilde wird **sofort verworfen**.",
+
+	["WN_V0_12_4_H"] = "Kick-Ausnahmen bekommen dieselben vier Prüfungen",
+	["WN_V0_12_4_1"] = "**Kick-Ausnahmen und Entfernungen** von anderen GuildKeepern durchlaufen jetzt **dieselben vier Prüfungen**; eine von unterhalb der **vertrauenswürdigen Ränge** wird **sofort abgelehnt**.",
 })

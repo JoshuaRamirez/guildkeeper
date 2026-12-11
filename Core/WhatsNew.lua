@@ -30,6 +30,9 @@ select(2, ...).Loaded[#select(2, ...).Loaded + 1] = "Core/WhatsNew.lua" -- stamp
 --     QUEUED, one window at a time with "1 of 3" beside the button, so each keeps the "New in <Addon> <version>"
 --     title of the picture and each is recorded on its own (a /reload half-way shows only the rest).
 --   * /gk new reopens every installed addon's notes; /gk new <addon> one of them.
+--   * EVERY VERSION, ONE PAGE EACH (2026-12-10; the guild lead: "show each version number with back and forth
+--     arrows"): an addon's notes may carry `history`, its earlier versions' notes. The window opens on the newest
+--     version; the arrows beside the title step back to the first and forward again. Turning a page records nothing.
 
 local _, GK = ...
 local L = GK.L
@@ -45,7 +48,7 @@ WhatsNew.GOLD = "|cffffd100"
 local specs = {}      -- key -> spec
 local order = {}      -- keys, in registration order
 local queue = {}      -- keys waiting to be shown
-local state = { checked = false, waitCombat = false, showing = nil, manual = false, position = 0, total = 0 }
+local state = { checked = false, waitCombat = false, showing = nil, manual = false, position = 0, total = 0, page = 0 }
 
 --- `**word**` drawn in gold; everything else as written.
 function WhatsNew.Mark(text)
@@ -61,21 +64,11 @@ function WhatsNew.ValidPicture(picture)
 	return w ~= nil and h ~= nil and w >= 16 and h >= 16 and w <= 400 and h <= 300
 end
 
---- A copy of `spec` with every field checked, or nil and why.
-local function Clean(key, spec)
-	if type(key) ~= "string" or key == "" then return nil, "key" end
-	if type(spec) ~= "table" then return nil, "spec" end
-	if type(spec.version) ~= "string" or spec.version == "" then return nil, "version" end
-	if type(spec.sections) ~= "table" or #spec.sections == 0 then return nil, "sections" end
-	local out = {
-		key = key,
-		name = type(spec.name) == "string" and spec.name ~= "" and spec.name or key,
-		version = spec.version,
-		fresh = spec.fresh == true,
-		shown = type(spec.shown) == "function" and spec.shown or nil,
-		sections = {},
-	}
-	for _, section in ipairs(spec.sections) do
+--- A checked copy of a list of sections, or nil and why.
+local function CleanSections(sections)
+	if type(sections) ~= "table" or #sections == 0 then return nil, "sections" end
+	local out = {}
+	for _, section in ipairs(sections) do
 		if type(section) ~= "table" or type(section.items) ~= "table" or #section.items == 0 then return nil, "items" end
 		local items = {}
 		for _, item in ipairs(section.items) do
@@ -88,12 +81,47 @@ local function Clean(key, spec)
 			picture = { texture = section.picture.texture, width = tonumber(section.picture.width),
 				height = tonumber(section.picture.height) }
 		end
-		out.sections[#out.sections + 1] = {
+		out[#out + 1] = {
 			heading = type(section.heading) == "string" and section.heading ~= "" and section.heading or nil,
 			items = items,
 			picture = picture,
 		}
 	end
+	return out
+end
+
+--- A copy of `spec` with every field checked, or nil and why. `spec.history` (optional) is the earlier versions'
+--- notes, oldest first, each `{ version = "0.1.0", sections = { ... } }`; with the current version they make the
+--- PAGES the window's arrows step through (`pages`, oldest first, the current one last).
+local function Clean(key, spec)
+	if type(key) ~= "string" or key == "" then return nil, "key" end
+	if type(spec) ~= "table" then return nil, "spec" end
+	if type(spec.version) ~= "string" or spec.version == "" then return nil, "version" end
+	local sections, why = CleanSections(spec.sections)
+	if not sections then return nil, why end
+	local out = {
+		key = key,
+		name = type(spec.name) == "string" and spec.name ~= "" and spec.name or key,
+		version = spec.version,
+		fresh = spec.fresh == true,
+		shown = type(spec.shown) == "function" and spec.shown or nil,
+		sections = sections,
+		pages = {},
+	}
+	if spec.history ~= nil then
+		if type(spec.history) ~= "table" then return nil, "history" end
+		local versions = { [spec.version] = true }
+		for _, page in ipairs(spec.history) do
+			if type(page) ~= "table" or type(page.version) ~= "string" or page.version == "" or versions[page.version] then
+				return nil, "history"
+			end
+			versions[page.version] = true
+			local pageSections, pageWhy = CleanSections(page.sections)
+			if not pageSections then return nil, "history " .. tostring(pageWhy) end
+			out.pages[#out.pages + 1] = { version = page.version, sections = pageSections }
+		end
+	end
+	out.pages[#out.pages + 1] = { version = out.version, sections = out.sections }
 	return out
 end
 
@@ -198,10 +226,39 @@ function WhatsNew.ShowNext()
 	local key = table.remove(queue, 1)
 	state.showing = key
 	state.position = state.position + 1
+	state.page = #specs[key].pages   -- it opens on the newest version
+	WhatsNew.Draw()
+	return true
+end
+
+--- Puts the addon on screen at its current page (the window's own Show).
+function WhatsNew.Draw()
+	local spec = state.showing and specs[state.showing]
+	if not spec then return false end
 	if GK.WhatsNewFrame and GK.WhatsNewFrame.Show then
-		GK.WhatsNewFrame.Show(specs[key], state.position, state.total)
+		GK.WhatsNewFrame.Show(spec, state.position, state.total, state.page)
 	end
 	return true
+end
+
+--- The page on screen and how many the addon has (1 is its oldest version, the count its newest); nil when nothing is up.
+function WhatsNew.Page()
+	local spec = state.showing and specs[state.showing]
+	if not spec then return nil end
+	return state.page, #spec.pages, spec.pages[state.page].version
+end
+
+--- The arrows: `step` -1 is an older version, +1 a newer one. Stops at either end. Returns the page now on screen,
+--- or nil when nothing is up. Turning a page records nothing: Got it or the X still records the newest version.
+function WhatsNew.Turn(step)
+	local spec = state.showing and specs[state.showing]
+	if not spec then return nil end
+	local page = math.max(1, math.min(#spec.pages, state.page + (tonumber(step) or 0)))
+	if page ~= state.page then
+		state.page = page
+		WhatsNew.Draw()
+	end
+	return state.page
 end
 
 --- What is on screen: its key, its place in the run and the run's length; nil when nothing is.
@@ -296,7 +353,7 @@ end
 --- Forgets the session's queue (the tests' fresh start; a /reload does this by itself).
 function WhatsNew.ResetSession()
 	queue = {}
-	state = { checked = false, waitCombat = false, showing = nil, manual = false, position = 0, total = 0 }
+	state = { checked = false, waitCombat = false, showing = nil, manual = false, position = 0, total = 0, page = 0 }
 end
 
 function WhatsNew:OnInit()

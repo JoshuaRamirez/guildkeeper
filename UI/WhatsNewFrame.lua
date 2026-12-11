@@ -5,6 +5,10 @@ select(2, ...).Loaded[#select(2, ...).Loaded + 1] = "UI/WhatsNewFrame.lua" -- st
 -- gold, a small framed picture where the addon ships one, and a red Got it button. The rules of when it shows are
 -- Core/WhatsNew.lua's; under MelloUI it is dressed by UI/MelloSkin.lua (GK.WhatsNewMello).
 --
+-- Every version, one page each (2026-12-10): where an addon's notes carry earlier versions, the title bar has the
+-- game's own back and forward page arrows (the spellbook's) and "3 of 27" between them; the title names the version on
+-- the page. The window keeps its top edge where it is as a page changes height, so the arrows stay under the pointer.
+--
 -- Measured, not declared: each heading and bullet wraps at the window's width and the next one starts under it, so
 -- a longer language makes the window taller rather than cutting a line short (the simulator walks it in all five).
 
@@ -21,6 +25,15 @@ UI.BUTTON_W = 132   -- Got it
 UI.BUTTON_H = 26
 UI.BULLET_X = 16    -- a bullet's text starts this far in from its dot
 UI.MAX_H    = 700   -- never taller than a small screen
+UI.ARROW    = 26    -- the page arrows, square
+UI.PAGE_W   = 56    -- "27 of 27" between them
+
+--- The game's own page arrows (the spellbook's), so they look native.
+UI.PREV = { up = "Interface\\Buttons\\UI-SpellbookIcon-PrevPage-Up", down = "Interface\\Buttons\\UI-SpellbookIcon-PrevPage-Down",
+	disabled = "Interface\\Buttons\\UI-SpellbookIcon-PrevPage-Disabled" }
+UI.NEXT = { up = "Interface\\Buttons\\UI-SpellbookIcon-NextPage-Up", down = "Interface\\Buttons\\UI-SpellbookIcon-NextPage-Down",
+	disabled = "Interface\\Buttons\\UI-SpellbookIcon-NextPage-Disabled" }
+UI.HILITE = "Interface\\Buttons\\UI-Common-MouseHilight"
 
 UI.BACKDROP = {
 	edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
@@ -54,6 +67,19 @@ local function Pooled(pool, make)
 		if not pool[i] then pool[i] = make() end
 		return pool[i]
 	end
+end
+
+--- A page arrow: the game's textures, greyed by the client itself when disabled.
+local function Arrow(parent, textures, step)
+	local b = GK.CreateFrame("Button", nil, parent)
+	b:SetSize(UI.ARROW, UI.ARROW)
+	b:SetNormalTexture(textures.up)
+	b:SetPushedTexture(textures.down)
+	b:SetDisabledTexture(textures.disabled)
+	b:SetHighlightTexture(UI.HILITE, "ADD")
+	b:SetScript("OnClick", function() GK.WhatsNew.Turn(step) end)
+	b.textures = textures
+	return b
 end
 
 local function Build()
@@ -97,6 +123,17 @@ local function Build()
 	close:SetSize(28, 28)
 	close:SetPoint("RIGHT", bar, "RIGHT", 2, 0)
 	close:SetScript("OnClick", function() GK.WhatsNew.Dismiss("close") end)
+
+	-- Back (older) and forward (newer), "3 of 27" between them, right of the title and left of the X.
+	local nextPage = Arrow(f, UI.NEXT, 1)
+	nextPage:SetPoint("RIGHT", close, "LEFT", 0, 0)
+	local page = GK.Style.Text(f, "HINT", nil, "tip")
+	page:SetWordWrap(false)
+	page:SetJustifyH("CENTER")
+	page:SetWidth(UI.PAGE_W)
+	page:SetPoint("RIGHT", nextPage, "LEFT", 0, 0)
+	local prevPage = Arrow(f, UI.PREV, -1)
+	prevPage:SetPoint("RIGHT", page, "LEFT", 0, 0)
 
 	local title = GK.Style.Text(f, "SECTION_HEADER", nil, "gold")
 	title:SetWordWrap(false)
@@ -145,7 +182,7 @@ local function Build()
 
 	w = {
 		frame = f, fill = fill, bar = bar, rule = rule, close = close, title = title, body = body, gotIt = gotIt,
-		counter = counter, pictureFrame = pictureFrame, picture = picture, pictureEdges = pictureEdges,
+		counter = counter, prevPage = prevPage, nextPage = nextPage, page = page, pictureFrame = pictureFrame, picture = picture, pictureEdges = pictureEdges,
 		headings = headings, bullets = bullets, dots = dots,
 	}
 	UI.heading = Pooled(headings, function()
@@ -224,12 +261,26 @@ function UI.Layout(spec)
 	return height
 end
 
---- Puts `spec` on screen: "New in <name> <version>", its sections, and "n of total" when total > 1.
-function UI.Show(spec, position, total)
+--- Puts `spec` on screen at `page` (its newest when not given): "New in <name> <version>" for that page's version,
+--- its sections, the page arrows and "page of pages" when it has more than one, and "n of total" when total > 1.
+function UI.Show(spec, position, total, page)
 	if type(spec) ~= "table" then return false end
 	Build()
 	if not (f and w) then return false end
-	w.title:SetText(format(L["WN_TITLE"], spec.name, spec.version))
+	local pages = type(spec.pages) == "table" and #spec.pages > 0 and spec.pages or { spec }
+	page = math.max(1, math.min(#pages, tonumber(page) or #pages))
+	local shown = pages[page]
+	w.title:SetText(format(L["WN_TITLE"], spec.name, shown.version))
+	local paged = #pages > 1
+	w.prevPage:SetShown(paged)
+	w.nextPage:SetShown(paged)
+	w.page:SetShown(paged)
+	w.prevPage:SetEnabled(page > 1)
+	w.nextPage:SetEnabled(page < #pages)
+	w.page:SetText(paged and format(L["WN_COUNT"], page, #pages) or "")
+	w.title:ClearAllPoints()
+	w.title:SetPoint("LEFT", w.bar, "LEFT", UI.PAD - 4, 0)
+	w.title:SetPoint("RIGHT", paged and w.prevPage or w.close, "LEFT", -4, 0)
 	if (total or 0) > 1 then
 		w.counter:SetText(format(L["WN_COUNT"], position or 1, total))
 		w.counter:Show()
@@ -237,8 +288,14 @@ function UI.Show(spec, position, total)
 		w.counter:SetText("")
 		w.counter:Hide()
 	end
+	-- a page turned on a window already up keeps its top edge where it is, so the arrows stay under the pointer
+	local top, left = f.GetTop and f:GetTop(), f.GetLeft and f:GetLeft()
+	if f:IsShown() and type(top) == "number" and type(left) == "number" then
+		f:ClearAllPoints()
+		f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
+	end
 	f:Show()
-	UI.Layout(spec)
+	UI.Layout(shown)
 	if GK.WhatsNewMello then GK.WhatsNewMello(w) end
 	return true
 end
