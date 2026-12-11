@@ -10,7 +10,7 @@
 ## Version: @project-version@
 ## X-Curse-Project-ID: 1836230
 ## OptionalDeps: MelloUI
-## SavedVariables: GuildKeeperDB, GuildCrierDB, GuildKeeperChat
+## SavedVariables: GuildKeeperDB, GuildCrierDB, GuildKeeperChat, GuildKeeperInbox
 ## X-GuildKeeper-Core: 1
 ## X-GuildKeeper-Global: GuildKeeper
 ## X-GuildKeeper-SavedVariable: GuildKeeperDB
@@ -169,6 +169,10 @@ UI/RosterCommands.lua
 Chat/Recorder.lua
 Chat/API.lua
 UI/ChatFrame.lua
+
+# The inbox (2026-12-11): commands queued by gk-offline while the game was closed, saved in GuildKeeperInbox, applied
+# at login through the /gkeeper words (SlashCommands.Run). Core: every GuildKeeper reads it; a word not yet offered waits.
+UI/Inbox.lua
 
 # Diagnostics -- what is on, who switched it on, how long it took and what it registered.
 Core/Diagnostics.lua

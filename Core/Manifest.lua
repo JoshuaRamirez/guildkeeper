@@ -105,6 +105,7 @@ GK.Manifest = {
 		"Chat/Recorder.lua",
 		"Chat/API.lua",
 		"UI/ChatFrame.lua",
+		"UI/Inbox.lua",
 		"Core/Diagnostics.lua",
 		"Core/Init.lua",
 	},

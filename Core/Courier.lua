@@ -1687,8 +1687,12 @@ function Courier.New(o)
 	--- F7 (the sync wiring diagram, 9 Dec 2026): a withdrawn push used to leave its values on every taker. Now each
 	--- setting a push sets is remembered with the value it had here before (state.own[feature][path] = { v = mine }, or
 	--- { d = true } for "the shipped default") and the value the push gave it (`t`). When the push this taker took is
-	--- withdrawn (a removal) or its pusher no longer ranks above it, and no other push wins, each setting that still
-	--- holds the pushed value goes back to its own value or the default (f.restore); one changed here since is kept.
+	--- withdrawn (a removal) or its pusher no longer ranks above it, each setting that still holds the pushed value
+	--- goes back to its own value or the default (f.restore); one changed here since is kept. Then a push that wins in
+	--- its place is taken as any push (11 Dec 2026, task:wow-guild-helper-addons:step-6): so the guild master's
+	--- trusted ranks, which only his push sets (the 9 Dec rule), go back to this taker's own when he withdraws, even
+	--- when an officer's push wins at once. The officer's push cannot set them, and nothing of a withdrawn push stays;
+	--- before, they stayed or went depending on whether the officer's push or the withdrawal arrived first.
 	local function Same(a, b)
 		if a == b then return true end
 		if type(a) ~= "table" or type(b) ~= "table" then return false end
@@ -1776,9 +1780,17 @@ function Courier.New(o)
 		for _, f in ipairs(o.catalog.Features()) do
 			local win, why = c.Winner(f.id)
 			if win and state.applied[f.id] == win.h then AdoptUntracked(f, win) end
-			if not win and TakenGone(f.id) then
+			-- the push taken here is gone: undone FIRST, whether or not another push now wins (11 Dec 2026). Before,
+			-- it was undone only when no push won, so a push that won in its place kept what it does not set (the
+			-- guild master's trusted ranks under an officer's push) when it arrived before the withdrawal, and lost
+			-- them when it arrived after: what a member ended with hung on the order on the wire.
+			local gone = TakenGone(f.id) and not (win and state.applied[f.id] == win.h)
+			if gone then
 				Revert(f)
 				applied = applied + 1
+			end
+			if not win then
+				if not gone and why == "rank" then stats.settingsRank = stats.settingsRank + 1 end
 			elseif win and not c.TakeOn(f.id) then
 				stats.settingsBox = stats.settingsBox + 1
 			elseif win and state.applied[f.id] ~= win.h
@@ -1810,8 +1822,6 @@ function Courier.New(o)
 					state.appliedFrom[f.id] = win.o
 					applied = applied + 1
 				end
-			elseif not win and why == "rank" then
-				stats.settingsRank = stats.settingsRank + 1
 			end
 		end
 		stats.settingsApplied = stats.settingsApplied + applied

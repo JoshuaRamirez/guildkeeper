@@ -9,6 +9,21 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
 
 ## [Unreleased]
 
+## [0.15.0]
+
+### Added
+
+- **Commands queued while the game is closed are applied at login** (task:guildkeeper-offline-tool). A new saved
+  variable, `GuildKeeperInbox` (in `SavedVariables/GuildKeeper.lua` beside `GuildKeeperDB`), holds a `queue` the
+  workspace's `gk-offline` tool (`Tools/cs/GkOffline`) writes while the game is closed, and a `log` of the last 50
+  applied. `UI/Inbox.lua` applies each entry in order through the typed word's own handler
+  (`SlashCommands.Run`), once the word is offered and the guild's rules exist (tried 5 s after login, every 10 s
+  for five minutes, then on roster updates); an entry whose word is not switched on stays queued and is said once.
+  Verbs: `keep` (`<name> until <date> because <text>`, which always sets; a bare name is refused because bare
+  `/gkeeper keep` toggles) and `keep-clear` (clears a keep in force; when nobody is kept it says so and runs
+  nothing, so it never turns a keep on). An unknown verb is refused, logged and dropped. One chat line per entry.
+  `Tests/inbox.lua`.
+
 ## [0.14.0]
 
 ### Added
