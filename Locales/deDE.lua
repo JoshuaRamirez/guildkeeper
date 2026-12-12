@@ -1624,6 +1624,8 @@ GK.RegisterLocale("deDE", true, {
 	["WN_GK_H_INBOX"] = "Änderungen bei geschlossenem Spiel",
 	["WN_GK_INBOX"] = "**Kick-Ausnahmen, mit gk-offline gesetzt**, während das Spiel geschlossen ist, werden **beim Einloggen übernommen**, über dasselbe /gkeeper keep, und jede wird **im Chat genannt**.",
 	["WN_GK_INBOX2"] = "**Ist dieser Teil von GuildKeeper noch nicht eingeschaltet**, **warten** die Änderungen und du erfährst es einmal; eine Ausnahme für jemanden ohne Ausnahme zu löschen **tut nichts** und sagt es.",
+	["WN_GK_LIGHTER"] = "Die Gilden-Synchronisierung **sieht nur noch an, was sich geändert hat**, wenn ein Update eines Gildenmitglieds ankommt, statt wieder **alle geteilten Kontakte**: **weniger Arbeit pro Bild**.",
+	["WN_GK_BANDBTN"] = "Nachdem du ein Stufenband ein- oder ausschaltest, **ändert sich der Suchknopf sofort** mit der Suchseite.",
 	["WN_GK_H_BANDS"] = "Stufenbereiche sofort bereit, und Ihre eigenen",
 	["WN_GK_BANDS"] = "Eine neue Installation sucht **einen Bereich pro Stufe**, ohne Einrichtung. Ihre **Stufenbereiche gehören Ihnen**: ein Push ändert sie nicht mehr.",
 	["WN_GK_H_PAGES"] = "Die Notizen jeder Version, je eine Seite",

@@ -359,7 +359,15 @@ function Courier.New(o)
 		if touched then touched[key] = true end
 		local d = c.digests[id]
 		if not d then return end
-		if key then d.buckets[Courier.Bucket(key)] = nil else c.digests[id] = nil end
+		if key then
+			d.buckets[Courier.Bucket(key)] = nil
+			-- (12 Dec 2026) the key is settled into its bucket's list at the next build, which then buckets only the
+			-- keys touched since, not the whole topic (Build)
+			d.touched = d.touched or {}
+			d.touched[key] = true
+		else
+			c.digests[id] = nil
+		end
 		d.gen = (d.gen or 0) + 1
 		d.root = nil
 	end
@@ -405,22 +413,64 @@ function Courier.New(o)
 
 	--- Builds a digest's missing buckets and its root. Gives way (o.breathe) after each bucket: false when a write came
 	--- in meanwhile (the digest was dropped or a bucket marked), and the caller builds again.
+	---
+	--- (12 Dec 2026, a guildmate's "keeps spiking my cpu usage") The digest keeps each bucket's keys (`sets`) from one
+	--- build to the next. A digest built before walked and bucketed every key of the topic each time, in one frame
+	--- when a hello or a catch-up page asked for it: the recruiters' 31,340 shared contacts, again for every contact
+	--- that came in. Now only the keys touched since (Dirty) are settled into their buckets, against the replica as
+	--- it is now, and only their buckets are hashed again. The first build walks the topic once, giving way as it goes.
 	local function Build(id, d)
 		local st = Topic(id)
 		local gen = d.gen
-		local lists = {}
-		local count = 0
 		local rep = st and st.rep or {}
-		for key in pairs(rep) do
-			local b = Courier.Bucket(key)
-			lists[b] = lists[b] or {}
-			lists[b][#lists[b] + 1] = key
-			count = count + 1
+		if not d.sets then
+			-- the first build: every key, in slices (a write meanwhile is in d.touched, settled just below)
+			local sets, count, walked = {}, 0, 0
+			d.touched = {}
+			for key in pairs(rep) do
+				local b = Courier.Bucket(key)
+				sets[b] = sets[b] or {}
+				sets[b][key] = true
+				count = count + 1
+				walked = walked + 1
+				if walked >= 250 then
+					walked = 0
+					breathe(250)
+					if c.digests[id] ~= d then return false end
+				end
+			end
+			d.sets, d.count = sets, count
+			for b = 1, Courier.BUCKETS do d.buckets[b] = nil end
 		end
+		local sets = d.sets
+		if d.touched and next(d.touched) then
+			local touched = d.touched
+			d.touched = {}
+			for key in pairs(touched) do
+				local b = Courier.Bucket(key)
+				local set = sets[b]
+				local had = set ~= nil and set[key] == true
+				if rep[key] then
+					if not had then
+						sets[b] = set or {}
+						sets[b][key] = true
+						d.count = d.count + 1
+					end
+				elseif had then
+					set[key] = nil
+					d.count = d.count - 1
+				end
+				d.buckets[b] = nil
+			end
+		end
+		local lists = d.lists or {}
+		d.lists = lists
 		local roots = {}
 		for b = 1, Courier.BUCKETS do
 			if not d.buckets[b] then
-				local keys = lists[b] or {}
+				local keys = {}
+				for key in pairs(sets[b] or {}) do keys[#keys + 1] = key end
+				lists[b] = keys
 				table.sort(keys)
 				local parts = {}
 				for i, key in ipairs(keys) do parts[i] = key .. "=" .. Courier.Version(rep[key]) end
@@ -431,8 +481,7 @@ function Courier.New(o)
 			end
 			roots[b] = d.buckets[b]
 		end
-		d.lists, d.count = lists, count
-		d.root = count == 0 and "0" or Hash(table.concat(roots, ","))
+		d.root = d.count == 0 and "0" or Hash(table.concat(roots, ","))
 		return true
 	end
 
@@ -1481,7 +1530,8 @@ function Courier.New(o)
 		local changed = Diff(id, spec, st, snap)
 		stats.scans = stats.scans + 1
 		if #changed > 0 then
-			Dirty(id)
+			-- (12 Dec 2026) each key stamped marks its own bucket: the whole digest is no longer built again for one
+			for _, key in ipairs(changed) do Dirty(id, key) end
 			if #changed <= Courier.BROADCAST_MAX and not spec.private then
 				SendRecords(id, changed, "GUILD", nil, GK.Net.PRIORITY.NOW)
 			end

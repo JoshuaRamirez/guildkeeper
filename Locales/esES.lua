@@ -1624,6 +1624,8 @@ GK.RegisterLocale("esES", true, {
 	["WN_GK_H_INBOX"] = "Cambios hechos con el juego cerrado",
 	["WN_GK_INBOX"] = "Las **excepciones de expulsión puestas con gk-offline** con el juego cerrado se **aplican al conectarte**, con el mismo /gkeeper keep, y cada una **se anuncia en el chat**.",
 	["WN_GK_INBOX2"] = "**Si esa parte de GuildKeeper aún no está activada**, los cambios **esperan** y se te avisa una vez; quitar una excepción a quien no tiene ninguna **no hace nada** y lo dice.",
+	["WN_GK_LIGHTER"] = "La sincronización de hermandad ahora **solo mira lo que cambió** cuando llega una actualización de un compañero, en vez de **todos los contactos compartidos** otra vez: **menos trabajo en cada fotograma**.",
+	["WN_GK_BANDBTN"] = "Al activar o desactivar una franja de nivel, el **botón de búsqueda cambia al instante** con la página de búsqueda.",
 	["WN_GK_H_BANDS"] = "Franjas de nivel listas, y tuyas",
 	["WN_GK_BANDS"] = "Una instalación nueva busca **una franja por nivel** sin configurar nada. Tus **franjas de nivel son tuyas**: un envío ya no las cambia.",
 	["WN_GK_H_PAGES"] = "Las notas de cada versión, una página cada una",

@@ -267,6 +267,25 @@ function Scheduler.Restart()
 	return true
 end
 
+--- One redraw of every surface on the next frame, however many restarts land in this one (11 Dec 2026).
+---
+--- The guild lead: "when i change the active level to start with, it should update the button - do u see?"
+--- The restart below happens the first time anything looks after a band edit -- usually the bands page
+--- redrawing itself -- and told nobody, so the page said "Next: 25 - 25" while the bar's button still said
+--- "Search: Warrior 30-30" until the next search. Deferred, not published here, because the look that finds
+--- the change is itself inside a surface's redraw.
+local redrawQueued = false
+local function RedrawSoon()
+	if redrawQueued or not GK.Bus then return end
+	redrawQueued = true
+	if not (GK.After and GK.After(0, function()
+		redrawQueued = false
+		GK.Bus.Changed()
+	end)) then
+		redrawQueued = false
+	end
+end
+
 --- Restarts the sweep when what it searches has changed since it last looked.
 --- @return boolean whether it restarted
 FollowBands = function()
@@ -277,6 +296,7 @@ FollowBands = function()
 	if first then return false end   -- a database from before this rule: nothing to compare
 	Scheduler.Restart()
 	GK.Debug("bands changed: the sweep starts again at the bottom")
+	RedrawSoon()
 	return true
 end
 

@@ -1642,6 +1642,8 @@ GK.RegisterLocale("enUS", false, {
 	["WN_GK_H_INBOX"] = "Changes made while the game is closed",
 	["WN_GK_INBOX"] = "**Kick exceptions set with gk-offline** while the game is closed are **applied when you log in**, through the same /gkeeper keep, and each one is **said in chat**.",
 	["WN_GK_INBOX2"] = "**If that part of GuildKeeper is not switched on yet**, the changes **wait** and you are told once; clearing an exception for somebody who has none **does nothing** and says so.",
+	["WN_GK_LIGHTER"] = "The guild sync now **only looks at what changed** when a guildmate's update arrives, instead of **all the shared contacts** again: **less work each frame**.",
+	["WN_GK_BANDBTN"] = "After you switch a level band on or off, the **search button changes at once** with the Searching page.",
 	["WN_GK_H_BANDS"] = "Level bands ready, and yours to keep",
 	["WN_GK_BANDS"] = "A new install searches **one band per level** with nothing to set up. Your **level bands are your own**: a push no longer changes them.",
 	["WN_GK_H_PAGES"] = "Every version's notes, one page each",

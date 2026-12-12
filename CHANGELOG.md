@@ -9,6 +9,27 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
 
 ## [Unreleased]
 
+## [0.15.1]
+
+### Fixed
+
+- **Less work per frame for the shared sync's digests** (task:guildkeeper-cpu-spike). A guildmate on 0.15.0 reported
+  CPU spikes and stutter (11 Dec 19:27). Every install carries the recruiters' shared contacts (`gk.contacts`, 31,340
+  records in the guild master's file that night), and a topic's digest, which a guildmate's hello or catch-up page
+  asks for, walked and bucketed every key of the topic again after any change, in one frame (a message handler is no
+  job, so nothing gave way); a scan that stamped one record of mine also threw the whole digest away, so all 32
+  buckets were hashed again. `Core/Courier.lua` Build now keeps each bucket's keys between builds and settles only the
+  keys touched since (Dirty), against the replica as it is; a scan marks only the keys it stamped; the first build
+  walks the topic in slices. Measured at 31,340 contacts (LuaJIT, interpreter only): an arrival then a digest 4.1 ms
+  -> 0.8 ms; a contact of mine changed, scan and digest, 117 ms -> 75 ms. `Tests/digest-work.lua` (11 checks: work per
+  change bounded by one bucket, the digest equal to one built from nothing after adds, changes and removals, the first
+  build giving way). Not yet confirmed as the guildmate's whole cause; see the task.
+- **The search button follows the level bands at once** (task:guildkeeper-search-button-follows-bands). Switching a
+  custom band on or off (a row's box, All/None/On/Off, a pattern, Undo) restarted the sweep at the bottom but told
+  nobody, so the Searching page said "Next: 25 - 25" while the bar's button still said "Search: Warrior 30-30" until
+  the next search. The restart (`Scheduler` FollowBands) now asks every surface to redraw on the next frame, so the
+  button and the next search change with the page. `Tests/run.lua`, "bands follow".
+
 ## [0.15.0]
 
 ### Added
