@@ -119,15 +119,102 @@ local dispatcher = Lib.Events.New({
 --- written can become a hard error at login after an update. Since this runs
 --- during PLAYER_LOGIN, an unguarded call takes the whole addon down before
 --- any of it loads. Guarded, the addon loses one signal and says so.
+-- ---------------------------------------------------------------------------
+-- The CPU meter, /gk perf (0.15.2)
+-- ---------------------------------------------------------------------------
+-- A guildmate, 11 Dec 21:22, of the stutter: "the whole time its on". Nothing in the addon could say what it was
+-- spending, so the next report has numbers: /gk perf starts the meter, and while it runs every event handler, every
+-- timer and the frame drivers (GK.PerfWrap) are timed with the client's clock and charged to where they were
+-- registered. Off (the default) a handler costs one test of a flag and a timer nothing at all.
+local perf = { on = false, sites = {}, started = 0, startedAt = 0 }
+GK.Perf = perf
+
+local function PerfNow()
+	local clock = rawget(_G, "debugprofilestop")
+	if type(clock) == "function" then return clock() end
+	return 0
+end
+
+--- Charges `ms` milliseconds to `site`.
+function perf.Charge(site, ms)
+	local s = perf.sites[site]
+	if not s then
+		s = { site = site, calls = 0, ms = 0, worst = 0, over = 0 }
+		perf.sites[site] = s
+	end
+	s.calls = s.calls + 1
+	s.ms = s.ms + ms
+	if ms > s.worst then s.worst = ms end
+	if ms > perf.FRAME_MS then s.over = s.over + 1 end
+end
+perf.FRAME_MS = 16   -- one frame at 60 frames a second: a single call past it is a stutter of its own
+
+--- Where a function was registered from, as "Folder/File.lua:line" (`level` as debug.getinfo counts).
+function perf.Origin(level)
+	-- the client's debugstack: one line naming the file and line `level` calls up from here
+	local stack = rawget(_G, "debugstack")
+	local line = type(stack) == "function" and stack(level + 1, 1, 0) or nil
+	if type(line) ~= "string" then return "?" end
+	line = line:gsub("\\", "/")
+	local file, num = line:match("([^%[%]\"@:]+%.lua)[\"%]]*:(%d+)")
+	if not file then return "?" end
+	return (file:match("[Aa]dd[Oo]ns/(.+)$") or file) .. ":" .. num
+end
+
+--- `fn` timed under `site` while the meter runs; as `fn` itself while it does not.
+function GK.PerfWrap(site, fn)
+	return function(...)
+		if not perf.on then return fn(...) end
+		local t0 = PerfNow()
+		fn(...)
+		perf.Charge(site, PerfNow() - t0)
+	end
+end
+
+--- Starts (or restarts) the meter with nothing charged yet.
+function perf.Start()
+	perf.sites = {}
+	perf.on = true
+	perf.started = PerfNow()
+	perf.startedAt = (rawget(_G, "GetTime") or function() return 0 end)()
+end
+
+function perf.Stop() perf.on = false end
+
+--- What the meter found: seconds measured, the total milliseconds, and the sites, costliest first.
+function perf.Report()
+	local list, total = {}, 0
+	for _, s in pairs(perf.sites) do
+		list[#list + 1] = s
+		total = total + s.ms
+	end
+	table.sort(list, function(a, b)
+		if a.ms ~= b.ms then return a.ms > b.ms end
+		return a.site < b.site
+	end)
+	local seconds = (rawget(_G, "GetTime") or function() return 0 end)() - perf.startedAt
+	return { seconds = seconds, total = total, sites = list }
+end
+
+-- each (event, handler) wrapped once, so GK.Off finds the handler GK.On registered
+local perfWrapped = {}
+
 function GK.On(event, fn)
-	return dispatcher:On(event, fn)
+	if type(fn) ~= "function" then return dispatcher:On(event, fn) end
+	perfWrapped[event] = perfWrapped[event] or setmetatable({}, { __mode = "k" })
+	local wrapped = perfWrapped[event][fn]
+	if not wrapped then
+		wrapped = GK.PerfWrap(event .. " " .. perf.Origin(2), fn)
+		perfWrapped[event][fn] = wrapped
+	end
+	return dispatcher:On(event, wrapped)
 end
 
 --- GK.On for an event that may not exist in this client (the chat recorder's long list, ChatRecorder's rule:
 --- one missing event must not stop the rest): false, and nothing said, when the client lacks it.
 function GK.OnIfPresent(event, fn)
 	quietMissing = true
-	local ok = dispatcher:On(event, fn)
+	local ok = GK.On(event, fn)
 	quietMissing = false
 	return ok
 end
@@ -146,7 +233,8 @@ end
 --- switched off takes back what it registered). The frame stops listening for the event
 --- when its last handler goes.
 function GK.Off(event, fn)
-	dispatcher:Off(event, fn)
+	local wrapped = perfWrapped[event] and perfWrapped[event][fn]
+	dispatcher:Off(event, wrapped or fn)
 end
 
 
@@ -251,6 +339,8 @@ end
 --- C_Timer exists on every client this addon loads on, so this is a guard on a
 --- wrong branch, not a change anyone sees.
 function GK.After(delay, fn)
+	-- timed only while /gk perf runs: the caller is looked up then, never otherwise
+	if perf.on and type(fn) == "function" then fn = GK.PerfWrap("timer " .. perf.Origin(2), fn) end
 	if Lib.Timer.After(delay, fn) then return true end
 	GK.Warn(L["ERR_API_MISSING"], "C_Timer.After")
 	return false

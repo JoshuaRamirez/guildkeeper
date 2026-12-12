@@ -388,7 +388,40 @@ function Diagnostics.SavedQueueLine()
 		s.expired or 0, s.watch or 0, s.contacted or 0, s.replied or 0, s.member or 0, s.damaged or 0, save)
 end
 
+-- THE CPU METER (0.15.2): the first /gkeeper perf starts it, the next prints what it found and keeps it running,
+-- "/gkeeper perf off" stops it. What a stutter report needs, in one paste (Core/Core.lua, GK.Perf).
+function Diagnostics.Perf(rest)
+	local perf = GK.Perf
+	local word = tostring(rest or ""):lower()
+	if word == "off" then
+		perf.Stop()
+		GK.Print(L["PERF_STOPPED"])
+		return
+	end
+	if not perf.on or word == "reset" then
+		perf.Start()
+		GK.Print(L["PERF_STARTED"])
+		return
+	end
+	local r = perf.Report()
+	if #r.sites == 0 then
+		GK.Print(L["PERF_NONE"])
+		return
+	end
+	local over = 0
+	for _, s in ipairs(r.sites) do over = over + s.over end
+	local seconds = math.max(1, r.seconds)
+	GK.Print(format(L["PERF_HEADER"], seconds, r.total, r.total / seconds, over, perf.FRAME_MS))
+	for i = 1, math.min(8, #r.sites) do
+		local s = r.sites[i]
+		GK.Print(format(L["PERF_LINE"], s.ms, s.calls, s.worst, s.site))
+	end
+end
+
 function Diagnostics:OnInit()
+	if GK.SlashCommands and GK.SlashCommands.Register then
+		GK.SlashCommands.Register("perf", L["CMD_HELP_PERF"], Diagnostics.Perf)
+	end
 	if GK.SlashCommands and GK.SlashCommands.AddDiagnostic then
 		GK.SlashCommands.AddDiagnostic(function()
 			for _, line in ipairs(Diagnostics.Lines()) do GK.Print(line) end

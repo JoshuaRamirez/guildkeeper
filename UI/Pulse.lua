@@ -79,11 +79,13 @@ end
 function Pulse:OnEnable()
 	driver = CreateFrame("Frame")
 
+	-- timed by /gk perf (0.15.2) like the events and timers
+	local TimedStep = GK.PerfWrap and GK.PerfWrap("Pulse OnUpdate", Step) or Step
 	driver:SetScript("OnUpdate", function(_, delta)
 		elapsed = elapsed + delta
 		if elapsed < INTERVAL then return end
 		elapsed = 0
-		Step()
+		TimedStep()
 	end)
 end
 

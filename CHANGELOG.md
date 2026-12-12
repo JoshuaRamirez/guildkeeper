@@ -9,6 +9,35 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
 
 ## [Unreleased]
 
+## [0.15.2]
+
+### Added
+
+- **`/gkeeper perf`, a CPU meter** (task:guildkeeper-constant-cpu). The first `/gkeeper perf` starts it, the next prints
+  the seconds measured, the milliseconds spent, the calls past one frame (16 ms) and the eight costliest places, each
+  as the event or timer and the file and line it was registered from; `/gkeeper perf off` stops it. `Core/Core.lua`
+  GK.Perf: GK.On wraps each handler once (a flag test when off; GK.Off finds the wrapper), GK.After wraps a timer only
+  while the meter runs, and GK.PerfWrap times the Pulse's frame driver.
+
+### Fixed
+
+- **Steady load while the addon is on** (task:guildkeeper-constant-cpu). A guildmate, 11 Dec 21:22, of the stutter
+  after 0.15.0: "the whole time its on". Measured as a member over a copy of the guild master's saved file with a
+  900-member roster, a roster update every 2 s and chat every second (LuaJIT, interpreter only), the core alone spent
+  733 ms of CPU a minute, worst call 14 ms; now 124 ms a minute, worst call 2.2 ms.
+  - `Data/WatchList.lua`: a burst of roster updates queues one check (CheckRosterSoon), and the check compares a name
+    against the list only when the list gained or changed an entry (Add, Update, Merge) or the name's guid is new; it
+    compared every member against every listed name, about 9 ms at 900 members, once per update.
+  - `UI/RosterBar.lua` Settle: with nothing pressed waiting, a roster update works the next click out again at most
+    every RosterBar.ROSTER_GAP (10) seconds; every update did, about 8 ms at 900 members.
+  - `Core/SyncCatalog.lua`: the scan after guildmates' records were written in (ScanTaken) runs at most once per topic
+    each Sync.SCAN_GAP (15) seconds; it ran one second after every delivery. Sync.Touch still scans within a second.
+  - `Core/Courier.lua` Snapshot: a topic's snapshot runs in a coroutine of its own and is handed `give(units)`, so a
+    snapshot that takes it is spread over frames; `Pipeline/Claims.lua` contacts snapshot and Own give way every 100
+    records. 30,000 contacts were copied in one frame, 65 to 160 ms.
+  - `Tests/steady-load.lua` (25 checks, in suites.txt): failed first on main (10 checks for a burst, 400 compares of an
+    unchanged roster, 9 scans for 30 deliveries, no sliced snapshot, no meter).
+
 ## [0.15.1]
 
 ### Fixed

@@ -670,6 +670,22 @@ end
 local function Clock() return GK.API.GetTime() or 0 end
 
 local topicQueued = {}
+local takenQueued, takenLast = {}, {}
+
+--- The scan after guildmates' records were written in (0.15.2): at most one per topic each Sync.SCAN_GAP seconds.
+--- It only adopts what was written in, so nothing waits on it; at one a second, a member whose recruiters add
+--- contacts all evening scanned the whole topic about every second they did. A prompt scan already queued
+--- (Sync.Touch) covers it.
+local function ScanTaken(id)
+	if not live or topicQueued[id] or takenQueued[id] then return end
+	takenQueued[id] = true
+	local wait = math.max(1, Sync.SCAN_GAP - (Clock() - (takenLast[id] or -math.huge)))
+	GK.After(wait, function()
+		takenQueued[id] = nil
+		takenLast[id] = Clock()
+		if live then Runner().Add(function() if live then live.Scan(id) end end, "scan:" .. id) end
+	end)
+end
 
 local function ScanSoon(id)
 	if not live then return end
@@ -754,7 +770,7 @@ function Sync.Start()
 		member = GK.Net.Member, now = GK.Now, state = state, catalog = Sync.catalog, version = GK.version,
 		trustRank = function() return tonumber(GK.Config.Get("roster.trustRank")) or 1 end,
 		note = GK.Diagnostics and GK.Diagnostics.Note,
-		taken = function(id) ScanSoon(id) end,
+		taken = function(id) ScanTaken(id) end,
 		-- a follow-up hello is a job too: never sent in combat or PvP, and its digest built in slices
 		after = function(delay, fn) GK.After(delay, function() Runner().Add(fn) end) end,
 		breathe = function(units) Runner().Breathe(units) end,

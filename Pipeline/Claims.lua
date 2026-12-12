@@ -659,10 +659,11 @@ function Claims.TopicSpec(board, own, window)
 		id = Claims.TOPIC, addon = "GuildKeeper", title = "SYNC_T_CONTACTS", trust = "open",
 		available = function() return board() ~= nil end,
 		owner = function(key) return key:match("^([^|]+)|") end,
-		snapshot = function()
+		snapshot = function(give)
 			local out, b = {}, board()
 			if not b then return out end
-			for _, c in ipairs(own() or {}) do
+			for i, c in ipairs(own(give) or {}) do
+				if give and i % 100 == 0 then give(100) end
 				local pk = PrimaryKey(c.n, c.r, c.g)
 				if pk then out[b.me .. "|" .. pk] = { n = c.n, r = c.r, g = c.g, t = c.t, w = c.w } end
 			end
@@ -757,7 +758,9 @@ Claims.Skew = Skew
 
 --- My own contacts within the window, from the ledger (which outlives a /reload), each dated by the realm's clock:
 --- its own time moved by the clocks' skew (Skew).
-local function Own()
+--- `give(units)`, when passed, gives way part-way through (the courier's snapshot, 0.15.2): the ledger can hold tens of
+--- thousands of entries, and walking them all in one frame was a hitch of up to a tenth of a second on every scan.
+local function Own(give)
 	local Ledger = GK.Ledger
 	local bucket = Ledger and Ledger.Bucket and Ledger.Bucket(Ledger.GuildKey())
 	if not bucket then return {} end
@@ -766,8 +769,10 @@ local function Own()
 	-- hash) is the same as before 2026-12-09, so nothing already shared is sent again
 	local days = WindowDays()
 	local w = days ~= Claims.WINDOW_DAYS and days or nil
-	local skew
+	local skew, seen = nil, 0
 	for _, e in pairs(bucket.entries or {}) do
+		seen = seen + 1
+		if give and seen % 100 == 0 then give(100) end
 		if type(e) == "table" and type(e.lastContact) == "number" and now - e.lastContact < window
 			and (e.name or e.guid) then
 			skew = skew or Skew()

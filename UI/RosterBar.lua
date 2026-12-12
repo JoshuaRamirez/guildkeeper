@@ -210,6 +210,7 @@ end
 -- the last answer, like the ready counts (Roster.READY_TTL, 60 seconds), unless something it depends on changed (a
 -- roster read, a press, a settle, the rules or the kick lists: RosterBar.Invalidate, called with the counts').
 local CACHE_SECONDS = 60
+RosterBar.ROSTER_GAP = 10   -- seconds: a roster update works the next click out again at most this often (0.15.2)
 local cachedAt = nil
 local cacheUntil = nil   -- the soonest end of a timed exception, when sooner than the cache's own minute
 
@@ -338,16 +339,20 @@ end
 
 --- On every roster read: settles what is pending on each list, says what was done, and redraws.
 function RosterBar.Settle()
-	cachedAt = nil
 	local waiting = false
 	for _, spec in ipairs(ORDER) do
 		if GK.IsActive(spec.capability) and spec.list().Locked() then waiting = true end
 	end
-	-- nothing pressed is waiting to be seen: the roster is read only when the next click is worked out
+	-- nothing pressed is waiting to be seen: the roster is read only when the next click is worked out, and that
+	-- at most once each RosterBar.ROSTER_GAP seconds (0.15.2). Working it out costs about 8 ms at 900 members, and
+	-- the client sends roster updates all evening (a member changing zone is one): every one of them worked it out.
 	if not waiting then
+		local clock = GK.Now()
+		if not cachedAt or clock < cachedAt or clock - cachedAt >= RosterBar.ROSTER_GAP then cachedAt = nil end
 		RosterBar.Refresh()
 		return
 	end
+	cachedAt = nil
 	local roster, _, complete = GK.Demote.ReadRoster()
 	local byName = {}
 	for _, rec in ipairs(roster) do byName[rec.name] = rec end

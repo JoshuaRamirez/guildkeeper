@@ -210,6 +210,7 @@ function WatchList.Add(fields)
 		evidence = fields.evidence or L["WATCH_EVIDENCE_GK"],
 	})
 	Store()[entry.id] = entry
+	WatchList.ListChanged()
 	-- Out of the queue at once: whoever was waiting there is not whispered. The watch list does not reach
 	-- into Recruiting's queue (2.10.0, plan 1.3.11): it shares the new listing on the bus, and the queue,
 	-- when there is one, removes the person itself (Pipeline/Queue.lua).
@@ -222,6 +223,7 @@ function WatchList.Update(id, fields)
 	local entry = WatchList.Get(id)
 	if not entry then return nil, L["WATCH_NO_ENTRY"] end
 	Apply(entry, fields or {})
+	WatchList.ListChanged()
 	GK.Bus.Changed()
 	return entry
 end
@@ -350,6 +352,7 @@ function WatchList.Merge(entries)
 			end
 		end
 	end
+	if changed > 0 then WatchList.ListChanged() end
 	return changed
 end
 
@@ -367,17 +370,34 @@ local function OnChannel(_, sender, _, _, _, _, _, _, _, _, _, guid)
 	WatchList.Notice("chat", sender, nil, guid)
 end
 
+-- THE ROSTER CHECK'S MEMORY (0.15.2). Every roster update compared every member against every listed name (the
+-- loose "maybe" match included), about 9 ms a time at 900 members, and the client sends roster updates all evening.
+-- A name is checked again only when the list gained or changed an entry (Add, Update, Merge: a removal can only take
+-- a match away, and a match found is warned once a session anyway), when the store was replaced, and when its guid
+-- is not the one it was checked with.
+local checked, checkedGuid, checkedStore, listVersion = {}, {}, nil, 0
+
+--- The list may have changed: every name is checked again at the next roster check.
+function WatchList.ListChanged() listVersion = listVersion + 1 end
+
 --- Every listed person in the roster, warned once per session each.
 function WatchList.CheckRoster()
 	if not GK.Census or not GK.Census.Current then return 0 end
+	local store = Store()
+	if checkedStore ~= store then checked, checkedGuid, checkedStore = {}, {}, store end
 	local warned = 0
 	for _, record in ipairs(GK.Census.Current()) do
-		local how, entry = WatchList.Match(record.name, record.realm, record.guid)
+		local name = record.name
+		-- the same name and guid against the same list gives the same answer, and its warning is given already
+		local fresh = name == nil or checked[name] ~= listVersion or checkedGuid[name] ~= (record.guid or false)
+		if name ~= nil then checked[name], checkedGuid[name] = listVersion, record.guid or false end
+		local how, entry
+		if fresh then how, entry = WatchList.Match(name, record.realm, record.guid) end
 		if how and entry then
-			local key = (entry.id or "?") .. "|" .. (WatchList.Norm(record.name) or "?")
+			local key = (entry.id or "?") .. "|" .. (WatchList.Norm(name) or "?")
 			if not rosterWarned[key] then
 				rosterWarned[key] = true
-				if WatchList.Notice("roster", record.name, record.realm, record.guid) then
+				if WatchList.Notice("roster", name, record.realm, record.guid) then
 					warned = warned + 1
 				end
 			end
@@ -390,6 +410,19 @@ end
 function WatchList.ResetSession()
 	rosterWarned = {}
 	quietUntil = {}
+	checked, checkedGuid = {}, {}
+end
+
+--- One check a moment after a burst of roster updates (0.15.2): each update queued its own check before, so a
+--- burst of ten ran ten. The delay is as before: this module's handler runs before the census has read the update.
+local checkQueued = false
+function WatchList.CheckRosterSoon()
+	if checkQueued then return false end
+	checkQueued = GK.After(1, function()
+		checkQueued = false
+		WatchList.CheckRoster()
+	end) and true or false
+	return checkQueued
 end
 
 -- ---------------------------------------------------------------------------
@@ -463,5 +496,5 @@ function WatchList:OnEnable()
 	GK.On("CHAT_MSG_CHANNEL", OnChannel)
 	-- A moment after the update: this module loads before Roster/Census.lua,
 	-- so its handler runs first, against the census of the update before.
-	GK.On("GUILD_ROSTER_UPDATE", function() GK.After(1, WatchList.CheckRoster) end)
+	GK.On("GUILD_ROSTER_UPDATE", WatchList.CheckRosterSoon)
 end

@@ -1501,6 +1501,23 @@ function Courier.New(o)
 	end
 
 	--- Scans one data topic (or every one, `id` nil) and sends what changed. Returns how many records were stamped.
+	--- A topic's snapshot, in slices (0.15.2). The snapshot runs in a coroutine of its own and is handed `give(units)`;
+	--- each time it gives way this scan breathes, so a snapshot of tens of thousands of records (a recruiter's
+	--- contacts) is spread over frames instead of holding one. A snapshot that takes no `give` runs as before, in one
+	--- go. Its own coroutine rather than a pcall: the client's Lua cannot yield across a pcall, and a raise inside the
+	--- coroutine is caught by resume just as pcall caught it. Returns ok and the snapshot (or the error).
+	local function Snapshot(spec)
+		local co = coroutine.create(spec.snapshot)
+		local function give(units) coroutine.yield(units or 1) end
+		local ok, res = coroutine.resume(co, give)
+		while ok and coroutine.status(co) == "suspended" do
+			breathe(type(res) == "number" and res or 1)
+			ok, res = coroutine.resume(co)
+		end
+		return ok, res
+	end
+	c.Snapshot = Snapshot
+
 	function c.Scan(id)
 		if id == nil then
 			local total = 0
@@ -1524,7 +1541,7 @@ function Courier.New(o)
 		if not (spec.private and not Trusted(MyRank())) then Topic(id, true) end
 		if spec.trust == "trusted" and not Trusted(MyRank()) then return 0 end
 		local started = ms()
-		local ok, snap = pcall(spec.snapshot)
+		local ok, snap = Snapshot(spec)
 		if not ok or type(snap) ~= "table" then return 0 end
 		local st = Topic(id, true)
 		local changed = Diff(id, spec, st, snap)

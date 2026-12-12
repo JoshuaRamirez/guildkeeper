@@ -213,6 +213,7 @@ and its Info button becomes **Flyer**, a one-whisper "take my flyer anyway" you 
 | `/gkeeper trialrank <n>` | set which rank promotions consider |
 | `/gkeeper new [addon]` | show again what is new in this update, for every installed addon or one (`recruiter`, `welcomer`, `kicker`, `promoter`, `core`) |
 | `/gkeeper diag` | print everything a bug report needs, in one paste |
+| `/gkeeper perf` | measure what GuildKeeper spends of the CPU: type it, play a few minutes, type it again and send what it prints (`/gkeeper perf off` stops it) |
 | `/gkeeper config` | open the options panel |
 | `/gkeeper set <name> <value>` | change one setting directly |
 | `/gkeeper reset <setting>` | restore a setting to its default |
