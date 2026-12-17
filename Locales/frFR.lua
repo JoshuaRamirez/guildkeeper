@@ -1634,6 +1634,8 @@ GK.RegisterLocale("frFR", true, {
 	["WN_GK_H_STEADY"] = "Moins de travail tant qu'il tourne",
 	["WN_GK_STEADY"] = "GuildKeeper travaillait un peu **à chaque mise à jour de la liste de guilde**, et une guilde en envoie toute la soirée. Il **ne vérifie plus que les nouveaux noms** contre la liste des exclus, recalcule la barre du roster au plus **toutes les dix secondes**, et répartit les contacts partagés sur **plusieurs images** : **plus de saccades** dues à GuildKeeper pendant que vous jouez.",
 	["WN_GK_PERF"] = "Si le jeu saccade encore, tapez **/gkeeper perf**, jouez quelques minutes, tapez-le à nouveau et **envoyez ce qui s'affiche** à un officier.",
+	["WN_GK_H_CROWD"] = "Fluide dans les endroits bondés",
+	["WN_GK_CROWD"] = "GuildKeeper comparait **chaque nom qui parlait dans les canaux commerce et général** à la liste des personnes retirées, un par un, soit **des dizaines de lignes par seconde à l'hôtel des ventes**. La liste est maintenant **indexée** et **chaque réponse est retenue** : **l'hôtel des ventes et les trajets en vol** ne ralentissent plus le jeu.",
 	["WN_GK_BANDBTN"] = "Quand tu actives ou désactives une tranche de niveaux, le **bouton de recherche change aussitôt** avec la page de recherche.",
 	["WN_GK_H_BANDS"] = "Tranches de niveaux prêtes, et à vous",
 	["WN_GK_BANDS"] = "Une nouvelle installation cherche **une tranche par niveau**, sans réglage. Vos **tranches de niveaux sont à vous** : un envoi ne les change plus.",
@@ -1772,4 +1774,8 @@ GK.RegisterLocale("frFR", true, {
 
 	["WN_V0_12_4_H"] = "Les exceptions de renvoi passent les mêmes quatre contrôles",
 	["WN_V0_12_4_1"] = "Les **exceptions et retraits d'exceptions** venus d'autres GuildKeeper passent maintenant **les quatre mêmes contrôles** ; ceux venant d'en dessous des **rangs de confiance** sont **refusés tout de suite**.",
+
+	-- Candidate Queue Status and Age columns ------------------------------
+	["QUEUE_COL_STATUS"] = "Statut",
+	["QUEUE_COL_AGE"] = "Âge",
 })

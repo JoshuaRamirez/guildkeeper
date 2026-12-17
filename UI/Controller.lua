@@ -466,6 +466,7 @@ function Controller:OnEnable()
 			level = entry.level,
 			source = "reply",
 			reply = text,
+			replyAt = tonumber(entry.lastReplyAt or entry.repliedAt) or time(),
 		})
 	end
 end

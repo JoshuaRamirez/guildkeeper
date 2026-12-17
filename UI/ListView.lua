@@ -22,6 +22,7 @@ select(2, ...).Loaded[#select(2, ...).Loaded + 1] = "UI/ListView.lua" -- stamp
 --     columns = { { key, label = "<text>", x, w, font, text = fn(rec), color = fn(rec) -> r, g, b,
 --                   sortable = true }, ... },
 --     rowHeight = 20,
+--     key     = fn(rec) -> id,   -- optional: keeps the top visible row in place when rows arrive above it
 --     tick    = { get = fn(rec) -> bool, onClick = fn(rec, index) },   -- a tick box per row
 --     why     = fn(rec) -> reason or nil,   -- a reason greys the row; shown in its tooltip
 --     tooltip = fn(rec) -> { { text, r, g, b }, ... } or nil,
@@ -63,6 +64,7 @@ function ListView.New(parent, opts)
 	opts = opts or {}
 	local rowH = opts.rowHeight or 20
 	local columns = opts.columns or {}
+	local keyFn = type(opts.key) == "function" and opts.key or nil
 	local view = { entries = {}, kind = nil }
 
 	local frame = GK.CreateFrame("Frame", nil, parent)
@@ -129,6 +131,7 @@ function ListView.New(parent, opts)
 	body:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -headerH)
 	body:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, 0)
 	view.body = body
+	view.headerH = headerH
 
 	-- ------------------------------------------------------------------- rows
 	local function Text(row, font, x, width)
@@ -199,6 +202,27 @@ function ListView.New(parent, opts)
 		if opts.fill then opts.fill(row, rec) end
 	end
 
+	--- Keeps the top visible row in place when records are added or removed above a scrolled view.
+	local function AnchoredOffset(oldEntries, newEntries, oldPx)
+		if not keyFn or oldPx <= 0 or #newEntries == 0 then return nil end
+		local first = math.min(#oldEntries, math.floor(oldPx / rowH) + 1)
+		local newAt = {}
+		for i = 1, #newEntries do
+			local k = keyFn(newEntries[i].rec)
+			if k ~= nil then newAt[k] = i end
+		end
+		local prevOld, prevNew
+		for i = first - 1, 1, -1 do
+			local at = newAt[keyFn(oldEntries[i].rec)]
+			if at then prevOld, prevNew = i, at break end
+		end
+		local firstNew = newAt[keyFn(oldEntries[first].rec)]
+		if firstNew and (not prevNew or firstNew > prevNew) then
+			return oldPx + (firstNew - first) * rowH
+		end
+		return prevNew and (oldPx + (prevNew - prevOld) * rowH) or 0
+	end
+
 	-- ------------------------------------------------- the client's ScrollBox
 	local kit = opts.kit
 	if kit == nil then kit = GK.ScrollBoxKit() end
@@ -229,10 +253,17 @@ function ListView.New(parent, opts)
 		view.box, view.bar, view.wheelTarget = box, bar, box
 
 		function view:SetData(records)
+			local oldEntries = self.entries
+			local oldPx = keyFn and box.GetDerivedScrollOffset and box:GetDerivedScrollOffset() or 0
 			local entries = {}
 			for i = 1, #(records or {}) do entries[i] = { rec = records[i], index = i } end
 			self.entries = entries
 			box:SetDataProvider(kit.CreateDataProvider(entries), kit.retain)
+			local targetPx = AnchoredOffset(oldEntries, entries, oldPx)
+			if targetPx and box.GetDerivedScrollRange and box.SetScrollPercentage then
+				local range = box:GetDerivedScrollRange()
+				box:SetScrollPercentage(range > 0 and math.max(0, math.min(1, targetPx / range)) or 0, kit.noInterp)
+			end
 		end
 
 		function view:Refresh()
@@ -335,13 +366,16 @@ function ListView.New(parent, opts)
 	view.wheelTarget = body
 
 	function view:SetData(records)
+		local oldEntries = self.entries
 		local entries = {}
 		for i = 1, #(records or {}) do entries[i] = { rec = records[i], index = i } end
 		self.entries = entries
+		local targetPx = AnchoredOffset(oldEntries, entries, pos)
+		if targetPx then pos = math.floor(targetPx + 0.5) end
 		local range = Range()
+		pos = math.max(0, math.min(range, pos))
 		slider:SetMinMaxValues(0, range)
 		slider:SetShown(range > 0)
-		if pos > range then pos = range end
 		slider:SetValue(pos)
 		Layout()
 	end

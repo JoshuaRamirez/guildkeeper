@@ -111,6 +111,10 @@ end
 -- Membership
 -- ---------------------------------------------------------------------------
 
+local function CopyReplyAt(into, from)
+	if type(from.replyAt) == "number" then into.replyAt = from.replyAt end
+end
+
 --- The whole admission decision, in ONE place.
 ---
 --- `defer` suppresses the re-sort so a batch can sort once at the end; it
@@ -192,6 +196,7 @@ local function Admit(candidate, defer)
 				existing.reply = candidate.reply
 				existing.hasFollowUp = nil
 			end
+			CopyReplyAt(existing, candidate)
 			existing.heardSaying = candidate.heardSaying or existing.heardSaying
 			existing.message = candidate.message or existing.message
 			if not defer then Sort() end
@@ -201,6 +206,7 @@ local function Admit(candidate, defer)
 			existing.reply = candidate.reply
 			existing.hasFollowUp = nil
 		end
+		CopyReplyAt(existing, candidate)
 		return existing, "already-queued", false
 	end
 

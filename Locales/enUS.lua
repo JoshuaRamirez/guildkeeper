@@ -1652,6 +1652,8 @@ GK.RegisterLocale("enUS", false, {
 	["WN_GK_H_STEADY"] = "Less work all the time it is on",
 	["WN_GK_STEADY"] = "GuildKeeper did a little work **every time the guild roster updated**, and a guild sends those all evening. It now **checks only new names** against the removed list, works out the roster bar at most **every ten seconds**, and spreads the shared contacts over **many frames**: **no more stutter** from GuildKeeper while you play.",
 	["WN_GK_PERF"] = "If the game still stutters, type **/gkeeper perf**, play a few minutes, type it again and **send what it prints** to an officer.",
+	["WN_GK_H_CROWD"] = "Smooth in crowded places",
+	["WN_GK_CROWD"] = "GuildKeeper looked up **every name that spoke in the trade and general channels** against the removed list, one by one, which is **tens of lines a second at the auction house**. It now keeps the list **indexed** and **remembers each answer**: the **auction house and flight paths** no longer slow the game.",
 	["WN_GK_BANDBTN"] = "After you switch a level band on or off, the **search button changes at once** with the Searching page.",
 	["WN_GK_H_BANDS"] = "Level bands ready, and yours to keep",
 	["WN_GK_BANDS"] = "A new install searches **one band per level** with nothing to set up. Your **level bands are your own**: a push no longer changes them.",
@@ -1791,4 +1793,8 @@ GK.RegisterLocale("enUS", false, {
 
 	["WN_V0_12_4_H"] = "Kick exceptions get the same four checks",
 	["WN_V0_12_4_1"] = "**Kick exceptions and removals** from other GuildKeepers now pass **the same four checks**; one from below the **trusted ranks** is **refused at once**.",
+
+	-- Candidate Queue Status and Age columns ------------------------------
+	["QUEUE_COL_STATUS"] = "Status",
+	["QUEUE_COL_AGE"] = "Age",
 })

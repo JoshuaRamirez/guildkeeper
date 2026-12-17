@@ -89,6 +89,13 @@ local waitCheck             -- "Wait for the join" on the invite bar (2.7.0)
 local nextInviteKey = nil   -- the row the next /ginvite is for (2.7.0)
 local waitTickSeq = 0
 local OpenWaitingBar, AdvanceInvite
+local sortState = { key = nil, desc = false, ageSeq = 0, ageTicking = false }
+
+local VALID_SORTS = { status = true, age = true, name = true }
+
+local function HeaderHeight()
+	return (listView and listView.headerH) or 0
+end
 
 --- 75 -> "1:15".
 local function Clock(seconds)
@@ -194,17 +201,118 @@ local function BuildCombinedList()
 	return combined
 end
 
+local function LastMessageAt(c)
+	if not c then return nil end
+	local best = GK.WhisperWindow and GK.WhisperWindow.LastInboundAt and GK.WhisperWindow.LastInboundAt(c) or nil
+	local function take(v)
+		local t = tonumber(v)
+		if t and (not best or t > best) then best = t end
+	end
+	take(c.replyAt)
+	local entry = c.key and GK.Ledger and GK.Ledger.Get and GK.Ledger.Get(c.key) or nil
+	if entry then
+		take(entry.lastReplyAt)
+		if c.source == "reply" or c.isQuestion or c.reply ~= nil or c.saidNo then
+			take(entry.repliedAt)
+		end
+	end
+	return best
+end
+
+-- reach-audit: queried by unit tests.
+--- Formats elapsed seconds since a player's last message as two digits and a unit: 01s..59s, 01m..59m, 01h..23h, 01d+.
+function QueueFrame.FormatAge(seconds)
+	if seconds == nil then return "" end
+	local s = math.max(0, math.floor(tonumber(seconds) or 0))
+	if s < 60 then return format("%02ds", math.max(1, s)) end
+	if s < 3600 then return format("%02dm", math.floor(s / 60)) end
+	if s < 86400 then return format("%02dh", math.floor(s / 3600)) end
+	return format("%02dd", math.floor(s / 86400))
+end
+
+local function CandidateBadge(c)
+	local mark = c.invite
+	local inviteState = mark and mark.state or nil
+	local saidNo = c.saidNo == true
+	local badge = (inviteState and MARK_BADGE[inviteState] and L[MARK_BADGE[inviteState]])
+		or (saidNo and L["QUEUE_MARK_NO"])
+		or (c.isQuestion and "[QUESTION]" or (SOURCE_BADGE[c.source] or "[WHO]"))
+	local state = GK.QueueStates.Classify({
+		watchMark = GK.WatchList and GK.WatchList.Mark(c.name, c.realm, c.guid) or "",
+		inviteState = inviteState,
+		saidNo = saidNo or nil,
+		source = c.source or "who",
+		forceInvite = c.forceInvite or nil,
+		hasFollowUp = c.hasFollowUp or nil,
+		isQuestion = c.isQuestion or nil,
+		answered = c.answered or nil,
+		infoSentAt = GK.Ledger.InfoSentAt(c),
+		inbound = (c.inbound or c.source == "reply" or c.isQuestion == true) and true or false,
+	})
+	if state == "infoSent" then badge = L["QUEUE_MARK_INFO"] end
+	return badge
+end
+
+local function SortFilteredList(list)
+	local key, desc = sortState.key, sortState.desc
+	if not key or #list <= 1 then return list end
+	local copy, idx, val = {}, {}, {}
+	local now = time()
+	for i = 1, #list do
+		local c = list[i]
+		copy[i], idx[c] = c, i
+		if key == "age" then
+			local at = LastMessageAt(c)
+			val[c] = at and math.max(0, now - at) or nil
+		elseif key == "status" then
+			val[c] = (CandidateBadge(c) or ""):lower()
+		else
+			val[c] = (c.name or ""):lower()
+		end
+	end
+	table.sort(copy, function(a, b)
+		local av, bv = val[a], val[b]
+		if key == "age" then
+			if av == nil and bv == nil then return idx[a] < idx[b] end
+			if av == nil then return false end
+			if bv == nil then return true end
+		end
+		if av ~= bv then
+			if desc then return av > bv end
+			return av < bv
+		end
+		return idx[a] < idx[b]
+	end)
+	return copy
+end
+
+-- reach-audit: queried by unit tests.
+function QueueFrame.GetSort()
+	return sortState.key, sortState.desc
+end
+
+-- reach-audit: queried by unit tests.
+function QueueFrame.SetSort(key, desc)
+	if key ~= nil and not VALID_SORTS[key] then return false end
+	sortState.key = key
+	sortState.desc = (key ~= nil and desc) and true or false
+	if listView then listView:SetSort(sortState.key, sortState.desc) end
+	scrollTop = true
+	QueueFrame.Refresh()
+	return true
+end
+
 local function BuildFilteredList(tabKey)
 	local chosen = VALID_TABS[tabKey] and tabKey or activeTab
 	local all = BuildCombinedList()
-	if chosen == TAB_ALL then return all end
+	if chosen == TAB_ALL then return SortFilteredList(all) end
 	local out = {}
 	for i = 1, #all do
 		if CandidateMatchesTab(all[i], chosen) then
 			out[#out + 1] = all[i]
 		end
 	end
-	return out
+	return SortFilteredList(out)
 end
 
 local function IsPendingReplyCandidate(c)
@@ -347,6 +455,18 @@ local function InfoState(c)
 	return true, nil
 end
 
+local function RefreshModelClock(model, c)
+	local lastMsgAt = LastMessageAt(c)
+	local ageSeconds = lastMsgAt and math.max(0, time() - lastMsgAt) or nil
+	model.lastMsgAt = lastMsgAt
+	model.ageSeconds = ageSeconds
+	model.age = QueueFrame.FormatAge(ageSeconds)
+	if model.inviteState == "waiting" and c.invite then
+		model.status = format(L["QUEUE_STATUS_WAITING"], Clock(time() - (c.invite.at or time())))
+	end
+	return model
+end
+
 --- The fields the row's state is read from, and the state (3.1.0, UI/QueueStates.lua): its tint and, for Info
 --- sent, its badge. Apart from RowModel, which holds what the row's buttons may do.
 local function StateFields(model, c, mark)
@@ -358,7 +478,7 @@ local function StateFields(model, c, mark)
 	model.forceInvite = c.forceInvite or nil
 	model.state = GK.QueueStates.Classify(model)
 	if model.state == "infoSent" then model.badge = L["QUEUE_MARK_INFO"] end
-	return model
+	return RefreshModelClock(model, c)
 end
 
 --- One display row for one candidate.
@@ -1388,7 +1508,7 @@ CloseReplyBar = function()
 end
 
 local function FormatRowLabel(item)
-	local label = format("%s %s", item.badge, item.name)
+	local label = item.name
 	if item.isNext then label = L["QUEUE_NEXT_TAG"] .. " " .. label end
 	if item.watchMark and item.watchMark ~= "" then label = item.watchMark .. " " .. label end
 	if item.departMark and item.departMark ~= "" then label = item.departMark .. " " .. label end
@@ -1434,7 +1554,7 @@ local function FillRow(row, c)
 	if row.label.SetWidth then
 		local rowW = (row.GetWidth and row:GetWidth() or 0)
 		if rowW <= 0 then rowW = CurrentFrameWidth() - 10 - 6 - 24 end
-		row.label:SetWidth(math.max(60, rowW - rowLabelChromeX))
+		row.label:SetWidth(math.max(36, rowW - rowLabelChromeX))
 	end
 	row.label:SetText(FormatRowLabel(item))
 	-- The row's state is its tint (3.1.0, UI/QueueStates.lua); the row the bar is on and the next to invite are
@@ -1478,7 +1598,7 @@ end
 local function ApplyDraggedSize(w, h)
 	local extra = BarExtraHeight()
 	local clampedW = ClampInt(w, MIN_WIDTH, MAX_WIDTH, SavedWidth())
-	local rawRows = ((tonumber(h) or MIN_HEIGHT) - CHROME_TOP - CHROME_BOTTOM - extra - 10) / ROW_HEIGHT
+	local rawRows = ((tonumber(h) or MIN_HEIGHT) - CHROME_TOP - HeaderHeight() - CHROME_BOTTOM - extra - 10) / ROW_HEIGHT
 	local clampedRows = ClampInt(rawRows, MIN_ROWS, MAX_ROWS, SavedRows())
 	GK.Config.Set("ui.queueWidth", clampedW)
 	GK.Config.Set("ui.queueRows", clampedRows)
@@ -1591,11 +1711,13 @@ local function Refresh()
 	end
 
 
+	local headerH = HeaderHeight()
+	local minShown = (count == 0) and 2 or 1
+	local shown = (visibleRows ~= DEFAULT_ROWS) and visibleRows or math.min(math.max(minShown, count), visibleRows)
 	local extra = BarExtraHeight()
 	if not sizing then
 		frame:SetWidth(SavedWidth())
-		local shown = (visibleRows ~= DEFAULT_ROWS) and visibleRows or math.min(math.max(1, count), visibleRows)
-		local bodyHeight = shown * ROW_HEIGHT + 10
+		local bodyHeight = headerH + shown * ROW_HEIGHT + 10
 		frame:SetHeight(CHROME_TOP + bodyHeight + CHROME_BOTTOM + extra)
 	end
 	if frame.Inset and frame.Inset.ClearAllPoints then
@@ -1606,9 +1728,8 @@ local function Refresh()
 
 	-- The list (2.8.4): handed the rows only when they changed; otherwise the
 	-- rows on screen are only repainted (the reply bar's row, the marks).
-	local shown = (visibleRows ~= DEFAULT_ROWS) and visibleRows or math.min(math.max(1, count), visibleRows)
 	local listH = shown * ROW_HEIGHT
-	listView.frame:SetHeight(listH)
+	listView.frame:SetHeight(headerH + listH)
 	if listView.body then listView.body:SetHeight(listH) end
 	local same = #items == #listShown
 	if same then
@@ -1971,18 +2092,90 @@ local function BuildRowWidgets(row)
 	-- on a row put that person on the watch list.
 	local watchW, watchRight = 0, whispRight - whispW
 
-	row.label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-	row.label:SetPoint("LEFT", row, "LEFT", 6, 0)
+	row.statusText = row.cells and row.cells.status or nil
+	row.ageText    = row.cells and row.cells.age or nil
+	row.label      = (row.cells and row.cells.name)
+		or row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	row.label:ClearAllPoints()
+	row.label:SetPoint("LEFT", row, "LEFT", 144, 0)
 	row.label:SetPoint("RIGHT", row, "RIGHT", watchRight - watchW - 6, 0)
 	row.label:SetJustifyH("LEFT")
 	row.label:SetWordWrap(false)
-	rowLabelChromeX = 6 - (watchRight - watchW - 6)
+	rowLabelChromeX = 144 - (watchRight - watchW - 6)
 
 	row.inviteButton  = invBtn
 	row.replyButton   = replyBtn
 	row.infoButton    = infoBtn
 	row.noButton      = noBtn
 	row.skipButton    = skipBtn
+end
+
+local function BuildQueueListView()
+	-- The rows (2.8.4): GuildKeeper's one scrolling list (UI/ListView.lua),
+	-- Blizzard's own ScrollBox on Forever, as the member pages since 2.8.3.
+	-- The guild lead, 2026-11-21: "blizzards scroll in this is very smooth.
+	-- mine in this is not." The queue moved a whole row per wheel tick and
+	-- rebuilt its list each time; now the list scrolls by the pixel and is
+	-- handed new data only when the people in it change.
+	listView = GK.ListView.New(body, {
+		columns = {
+			{ key = "status", label = L["QUEUE_COL_STATUS"], x = 6,   w = 82,
+			  text = function(c) return CachedModel(c).badge or "" end },
+			{ key = "age",    label = L["QUEUE_COL_AGE"],    x = 92,  w = 48,
+			  text = function(c) return CachedModel(c).age or "" end },
+			{ key = "name",   label = L["DEMOTE_COL_NAME"],  x = 144, w = 72,
+			  text = function(c) return FormatRowLabel(CachedModel(c)) end },
+		},
+		sort = {
+			key = sortState.key,
+			desc = sortState.desc,
+			tip = L["SORT_TIP"],
+			defaultDesc = function() return false end,
+			onChange = function(key, desc)
+				sortState.key, sortState.desc = key, desc and true or false
+				scrollTop = true
+				QueueFrame.Refresh()
+			end,
+		},
+		rowHeight = ROW_HEIGHT,
+		key = function(c) return c.key end,
+		build = function(row)
+			BuildRowWidgets(row)
+			-- Our own click and tooltip, over the list's.
+			row:SetScript("OnClick", function(self)
+				if not self.key then return end
+				if GK.API.IsShiftKeyDown() and self.item then
+					GK.InsertNameInChat(self.item.fullName or self.item.name)
+					return
+				end
+				QueueFrame.ClickRow(self.key)
+			end)
+			row:SetScript("OnEnter", ShowRowTooltip)
+			row:SetScript("OnLeave", HideRowTooltip)
+		end,
+		fill = function(row, c) FillRow(row, c) end,
+		clear = function(row) row.key, row.item = nil, nil end,
+		onRowBuilt = function(row)
+			if QueueFrame.rowSkin then pcall(QueueFrame.rowSkin, row) end
+		end,
+	})
+	listView.frame:SetPoint("TOPLEFT", body, "TOPLEFT", 6, -4)
+	-- The rows' own height: the body is 20 taller than its rows (4 above, 16 below).
+	listView.frame:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", -2, 16)
+	rows = listView.pool or {}
+	slider = listView.slider or listView.bar
+	if frame.SetResizeBounds then
+		local hh = HeaderHeight()
+		frame:SetResizeBounds(MIN_WIDTH, MIN_HEIGHT + hh, MAX_WIDTH, MAX_HEIGHT + hh)
+	end
+
+	local emptyHost = listView.body or body
+	emptyText = emptyHost:CreateFontString(nil, "OVERLAY", "GameFontDisable")
+	emptyText:SetPoint("LEFT", emptyHost, "LEFT", 6, 0)
+	emptyText:SetPoint("RIGHT", emptyHost, "RIGHT", -6, 0)
+	emptyText:SetJustifyH("CENTER")
+	emptyText:SetWordWrap(true)
+	emptyText:SetText(L["QUEUE_EMPTY"])
 end
 
 local function Build()
@@ -2148,46 +2341,7 @@ local function Build()
 	body:SetPoint("TOPLEFT", frame, "TOPLEFT", 4, BODY_TOP)
 	body:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -6, 10)
 
-	emptyText = body:CreateFontString(nil, "OVERLAY", "GameFontDisable")
-	emptyText:SetPoint("LEFT", body, "LEFT", 12, 0)
-	emptyText:SetPoint("RIGHT", body, "RIGHT", -12, 0)
-	emptyText:SetJustifyH("CENTER")
-	emptyText:SetWordWrap(true)
-	emptyText:SetText(L["QUEUE_EMPTY"])
-
-	-- The rows (2.8.4): GuildKeeper's one scrolling list (UI/ListView.lua),
-	-- Blizzard's own ScrollBox on Forever, as the member pages since 2.8.3.
-	-- The guild lead, 2026-11-21: "blizzards scroll in this is very smooth.
-	-- mine in this is not." The queue moved a whole row per wheel tick and
-	-- rebuilt its list each time; now the list scrolls by the pixel and is
-	-- handed new data only when the people in it change.
-	listView = GK.ListView.New(body, {
-		rowHeight = ROW_HEIGHT,
-		build = function(row)
-			BuildRowWidgets(row)
-			-- Our own click and tooltip, over the list's.
-			row:SetScript("OnClick", function(self)
-				if not self.key then return end
-				if GK.API.IsShiftKeyDown() and self.item then
-					GK.InsertNameInChat(self.item.fullName or self.item.name)
-					return
-				end
-				QueueFrame.ClickRow(self.key)
-			end)
-			row:SetScript("OnEnter", ShowRowTooltip)
-			row:SetScript("OnLeave", HideRowTooltip)
-		end,
-		fill = function(row, c) FillRow(row, c) end,
-		clear = function(row) row.key, row.item = nil, nil end,
-		onRowBuilt = function(row)
-			if QueueFrame.rowSkin then pcall(QueueFrame.rowSkin, row) end
-		end,
-	})
-	listView.frame:SetPoint("TOPLEFT", body, "TOPLEFT", 6, -4)
-	-- The rows' own height: the body is 20 taller than its rows (4 above, 16 below).
-	listView.frame:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", -2, 16)
-	rows = listView.pool or {}
-	slider = listView.slider or listView.bar
+	BuildQueueListView()
 
 	replyBar = CreateFrame("Frame", nil, frame)
 	replyBar:SetHeight(BAR_HEIGHT - 4)
@@ -2342,15 +2496,56 @@ end
 -- Visibility & Lifecycle
 -- ---------------------------------------------------------------------------
 
+local function StartAgeTicker()
+	if sortState.ageTicking or not QueueFrame.IsShown() then return end
+	sortState.ageSeq = sortState.ageSeq + 1
+	sortState.ageTicking = true
+	local seq = sortState.ageSeq
+	local function Tick()
+		if seq ~= sortState.ageSeq or not QueueFrame.IsShown() then
+			if seq == sortState.ageSeq then sortState.ageTicking = false end
+			return
+		end
+		for _, r in ipairs(listView and listView:Rows() or {}) do
+			if r.rec then RefreshModelClock(CachedModel(r.rec), r.rec) end
+		end
+		if listView then listView:Refresh() end
+		GK.After(1, Tick)
+	end
+	GK.After(1, Tick)
+end
+
+local function StopAgeTicker()
+	sortState.ageSeq = sortState.ageSeq + 1
+	sortState.ageTicking = false
+end
+
+function QueueFrame.OnInboundWhisper(sender)
+	if not QueueFrame.IsShown() then return end
+	if type(sender) ~= "string" or sender == "" or GK.API.IsSecret(sender) then return end
+	local short = (GK.SplitFullName(sender) or sender):gsub("%-.*$", ""):lower()
+	if short == "" then return end
+	local all = BuildCombinedList()
+	for i = 1, #all do
+		local n = all[i].name
+		if type(n) == "string" and (GK.SplitFullName(n) or n):gsub("%-.*$", ""):lower() == short then
+			QueueFrame.Refresh()
+			return
+		end
+	end
+end
+
 function QueueFrame.Show()
 	Build()
 	frame:Show()
 	Refresh()
+	StartAgeTicker()
 	return true
 end
 
 function QueueFrame.Hide()
 	if not frame then return false end
+	StopAgeTicker()
 	if sizing then
 		sizing = false
 		if frame.StopMovingOrSizing then frame:StopMovingOrSizing() end
@@ -2388,6 +2583,8 @@ function QueueFrame.Widgets()
 		rows        = listView and (listView.pool or listView:Rows()) or rows,
 		slider      = slider,
 		list        = listView,
+		headers     = listView and listView.headers or nil,
+		sortHeaders = listView and listView.sortHeaders or nil,
 		replyBar    = replyBar,
 		inviteHint  = inviteHint,
 		replyWell   = replyWell,
@@ -2409,8 +2606,10 @@ end
 
 function QueueFrame:OnEnable()
 	activeTab = TAB_ALL
+	sortState.key, sortState.desc = nil, false
 	scrollTop = true
 	Build()
+	if listView then listView:SetSort(nil, false) end
 	GK.Observer.findCandidate = FindCandidate
 	GK.InviteFlow.onSent = OnInviteSent
 	-- An Info that never reached them (they are offline) is not remembered as sent (3.1.0): a record of the last
@@ -2451,6 +2650,7 @@ function QueueFrame:OnEnable()
 		if row then
 			row.saidNo = true
 			if text then row.reply = text end
+			row.replyAt = tonumber(entry and (entry.lastReplyAt or entry.repliedAt)) or time()
 		end
 		if wasActiveReply then
 			AdvanceOrCloseReplyBar(beforeList, beforePos, refusedKey)
@@ -2460,10 +2660,12 @@ function QueueFrame:OnEnable()
 	end
 	GK.Observer.onQuestion = function(entry, key, text)
 		if not key or not entry then return end
+		local replyAt = tonumber(entry.lastReplyAt or entry.repliedAt) or time()
 		local queuedItems = GK.Queue.All()
 		for i = 1, #queuedItems do
 			if queuedItems[i].key == key then
 				queuedItems[i].reply = text
+				queuedItems[i].replyAt = replyAt
 				queuedItems[i].hasFollowUp = true
 				GK.Controller.Notify()
 				return
@@ -2493,6 +2695,7 @@ function QueueFrame:OnEnable()
 			item.className = item.className or resolvedClass
 		end
 		item.reply = text
+		item.replyAt = replyAt
 		if not Observer_restoring() then item.answered = nil end
 		GK.Controller.Notify()
 	end

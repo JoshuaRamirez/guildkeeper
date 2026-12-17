@@ -1,10 +1,16 @@
-## 0.15.2: no more steady stutter from GuildKeeper, and /gkeeper perf to measure it
+## 0.15.3: no more slowdown from GuildKeeper at the auction house and on flight paths
 
 ### New features
 
-- **You can measure what GuildKeeper costs your game.** Type /gkeeper perf, play as you were for a few minutes, then type /gkeeper perf again: it prints how much time GuildKeeper spent and where. Send those lines to an officer if the game still stutters. /gkeeper perf off stops it.
+- **The Candidate Queue can be sorted by Status and by Age.** Click either column heading in the recruiter's Candidate Queue.
 
 ### Bug fixes
 
-- **GuildKeeper made the game stutter the whole time it was on.** In a big guild the game tells every addon about changes to the guild roster all evening, and each time GuildKeeper checked every member against the list of removed people again, and worked out the roster bar again. On a 900-member guild that was a few milliseconds every time, and a burst of updates did it over and over. Now it checks only names it has not checked before, once per burst, and the roster bar at most every ten seconds.
-- **The shared contacts could hold up a single frame for a tenth of a second.** When a guildmate's recruiting contacts arrived, GuildKeeper went through all the shared contacts again a second later, every time, and copied them in one go. Now it does that at most every fifteen seconds and spreads the copy over many frames.
+- **The recruiter windows jumped back to the top when a message arrived.** They now stay where you scrolled to.
+
+- **The game slowed down at the auction house and on flight paths while GuildKeeper was on.** Every line spoken in the trade and general channels (tens a second at the auction house) was checked name by name against the list of removed people. Now the list is indexed and each name is checked once, so the same minute of auction house costs GuildKeeper a fraction of what it did.
+- **A person added to the removed list by a guildmate's sync was not checked against the roster until the next restart.** Now the roster is checked again as soon as the entry arrives.
+
+### Known issues
+
+- If the game still slows down, type /gkeeper perf, play a few minutes, type it again and send what it prints to an officer.

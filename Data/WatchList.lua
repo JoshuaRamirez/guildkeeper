@@ -235,6 +235,7 @@ function WatchList.Remove(id)
 	if not entry then return false end
 	entry.removed = true
 	entry.updatedAt = time()
+	WatchList.Reindex()
 	GK.Bus.Changed()
 	return true
 end
@@ -243,38 +244,96 @@ end
 -- Matching
 -- ---------------------------------------------------------------------------
 
+-- THE LOOK-UP'S INDEX (0.15.3). Match walked every entry, every listed name and every spelling for each name asked
+-- about, and the chat handler asks about every sender of every line of every channel the player is in: at the
+-- auction house, the trade and general channels run at tens of lines a second from strangers. Measured with 400
+-- people listed (the guild master's list reaches every install by sync): 0.24 ms a line, 580 ms a minute of the
+-- auction house, in one frame at a time. The list is now read once into an index (exact names, character ids,
+-- surnames, and each name with one letter left out, which finds every name one letter off) and each answer is kept
+-- until the list changes. The answers are the scan's: the index only finds the candidates, and the one-letter test
+-- is the same OneOff as before.
+local index, indexStale, answers, answerCount = nil, true, {}, 0
+local ANSWER_LIMIT = 4000
+
+--- The list's entries changed in a way the index must see (a removal, a synced write). Add, Update and Merge reach
+--- it through ListChanged.
+function WatchList.Reindex()
+	indexStale = true
+	if answerCount > 0 then answers, answerCount = {}, 0 end
+end
+
+local function Variants(norm)
+	local out = { norm }
+	for i = 1, #norm do out[#out + 1] = norm:sub(1, i - 1) .. norm:sub(i + 1) end
+	return out
+end
+
+local function BuildIndex()
+	local built = { exact = {}, guid = {}, surname = {}, near = {} }
+	for _, entry in pairs(Store()) do
+		if type(entry) == "table" and not entry.removed then
+			for _, g in ipairs(List(entry.guids)) do
+				if built.guid[g] == nil then built.guid[g] = entry end
+			end
+			for _, listed in ipairs(List(entry.names)) do
+				local other = WatchList.Norm(listed)
+				if other then
+					if built.exact[other] == nil then built.exact[other] = entry end
+					local s = Surname(other)
+					if s and #s >= 3 and not built.surname[s] then built.surname[s] = { entry, listed } end
+					for _, v in ipairs(Variants(other)) do
+						local bucket = built.near[v]
+						if not bucket then bucket = {} built.near[v] = bucket end
+						bucket[#bucket + 1] = { other, entry, listed }
+					end
+				end
+			end
+		end
+	end
+	return built
+end
+
+local function Lookup(name, guid)
+	local norm = WatchList.Norm(name)
+	if not norm and not guid then return nil end
+	if not index or indexStale then
+		index, indexStale = BuildIndex(), false
+		answers, answerCount = {}, 0
+	end
+	if guid and guid ~= "" and index.guid[guid] then return "exact", index.guid[guid] end
+	if not norm then return nil end
+	if index.exact[norm] then return "exact", index.exact[norm] end
+	local s1 = Surname(norm)
+	local same = s1 and #s1 >= 3 and index.surname[s1]
+	if same then return "maybe", same[1], same[2] end
+	for _, v in ipairs(Variants(norm)) do
+		local bucket = index.near[v]
+		if bucket then
+			for _, c in ipairs(bucket) do
+				if WatchList.OneOff(norm, c[1]) then return "maybe", c[2], c[3] end
+			end
+		end
+	end
+	return nil
+end
+
 --- Is this character on the list?
 --- @return string|nil how -- "exact", "maybe", or nil
 --- @return table|nil entry
 --- @return string|nil near -- for a maybe, the listed name it is close to
 function WatchList.Match(name, realm, guid)
 	local _ = realm
-	local norm = WatchList.Norm(name)
-	if not norm and not guid then return nil end
-	local maybe, maybeName
-	for _, entry in pairs(Store()) do
-		if type(entry) == "table" and not entry.removed then
-			if guid and guid ~= "" then
-				for _, g in ipairs(List(entry.guids)) do
-					if g == guid then return "exact", entry end
-				end
-			end
-			for _, listed in ipairs(List(entry.names)) do
-				local other = WatchList.Norm(listed)
-				if other and norm then
-					if other == norm then return "exact", entry end
-					if not maybe then
-						local s1, s2 = Surname(norm), Surname(other)
-						if (s1 and s2 and #s1 >= 3 and s1 == s2) or WatchList.OneOff(norm, other) then
-							maybe, maybeName = entry, listed
-						end
-					end
-				end
-			end
-		end
+	if type(name) ~= "string" and not guid then return nil end
+	local key = (type(name) == "string" and name or "") .. "\0" .. (guid or "")
+	local hit = answers[key]
+	if hit == nil then
+		local how, entry, near = Lookup(name, guid)
+		hit = how and { how, entry, near } or false
+		if answerCount >= ANSWER_LIMIT then answers, answerCount = {}, 0 end
+		answers[key], answerCount = hit, answerCount + 1
 	end
-	if maybe then return "maybe", maybe, maybeName end
-	return nil
+	if not hit then return nil end
+	return hit[1], hit[2], hit[3]
 end
 
 --- The entry when this character is listed exactly, else nil.
@@ -378,7 +437,7 @@ end
 local checked, checkedGuid, checkedStore, listVersion = {}, {}, nil, 0
 
 --- The list may have changed: every name is checked again at the next roster check.
-function WatchList.ListChanged() listVersion = listVersion + 1 end
+function WatchList.ListChanged() listVersion = listVersion + 1 WatchList.Reindex() end
 
 --- Every listed person in the roster, warned once per session each.
 function WatchList.CheckRoster()

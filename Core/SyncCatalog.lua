@@ -346,6 +346,7 @@ Sync.WATCH = {
 			-- a removal is done, not only accepted: else the next scan would stamp the row back for everyone
 			if store[id] ~= nil then
 				store[id] = nil
+				if GK.WatchList then GK.WatchList.Reindex() end
 				GK.Bus.Changed()
 			end
 			return true
@@ -360,6 +361,7 @@ Sync.WATCH = {
 		e.names, e.guids, e.date, e.where = v.names, v.guids, v.date, v.where
 		e.removed = v.removed and true or nil
 		e.updatedAt = GK.Now()
+		if GK.WatchList then GK.WatchList.ListChanged() end
 		if fresh and not e.removed then GK.Bus.Publish("listing", e) end
 		GK.Bus.Changed()
 		return true

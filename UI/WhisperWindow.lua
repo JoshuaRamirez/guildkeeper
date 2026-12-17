@@ -66,6 +66,7 @@ local titleButton          -- the name in the title, shift-click to put it in ch
 WhisperWindow.FONT_MIN, WhisperWindow.FONT_MAX = 8, 24
 local target = nil         -- { key, name, realm, fullName }
 local scroll = 0           -- lines scrolled up from the newest
+local scrollAnchorId = nil -- bottom-most drawn whisper while scrolled up, so incoming lines leave the view put
 local heard = {}           -- this session's whispers, per person (lower-case short name): { t, dir, text }
 local HEARD_PER_PERSON, HEARD_PEOPLE = 50, 300
 local heardCount = 0
@@ -191,6 +192,63 @@ function WhisperWindow.History(who, limit)
 	return all
 end
 
+-- reach-audit: queried by QueueFrame and unit tests.
+--- The timestamp of the newest inbound whisper from `who` to this character, or nil when they have sent none.
+function WhisperWindow.LastInboundAt(who)
+	if type(who) == "string" then who = { name = who } end
+	if type(who) ~= "table" then return nil end
+	local names = NamesFor(who)
+	local best, seenKey = nil, {}
+	for _, n in ipairs(names) do
+		local key = ShortKey(n)
+		if key and not seenKey[key] then
+			seenKey[key] = true
+			local list = heard[key]
+			for i = #(list or {}), 1, -1 do
+				if list[i].dir == "in" then
+					local t = tonumber(list[i].t)
+					if t and (not best or t > best) then best = t end
+					break
+				end
+			end
+		end
+	end
+	local bw = rawget(_G, "BoLWhispers")
+	local db = type(bw) == "table" and bw.db
+	if type(db) == "table" and not db.newer and type(db.convs) == "table" then
+		for key in pairs(seenKey) do
+			local c = db.convs[key]
+			if type(c) == "table" and type(c.lines) == "table" then
+				for i = #c.lines, 1, -1 do
+					local ts = tostring(c.lines[i]):match("^(%d+)\ti\t")
+					local t = ts and tonumber(ts)
+					if t then
+						if not best or t > best then best = t end
+						break
+					end
+				end
+			end
+		end
+	end
+	local api = GK.ChatRecorder()
+	if api and type(api.Conversation) == "function" then
+		for _, n in ipairs(names) do
+			local ok, list = pcall(api.Conversation, n, nil, WhisperWindow.KEEP)
+			if ok and type(list) == "table" then
+				for i = #list, 1, -1 do
+					local m = list[i]
+					if type(m) == "table" and m.dir == "in" then
+						local t = tonumber(m.t)
+						if t and (not best or t > best) then best = t end
+						break
+					end
+				end
+			end
+		end
+	end
+	return best
+end
+
 --- "20:41", or "11/20 20:41" before today.
 local function Stamp(t, now)
 	now = now or time()
@@ -275,9 +333,15 @@ function WhisperWindow.Refresh()
 		if tfs.SetWidth then tfs:SetWidth(math.ceil(tw) + 2) end
 	end
 	local lines = CurrentLines()
+	if scrollAnchorId then
+		for i = #lines, 1, -1 do
+			if lines[i].id == scrollAnchorId then scroll = #lines - i break end
+		end
+	end
 	local maxScroll = math.max(0, #lines - 1)
 	if scroll > maxScroll then scroll = maxScroll end
 	if scroll < 0 then scroll = 0 end
+	scrollAnchorId = scroll > 0 and lines[#lines - scroll].id or nil
 	local avail = body.GetHeight and body:GetHeight() or 0
 	if avail <= 0 then avail = LINES * LINE_HEIGHT + 8 end
 	local textWidth = math.max(100, (body.GetWidth and body:GetWidth() or 0) - 12)
@@ -504,6 +568,9 @@ end
 -- A whisper either way: kept for the session, and the window drawn again a moment later.
 local function OnWhisperEvent(event, text, sender)
 	Hear(event, text, sender)
+	if event == "CHAT_MSG_WHISPER" and GK.QueueFrame and GK.QueueFrame.OnInboundWhisper then
+		GK.QueueFrame.OnInboundWhisper(sender)
+	end
 	if not target or not frame or not frame:IsShown() then return end
 	if GK.API.IsSecret(sender) then return end
 	local short = GK.SplitFullName(type(sender) == "string" and sender or "") or sender
@@ -513,7 +580,6 @@ local function OnWhisperEvent(event, text, sender)
 		if Lower(n) == mine or Lower(GK.SplitFullName(n) or n) == mine then match = true end
 	end
 	if not match then return end
-	scroll = 0
 	GK.After(0.1, WhisperWindow.Refresh)
 end
 
@@ -557,6 +623,7 @@ local function Build()
 	body:EnableMouseWheel(true)
 	body:SetScript("OnMouseWheel", function(_, delta)
 		scroll = scroll + ((delta or 0) > 0 and 1 or -1)
+		scrollAnchorId = nil
 		WhisperWindow.Refresh()
 	end)
 
@@ -793,6 +860,7 @@ function WhisperWindow.Open(who)
 	target = { key = who.key, name = who.name, realm = who.realm, fullName = who.fullName, reply = who.reply }
 	if not same then
 		scroll = 0
+		scrollAnchorId = nil
 		selected = {}
 		selection.anchor = nil
 		if input then input:SetText("") end
@@ -813,6 +881,8 @@ function WhisperWindow.Close()
 	if input and input.ClearFocus then input:ClearFocus() end
 	frame:Hide()
 	target = nil
+	scroll = 0
+	scrollAnchorId = nil
 	selected = {}
 	selection.anchor = nil
 	copyValue = nil

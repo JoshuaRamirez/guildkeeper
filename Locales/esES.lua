@@ -1634,6 +1634,8 @@ GK.RegisterLocale("esES", true, {
 	["WN_GK_H_STEADY"] = "Menos trabajo mientras está encendido",
 	["WN_GK_STEADY"] = "GuildKeeper hacía algo de trabajo **cada vez que se actualizaba la lista de la hermandad**, y una hermandad las envía toda la tarde. Ahora **solo comprueba los nombres nuevos** contra la lista de expulsados, recalcula la barra del roster como mucho **cada diez segundos** y reparte los contactos compartidos en **muchos fotogramas**: **se acabaron los tirones** de GuildKeeper mientras juegas.",
 	["WN_GK_PERF"] = "Si el juego sigue dando tirones, escribe **/gkeeper perf**, juega unos minutos, escríbelo otra vez y **envía lo que muestre** a un oficial.",
+	["WN_GK_H_CROWD"] = "Fluido en lugares concurridos",
+	["WN_GK_CROWD"] = "GuildKeeper comparaba **cada nombre que hablaba en los canales de comercio y general** con la lista de expulsados, uno por uno, y en la **casa de subastas son decenas de líneas por segundo**. Ahora tiene la lista **indexada** y **recuerda cada respuesta**: la **casa de subastas y los vuelos** ya no ralentizan el juego.",
 	["WN_GK_BANDBTN"] = "Al activar o desactivar una franja de nivel, el **botón de búsqueda cambia al instante** con la página de búsqueda.",
 	["WN_GK_H_BANDS"] = "Franjas de nivel listas, y tuyas",
 	["WN_GK_BANDS"] = "Una instalación nueva busca **una franja por nivel** sin configurar nada. Tus **franjas de nivel son tuyas**: un envío ya no las cambia.",
@@ -1772,4 +1774,8 @@ GK.RegisterLocale("esES", true, {
 
 	["WN_V0_12_4_H"] = "Las excepciones de expulsión pasan las mismas cuatro comprobaciones",
 	["WN_V0_12_4_1"] = "Las **excepciones y expulsiones** de otros GuildKeeper pasan ahora **las mismas cuatro comprobaciones**; una de debajo de los **rangos de confianza** se **rechaza al momento**.",
+
+	-- Candidate Queue Status and Age columns ------------------------------
+	["QUEUE_COL_STATUS"] = "Estado",
+	["QUEUE_COL_AGE"] = "Edad",
 })

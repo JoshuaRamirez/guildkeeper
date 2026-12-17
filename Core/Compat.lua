@@ -443,6 +443,7 @@ function GK.ScrollBoxKit()
 		CreateDataProvider = createProvider,
 		Init = util.InitScrollBoxListWithScrollBar,
 		retain = type(constants) == "table" and constants.RetainScrollPosition or nil,
+		noInterp = type(constants) == "table" and constants.NoScrollInterpolation or nil,
 		-- The bar shows only when there is something to scroll (2.8.4), as
 		-- Blizzard's own lists do (Blizzard_SharedXML ScrollUtil.lua).
 		ManageBar = type(util.AddManagedScrollBarVisibilityBehavior) == "function"

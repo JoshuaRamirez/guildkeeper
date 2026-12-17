@@ -9,6 +9,35 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
 
 ## [Unreleased]
 
+## [0.15.3]
+
+### Added
+
+- **Sortable Status and Age columns in the Candidate Queue**, and recruiter windows that hold their scroll as messages
+  arrive (task:wow-recruiter-scroll-jump, merged on main before this release and shipped with it).
+
+### Fixed
+
+- **The auction house and flight paths still slowed the game** (task:guildkeeper-slowdown-ah-fp). A guildmate, 16 Dec,
+  after 0.15.2: "ah and fp still cause slowdowns when he has it on". `Tests/crowd-load.lua` (12 checks, in
+  suites.txt) replays a minute of each place (40 channel lines a second from strangers, a roster update every 2 s of
+  900 members, system and guild lines, the loading screens of a flight) with 400 people on the watch list, and
+  charges the time to the handler. In 0.15.2 a minute of auction house cost the core 1,064 ms of CPU (LuaJIT,
+  interpreter only), and 653 ms of that was one handler: the watch list's chat handler, which matched the sender of
+  every line of every channel against every listed name, every spelling and every one-letter neighbour, 0.24 ms a
+  line. A flight cost 1,000 ms, 661 ms of it the same handler.
+  - `Data/WatchList.lua` Match: the list is read once into an index (exact names, character ids, surnames, and
+    each name with one letter left out, which finds every name one letter off, then checked with the same OneOff),
+    and each answer is kept until the list changes (Add, Update, Merge, Remove and a sync write each drop it). The
+    answers are the scan's. Measured as above: the same 2,400 lines cost 5 to 26 ms (the run's noise), and the whole
+    auction-house minute 139 ms, of which the roster updates are 87 ms.
+  - `Core/SyncCatalog.lua`: a watch entry written in by a guildmate's sync now says the list changed (the roster
+    is checked against it again), and a removal drops the index. Before, only Add, Update and Merge did.
+  - Measured and left as they are: each roster update still costs the core about 3 ms at 900 members
+    (`UI/RosterBar.lua` 1.8 ms, `Tracking/Observer.lua` OnRosterUpdate 1.4 ms, which reads the roster twice), and
+    the loading screens cost under 1 ms together. Not measured: guild sync traffic (CHAT_MSG_ADDON), which does not
+    depend on the place.
+
 ## [0.15.2]
 
 ### Added

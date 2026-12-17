@@ -103,8 +103,18 @@ function UI.ClearPressed(now)
 	return nil
 end
 
+local function AnchorStatusBelow()
+	local clearH = page.clear:GetHeight()
+	local statusH = math.ceil((page.status.GetStringHeight and page.status:GetStringHeight() or 0) + 2)
+	page.statusBelow:ClearAllPoints()
+	page.statusBelow:SetPoint("TOPLEFT", page.clear, "BOTTOMLEFT", 0, -(4 + math.max(0, statusH - clearH)))
+end
+
 function UI.Refresh()
-	if page then page.status:SetText(UI.StatusText()) end
+	if page then
+		page.status:SetText(UI.StatusText())
+		AnchorStatusBelow()
+	end
 end
 
 --- Runs the search the boxes hold and shows the newest RESULT_MAX matches.
@@ -216,6 +226,8 @@ local function Build()
 	statusBelow:SetSize(1, 1)
 	statusBelow:SetPoint("TOPLEFT", clear, "BOTTOMLEFT", 0, -4)
 	page.statusBelow = statusBelow
+	status:SetText(UI.StatusText())
+	AnchorStatusBelow()
 
 	local head = GK.Style.SectionHeader(page, L["CHAT_SEARCH"])
 	head:SetPoint("TOPLEFT", statusBelow, "BOTTOMLEFT", -4, -4)

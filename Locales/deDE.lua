@@ -1634,6 +1634,8 @@ GK.RegisterLocale("deDE", true, {
 	["WN_GK_H_STEADY"] = "Weniger Arbeit, solange es läuft",
 	["WN_GK_STEADY"] = "GuildKeeper hat **bei jedem Update der Gildenliste** etwas gearbeitet, und eine Gilde schickt die den ganzen Abend. Jetzt **prüft es nur neue Namen** gegen die Liste der Entfernten, berechnet die Roster-Leiste höchstens **alle zehn Sekunden** und verteilt die geteilten Kontakte auf **viele Bilder**: **kein Ruckeln mehr** durch GuildKeeper beim Spielen.",
 	["WN_GK_PERF"] = "Wenn das Spiel trotzdem ruckelt, gib **/gkeeper perf** ein, spiel ein paar Minuten, gib es noch einmal ein und **schick die Ausgabe** an einen Offizier.",
+	["WN_GK_H_CROWD"] = "Flüssig an belebten Orten",
+	["WN_GK_CROWD"] = "GuildKeeper hat **jeden Namen, der im Handels- und im Allgemeinkanal schrieb**, einzeln mit der Liste der Entfernten verglichen, und das sind **am Auktionshaus Dutzende Zeilen pro Sekunde**. Jetzt ist die Liste **indiziert** und **jede Antwort wird gemerkt**: **Auktionshaus und Flugrouten** bremsen das Spiel nicht mehr.",
 	["WN_GK_BANDBTN"] = "Nachdem du ein Stufenband ein- oder ausschaltest, **ändert sich der Suchknopf sofort** mit der Suchseite.",
 	["WN_GK_H_BANDS"] = "Stufenbereiche sofort bereit, und Ihre eigenen",
 	["WN_GK_BANDS"] = "Eine neue Installation sucht **einen Bereich pro Stufe**, ohne Einrichtung. Ihre **Stufenbereiche gehören Ihnen**: ein Push ändert sie nicht mehr.",
@@ -1772,4 +1774,8 @@ GK.RegisterLocale("deDE", true, {
 
 	["WN_V0_12_4_H"] = "Kick-Ausnahmen bekommen dieselben vier Prüfungen",
 	["WN_V0_12_4_1"] = "**Kick-Ausnahmen und Entfernungen** von anderen GuildKeepern durchlaufen jetzt **dieselben vier Prüfungen**; eine von unterhalb der **vertrauenswürdigen Ränge** wird **sofort abgelehnt**.",
+
+	-- Candidate Queue Status and Age columns ------------------------------
+	["QUEUE_COL_STATUS"] = "Status",
+	["QUEUE_COL_AGE"] = "Alter",
 })
