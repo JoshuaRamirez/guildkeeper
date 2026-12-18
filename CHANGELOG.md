@@ -9,6 +9,28 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
 
 ## [Unreleased]
 
+## [0.15.16]
+
+### Fixed
+
+- **With the Remove, Promote or Demote page open, every roster update worked out every member's place in the guild again, about 4 ms and 300 KB of garbage a call at 900 members, though nobody had joined or left** (task:wow-addon-performance-rounds-personal,
+  addon performance round 13). The page's roster handler reads the roster through `Demote.ReadRoster`, and that asked
+  `Census.JoinPlaces` for the "#" column: a hash for each member without a settled join time and two sorts, on every
+  update. Round 12 had left this as the biggest part of the 7 to 11 ms an update that an open page still cost.
+  - `Roster/Census.lua` `Census.JoinPlaces`: keeps its last answer in memory and uses it again while every input of
+    `Census.JoinOrder` is the same: for each current member the name, join time, first sighting, grade, the event log's
+    read and place, first guild message, welcome, and whether the clock has passed the event log's 30 days (the one place
+    the time of the read matters). One pass over the members compares them; any difference works the places out again, so
+    the answer is always the fresh one. Nothing is saved to the saved data. The tables returned are the kept ones: callers
+    read them and do not write to them (all three do).
+  - Measured on the replay (900 members, a roster update every 2 s, one minute, best of runs): Demote page handler
+    207 to 218 ms -> 72 to 77 ms, worst call 8.8 to 9.6 -> 4.8 to 5.3 ms, 23 MB -> 14 MB of garbage; Promote 318 to 323 ->
+    196 to 203 ms; Remove 353 to 355 -> 220 to 228 ms. One unchanged read of the join places: 4.4 ms -> 0.07 ms; the roster
+    read 5.5 -> 1.1 ms. `Tests/join-places-cache-load.lua`
+    (7 checks) failed 1 of 4 on 0.15.15 (the hash count) before the checks for each kind of change were added.
+  - Left for the next round: `Demote.ReadRoster`'s own loop (about 1 ms), `Demote.InactiveNames` (a whole `Policy.Pass`,
+    2.7 ms) and, on Promote, the Next rank text for every member.
+
 ## [0.15.15]
 
 ### Fixed

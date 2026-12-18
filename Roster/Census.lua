@@ -676,15 +676,56 @@ end
 -- '#123, joined 11 Nov', kept up to date as people join and leave". NOT the join number above: that one
 -- counts everyone who ever joined and never changes. This is a PLACE among the people in the guild now,
 -- in join order (Census.Current's order: join date, then the earliest record of them, then name), so it moves up when someone ahead
--- leaves and a newcomer is always last. Worked out on each ask, never stored, so it cannot go stale.
+-- leaves and a newcomer is always last. Never written to the saved data, so it cannot go stale: Census.JoinPlaces keeps the
+-- last answer in memory and uses it again only while every input of Census.JoinOrder is the same (round 13).
+
+-- What Census.JoinOrder reads from a member, kept as a list so the next read can tell nothing has changed: the name, the
+-- join time, the first sighting, the grade, the event log's read and place, the first message, the welcome, and whether
+-- the clock has passed the event log's 30 days (the one place the time of the read matters: Census.JoinWindow).
+local placesKept = setmetatable({}, { __mode = "k" })
+local function JoinInputs(r, now)
+	local log = type(r.joinLog) == "table" and r.joinLog or nil
+	local at = r.joinedAt or r.firstSeen or 0
+	return { r.fullName, r.joinedAt, r.firstSeen, r.tenureFrom, log and log.snap, log and log.pos, r.welcomedAt, r.firstSpoke,
+		r.tenureFrom == LOGGED and now - at > 30 * DAY }
+end
+
+local function JoinInputsSame(kept, members, now)
+	local seen, live = kept.seen, 0
+	for _, r in pairs(members) do
+		if not r.left then
+			live = live + 1
+			local was = seen[r]
+			if not was then return false end
+			local log = type(r.joinLog) == "table" and r.joinLog or nil
+			if was[1] ~= r.fullName or was[2] ~= r.joinedAt or was[3] ~= r.firstSeen or was[4] ~= r.tenureFrom
+				or was[5] ~= (log and log.snap) or was[6] ~= (log and log.pos) or was[7] ~= r.welcomedAt
+				or was[8] ~= r.firstSpoke then return false end
+			if was[4] == LOGGED and was[9] ~= (now - (r.joinedAt or r.firstSeen or 0) > 30 * DAY) then return false end
+		end
+	end
+	return live == kept.count
+end
 
 --- Every current member's place in join order (Census.JoinOrder): fullName -> place (1 for the longest in the
 --- guild), how many current members there are, and how each place was set: fullName -> "exact", "message" or
 --- "random".
+---
+--- Kept between calls (round 13): the answer is worked out again only when something Census.JoinOrder reads has changed. The
+--- tables returned are the kept ones, so a caller reads them and does not write to them.
 function Census.JoinPlaces(guildKey, now)
+	local members = Census.Members(guildKey)
+	now = now or GK.Now()
+	local kept = members and placesKept[members]
+	if kept and JoinInputsSame(kept, members, now) then return kept.places, kept.count, kept.how end
 	local ordered, how = Census.JoinOrder(guildKey, now)
 	local places = {}
 	for i = 1, #ordered do places[ordered[i].fullName] = i end
+	if members then
+		local seen = {}
+		for i = 1, #ordered do seen[ordered[i]] = JoinInputs(ordered[i], now) end
+		placesKept[members] = { places = places, count = #ordered, how = how, seen = seen }
+	end
 	return places, #ordered, how
 end
 
