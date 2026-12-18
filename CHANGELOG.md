@@ -9,6 +9,49 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
 
 ## [Unreleased]
 
+## [0.15.11]
+
+### Fixed
+
+- **Three small scripts ran on every frame the game drew, and did nothing nearly all the time** (task:wow-addon-performance-rounds-personal,
+  addon performance round 8). Rounds 1 to 7 timed events and timers, which a replay can time. A frame's `OnUpdate` script
+  is different: the client calls it once for every frame it draws (60 to 144 times a second), before the script's first
+  line runs. Three were installed for the whole session: `UI/Minimap.lua` (moves the button only while it is dragged),
+  `UI/Pulse.lua` (counts a quarter of a second, then takes a step: the recruiting wait counter) and the roster tooltip's
+  driver in `UI/StandingsFrame.lua` (looks at `GameTooltip`, which is hidden nearly all the time). A minute at 60 frames
+  a second made 10,800 calls into the addon with nothing to do (their bodies alone 3.4 ms in LuaJIT's interpreter, the
+  client's own cost of each call on top).
+  - `UI/Minimap.lua`: `OnDragStart` installs the drag's script and `OnDragStop` removes it; no script at rest.
+  - `UI/Pulse.lua`: the pulse is a timer that arms itself again every 0.25 s (`GK.After`), before it takes its step, so
+    a raise inside the step cannot end it. The step, its notifications and the 0.25 s rhythm are the same; `/gkeeper perf`
+    shows it as `Pulse step`.
+  - `UI/StandingsFrame.lua`: the roster tooltip's driver frame is now a child of `GameTooltip`, so the client calls its
+    script only while a tooltip is up (a child is shown only while its parent is). No hook on Blizzard's tooltip: the
+    core's boundary rule `no-hook-outside-the-wrapper` allows none. The frame's own `OnShow` and `OnHide` clear what the
+    step had seen, as it did itself when it found the tooltip hidden.
+  - Measured the same way: OnUpdate calls in a minute at 60 frames a second 10,800 -> 0 (at 144 frames a second 25,920 ->
+    0); the pulse's steps 240 -> about 240 (now a timer). `Tests/idle-frames-load.lua` (12 checks) failed 7 of its checks on
+    0.15.9. `Tests/branch-gaps.lua`, `Tests/run.lua` and `Tests/whatsnew.lua` follow the new shape (a drag starts the
+    script; the pulse is stepped by the clock).
+  - Left for the next round: the Roster bar's once-a-minute working-out of its next click (about 2.5 ms) and the census
+    sweep's per-update set of present names (about 24 KB of garbage a roster update at 900 members).
+
+## [0.15.10]
+
+### Fixed
+
+- **The Candidate Queue window moved its title and buttons whenever rows were removed or added** (task:guildkeeper-queue-top-stays-put).
+  The window grows and shrinks to fit its rows, and it was anchored at its centre, so a change of height moved the top
+  edge up or down and the buttons with it.
+  - `UI/QueueFrame.lua`: the window is anchored by its top-left corner (`PinTop`), before every change of height, at the
+    end of a drag and when a resize starts or ends; only the bottom edge moves when the rows change.
+  - The position is saved as `ui.queuePosition` (`Data/Config.lua`, `Core/Schema.lua`; a value of the same form the
+    Roster window saves) and restored when the window is built, so a drag survives a reload. A window never dragged
+    comes up horizontally centred, a fifth of the way down the screen.
+  - `Tests/harness.lua` now has a `UIParent` (1920 x 1080) and frame edge readings (`GetLeft`, `GetTop`) for TOPLEFT
+    and CENTER anchors; `Tests/run.lua` checks the top after removing rows, after adding rows, after a drag and after
+    a reload (7 checks).
+
 ## [0.15.9]
 
 ### Fixed

@@ -1,8 +1,8 @@
-## 0.15.9: lighter removals hello in GuildKeeper
+## 0.15.11: lighter work on every drawn frame in GuildKeeper
 
 ### Bug fixes
 
-- **Each hello about removed members from a guildmate's GuildKeeper made GuildKeeper work out the key of every name on the kick-exceptions list again.** The hello is answered by comparing one number, but GuildKeeper also counted which removals block now, which needs a key for every name on the list, and then discarded that count. It now reads only the number the hello needs. In a test with a 900-member roster and three sync messages a second, the name keys worked out in a minute went from 1,020 to 0, and the share of the minute went from about 10.5 milliseconds at best to about 8.2.
+- **Three small GuildKeeper checks ran on every frame the game drew, although they had nothing to do almost all the time.** They were the minimap button's drag check, the roster tooltip's look at the game tooltip, and the recruiting wait counter. The game called into GuildKeeper about ten thousand times a minute at 60 frames a second, and more at higher frame rates. The drag check now runs only while you drag the button, the tooltip check only while a tooltip is showing, and the wait counter four times a second.
 
 ### Known issues
 

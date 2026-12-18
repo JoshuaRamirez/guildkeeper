@@ -1683,6 +1683,26 @@ RefreshStrip = function()
 	yesButton:SetWidth(math.max(110, math.ceil(sw + 18)))
 end
 
+-- The window's top-left corner is its one anchor, so a change of height moves
+-- only the bottom edge and the title and buttons stay where they were. (A
+-- CENTER anchor grows and shrinks about the middle, which moved the top.)
+local function PinTop(save)
+	if not frame then return end
+	local point, rel, relPoint = frame:GetPoint(1)
+	if point ~= "TOPLEFT" or relPoint ~= "TOPLEFT" or (rel ~= nil and rel ~= UIParent) then
+		local left, top = frame:GetLeft(), frame:GetTop()
+		if type(left) ~= "number" or type(top) ~= "number" then return end
+		local fs = frame.GetEffectiveScale and frame:GetEffectiveScale() or 1
+		local us = UIParent.GetEffectiveScale and UIParent:GetEffectiveScale() or 1
+		local ratio = (fs and fs > 0) and (us / fs) or 1
+		local uiTop = UIParent:GetTop() or 0
+		frame:ClearAllPoints()
+		frame:SetPoint("TOPLEFT", UIParent, "TOPLEFT", left, top - uiTop * ratio)
+	end
+	if save and GK.RosterWindow then GK.RosterWindow.SavePosition(frame, "ui.queuePosition") end
+end
+QueueFrame.PinTop = function(save) return PinTop(save) end
+
 local function Refresh()
 	if not frame or not frame:IsShown() then return end
 	modelGen = modelGen + 1   -- something changed: models are worked out afresh
@@ -1716,6 +1736,7 @@ local function Refresh()
 	local shown = (visibleRows ~= DEFAULT_ROWS) and visibleRows or math.min(math.max(minShown, count), visibleRows)
 	local extra = BarExtraHeight()
 	if not sizing then
+		PinTop(false)
 		frame:SetWidth(SavedWidth())
 		local bodyHeight = headerH + shown * ROW_HEIGHT + 10
 		frame:SetHeight(CHROME_TOP + bodyHeight + CHROME_BOTTOM + extra)
@@ -2183,7 +2204,13 @@ local function Build()
 
 	frame = GK.CreateFrame("Frame", "GuildKeeperQueueFrame", UIParent, "BasicFrameTemplateWithInset")
 	frame:SetSize(SavedWidth(), CHROME_TOP + ROW_HEIGHT + 10 + CHROME_BOTTOM)
-	frame:SetPoint("CENTER", UIParent, "CENTER", 0, -40)
+	-- Anchored by its top-left corner (see PinTop); the default puts it
+	-- horizontally centred and a fifth of the way down the screen.
+	local startX = ((UIParent:GetWidth() or 0) - SavedWidth()) / 2
+	if not GK.RosterWindow or not GK.RosterWindow.RestorePosition(frame, "ui.queuePosition", "TOPLEFT", "TOPLEFT", startX, -(UIParent:GetHeight() or 0) * 0.2) then
+		frame:ClearAllPoints()
+		frame:SetPoint("TOPLEFT", UIParent, "TOPLEFT", startX, -(UIParent:GetHeight() or 0) * 0.2)
+	end
 	frame:SetFrameStrata("DIALOG")
 	frame:SetToplevel(true)
 	frame:SetMovable(true)
@@ -2197,7 +2224,10 @@ local function Build()
 		if not GK.API.InCombatLockdown() then self:StartMoving() end
 	end)
 	frame:SetScript("OnDragStop", function(self)
-		if not GK.API.InCombatLockdown() then self:StopMovingOrSizing() end
+		if not GK.API.InCombatLockdown() then
+			self:StopMovingOrSizing()
+			PinTop(true)
+		end
 	end)
 	frame:HookScript("OnSizeChanged", function(_, w, h)
 		if not sizing or GK.API.InCombatLockdown() then return end
@@ -2476,6 +2506,7 @@ local function Build()
 	resizeGrip:SetScript("OnMouseDown", function(_, mouseButton)
 		if mouseButton == "LeftButton" and not GK.API.InCombatLockdown() and frame.StartSizing then
 			sizing = true
+			PinTop(false)
 			frame:StartSizing("BOTTOMRIGHT")
 		end
 	end)
@@ -2485,6 +2516,7 @@ local function Build()
 		if not GK.API.InCombatLockdown() and frame.StopMovingOrSizing then
 			frame:StopMovingOrSizing()
 		end
+		PinTop(true)
 		ApplyDraggedSize(frame:GetWidth(), frame:GetHeight())
 		Refresh()
 	end)

@@ -263,12 +263,15 @@ local function Build()
 	-- Everything reachable from the button, in one list.
 	-- Dragging around the minimap edge. Tracked live rather than on release so
 	-- the button follows the cursor instead of snapping at the end.
+	local DragStep   -- the drag's OnUpdate, defined below
 	button:SetScript("OnDragStart", function()
 		button.dragging = true
 		SetPressed(true)
+		button:SetScript("OnUpdate", DragStep)
 	end)
 	button:SetScript("OnDragStop", function()
 		button.dragging = false
+		button:SetScript("OnUpdate", nil)
 		SetPressed(false)
 
 		-- THROUGH THE STORE, not straight into the table. Data/Config.lua's
@@ -294,7 +297,9 @@ local function Build()
 		end
 	end)
 
-	button:SetScript("OnUpdate", function()
+	-- Installed by OnDragStart and removed by OnDragStop (0.15.10): an OnUpdate script is called for every frame the
+	-- game draws, and this one has work only while the button is dragged.
+	DragStep = function()
 		if not button.dragging then return end
 
 		local mx, my = Minimap:GetCenter()
@@ -318,7 +323,7 @@ local function Build()
 
 		button.angle = angle
 		Reposition(angle)
-	end)
+	end
 
 	button:SetScript("OnEnter", function()
 		GameTooltip:SetOwner(button, "ANCHOR_LEFT")

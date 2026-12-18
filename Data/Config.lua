@@ -223,6 +223,7 @@ Config.RULES = {
 	["ui.soundOnReply"]  = { type = "boolean" },
 	["ui.minimapAngle"]  = { type = "number", min = -360, max = 360 },
 	["ui.queueWidth"]    = { type = "number", integer = true, min = 460, max = 1100 },
+	["ui.queuePosition"] = { type = "string", maxBytes = 64 },
 	["ui.queueRows"]     = { type = "number", integer = true, min = 3, max = 24 },
 	-- The whisper window's text size (2.8.1): 8 to 24, 0 = the game's own.
 	["ui.whisperFontSize"] = { type = "number", integer = true, min = 0, max = 24 },

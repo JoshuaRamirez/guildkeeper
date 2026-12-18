@@ -33,8 +33,6 @@ local Pulse = GK.NewModule("Pulse", "recruiting")
 -- something is actually pending.
 local INTERVAL = 0.25
 
-local driver
-local elapsed = 0
 local wasWaiting = false
 
 -- What the surfaces would DRAW for the wait: the whole seconds left, and
@@ -76,17 +74,20 @@ local function Step()
 	return waiting
 end
 
-function Pulse:OnEnable()
-	driver = CreateFrame("Frame")
+local running = false
 
-	-- timed by /gk perf (0.15.2) like the events and timers
-	local TimedStep = GK.PerfWrap and GK.PerfWrap("Pulse OnUpdate", Step) or Step
-	driver:SetScript("OnUpdate", function(_, delta)
-		elapsed = elapsed + delta
-		if elapsed < INTERVAL then return end
-		elapsed = 0
+function Pulse:OnEnable()
+	-- A timer, not an OnUpdate script (0.15.10): the client calls a script for every frame it draws, 60 to 144 times a
+	-- second, and this one ran a step only four times a second. Timed by /gk perf (0.15.2) like the events and timers.
+	if running then return end
+	running = true
+	local TimedStep = GK.PerfWrap and GK.PerfWrap("Pulse step", Step) or Step
+	local function Loop()
+		-- armed again before the step, so a raise inside it cannot end the pulse
+		GK.After(INTERVAL, Loop)
 		TimedStep()
-	end)
+	end
+	GK.After(INTERVAL, Loop)
 end
 
 --- Exposed for tests, which have no frames and no OnUpdate.
@@ -101,5 +102,4 @@ end
 function Pulse.Reset()
 	wasWaiting = false
 	lastShown = nil
-	elapsed = 0
 end

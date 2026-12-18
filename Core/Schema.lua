@@ -426,6 +426,8 @@ Schema.DEFAULTS = {
 		minimapAngle   = 200,
 		queueWidth     = 560,
 		queueRows      = 8,
+		-- Where the queue window was dragged: "TOPLEFT,TOPLEFT,x,y", "" for its default place.
+		queuePosition  = "",
 		-- The whisper window's text size, + and - (2.8.1); 0 is the game's own.
 		whisperFontSize = 0,
 		-- Floating Roster window position & optional toggle button (3.1.0, add-only scalars).

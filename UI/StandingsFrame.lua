@@ -1634,14 +1634,26 @@ function JoinTip.Reset()
 	seen.owner, seen.name, seen.count = nil, nil, -1
 end
 
+local function TipStep() JoinTip.Step(GameTooltip) end
+
 function JoinTip:OnEnable()
 	GK.BindAPI("UnitIsInMyGuild", { "UnitIsInMyGuild" }, function() return true end)
-	if not driver then driver = CreateFrame("Frame") end
+	-- A CHILD OF THE GAME TOOLTIP (0.15.10): the client calls a frame's OnUpdate script for every frame it draws, but
+	-- only while the frame is shown, and a child is shown only while its parent is. So the look at the tooltip runs
+	-- while one is up and costs nothing the rest of the time. No hook on Blizzard's tooltip is needed (see the
+	-- rule above). Showing and hiding the tooltip is what clears what was seen, as the step did when it found the tooltip hidden.
+	if not driver then driver = CreateFrame("Frame", nil, GameTooltip) end
 	JoinTip.Reset()
-	driver:SetScript("OnUpdate", function() JoinTip.Step(GameTooltip) end)
+	driver:SetScript("OnShow", JoinTip.Reset)
+	driver:SetScript("OnHide", JoinTip.Reset)
+	driver:SetScript("OnUpdate", TipStep)
 end
 
 function JoinTip:OnDisable()
-	if driver then driver:SetScript("OnUpdate", nil) end
+	if driver then
+		driver:SetScript("OnUpdate", nil)
+		driver:SetScript("OnShow", nil)
+		driver:SetScript("OnHide", nil)
+	end
 	JoinTip.Reset()
 end
