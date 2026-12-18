@@ -63,7 +63,7 @@ function Sync.LiveStore(kind)
 	return {
 		All = function() return K().All() end,
 		Versions = function() return K().Versions() end,
-		Digest = function() return K().Digest() end,
+		Digest = function(hashOnly) return K().Digest(nil, hashOnly) end,
 		Merge = function(rec) return K().Merge(rec, nil, "net") end,
 		-- a delta's records taken in as one change, where the record module can (Departures.Batch)
 		Batch = function(fn) if K().Batch then return K().Batch(fn) end return fn() end,
@@ -183,7 +183,7 @@ function Sync.New(o)
 	--- A HELLO to `channel` ("GUILD", or a group channel). Returns whether it was queued.
 	function s.Hello(channel)
 		if not o.guildKey() then return false end
-		local count, hash = o.store.Digest()
+		local count, hash = o.store.Digest(true)
 		local ok = emit[kinds.hello](Envelope({ c = count, h = hash, ver = s.version }), channel or "GUILD")
 		if ok then s.stats.hellosSent = s.stats.hellosSent + 1 end
 		return ok
@@ -287,7 +287,7 @@ function Sync.New(o)
 	-- GuildKeepers does not whisper a newcomer once each.
 	local function OnHello(payload, sender, _, member)
 		s.stats.hellosHeard = s.stats.hellosHeard + 1
-		local _, hash = o.store.Digest()
+		local _, hash = o.store.Digest(true)
 		if payload.h == hash then return true end
 		local trusted = Trusted(member)
 		if not (IAmTrusted() or trusted) then return true end

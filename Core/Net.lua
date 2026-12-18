@@ -76,12 +76,23 @@ Net.DROP_REASONS = { "non-guild", "wrong-guild", "untrusted-rank", "bad-checksum
 -- Names
 -- ---------------------------------------------------------------------------
 
+-- name -> key, remembered: the roster index keys every guild member (900 names) again after each roster update, and
+-- the work (three substitutions and a lower-casing) answered the same for the same name every time (0.15.8). Emptied
+-- when it grows past what a guild and its visitors need, so it cannot grow without bound.
+local keyOf, keyCount = {}, 0
+local KEY_CACHE_MAX = 4096
+
 --- A character's name with no realm and no case, for matching a sender against the roster.
 function Net.NameKey(name)
 	if type(name) ~= "string" then return nil end
-	name = name:gsub("^%s+", ""):gsub("%s+$", ""):gsub("%-[^%-]*$", "")
-	if name == "" then return nil end
-	return name:lower()
+	local key = keyOf[name]
+	if key ~= nil then return key or nil end
+	local plain = name:gsub("^%s+", ""):gsub("%s+$", ""):gsub("%-[^%-]*$", "")
+	key = plain ~= "" and plain:lower() or false
+	if keyCount >= KEY_CACHE_MAX then keyOf, keyCount = {}, 0 end
+	keyOf[name] = key
+	keyCount = keyCount + 1
+	return key or nil
 end
 
 local ID_ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyz"

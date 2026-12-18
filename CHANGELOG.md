@@ -9,6 +9,50 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
 
 ## [Unreleased]
 
+## [0.15.9]
+
+### Fixed
+
+- **Every guildmate's removals hello made GuildKeeper key the whole kick-exceptions list again** (task:wow-addon-performance-rounds-personal,
+  addon performance round 6). Re-measured on 0.15.8 with the round 5 load (real hello frames, three kinds, sent back as
+  if by 60 guildmates at three a second, over a 900-member roster with a roster update every 2 s; LuaJIT, interpreter
+  only), the handler at `Core/Net.lua:625` was 10.5 to 19.9 ms a minute for 180 frames. Timing each part of a frame put
+  the `K` subscriber (the removals' hello, `Core/ExceptionSync.lua` `OnHello`) at about 4.6 ms and the `W` subscriber
+  at about 3.8 ms; the frame's own reading, `Share.Decode`, was only about 1.3 ms (round 5's guess that it was two
+  fifths of a frame's cost was wrong). `OnHello` asks the store for its digest to compare one hash, and
+  `Departures.Digest` also counts the removals that block now, which keys every name on the kick-exceptions list
+  (`Departures.ExceptionIndex`, 17 names here) for each frame, and `OnHello` throws that count away.
+  - `Data/Departures.lua`: `Departures.Digest(guildKey, hashOnly)`; with `hashOnly` it returns the count and the hash and
+    leaves out the exceptions index and the blocking count. `Core/ExceptionSync.lua`: the live store's `Digest` passes
+    the flag on, and `OnHello` and `Hello` (which send and compare only the count and the hash) ask for it. The hash,
+    the count, what is sent and what is answered are the same; `/gk diag` still shows the blocking count.
+  - Measured the same way: the name keys made in the minute 1,020 -> 0; the handler, best of six runs each, 10.5 ->
+    8.2 ms a minute (middle of six, about 13.6 -> 9.5 ms; the machine was busy, so the spread is wide).
+    `Tests/sync-load.lua` (29 checks) failed its new name-key count first on 0.15.8 (1,020).
+  - Left for the next round: the `W` subscriber (the greeters' hello, `Pipeline/Welcome.lua`), about 3.8 ms for the same
+    60 frames, and the guild index's rebuild after each roster update.
+
+## [0.15.8]
+
+### Fixed
+
+- **Every guildmate's addon message made GuildKeeper work out the key of every member's name again** (task:wow-addon-performance-rounds-personal,
+  addon performance round 5; the first measurement of `CHAT_MSG_ADDON`). A simulated load of real frames (the hello
+  kinds H, K and W this core sends at login, sent back as if by 60 guildmates at three a second, over a 900-member roster
+  with a roster update every 2 s; LuaJIT, interpreter only) charged 22.5 to 28.9 ms a minute to the handler at
+  `Core/Net.lua:614` (180 frames). Each roster update marks the guild index stale, and the first frame after it rebuilt
+  the index, which worked out `Net.NameKey` for all 900 names: three substitutions and a lower-casing each, about 84,000
+  substitutions in the minute, for names that had not changed.
+  - `Core/Net.lua`: `Net.NameKey` remembers its answer for each name (emptied past 4,096 names, so it cannot grow
+    without bound). The answers are the same; the index is still rebuilt as often as before, now from remembered keys.
+  - Measured the same way: the handler 22.5 to 28.9 ms -> 12.9 to 19.9 ms a minute over four runs each (the machine was
+    busy, so the spread is wide; best against best, 22.5 -> 12.9 ms); substitutions in `Core/Net.lua` in the minute about
+    86,700 -> 240. `Tests/sync-load.lua` (25 checks, in suites.txt) failed first on 0.15.7 (the substitution count and
+    the rank-change check it was written with); it pins the key for realm, spacing, case, empty and non-string names,
+    for a name seen twice and after thousands of others, and that the index still sees a rank change and a joiner.
+  - Left for the next round: the rest of a frame's cost is reading it (`Core/Share.lua` `Read`, which takes a text one
+    character at a time) and the rebuild's own 900 reads and tables.
+
 ## [0.15.7]
 
 ### Fixed

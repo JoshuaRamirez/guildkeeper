@@ -625,12 +625,15 @@ end
 
 --- How many kick records there are, one hash of their versions (as Exceptions.Digest, so the sync's memory store
 --- computes the same one), and how many block now.
-function Departures.Digest(guildKey)
+---
+--- `hashOnly` (the sync's hello, which reads the count and the hash and nothing else; 0.15.9) leaves out the third
+--- answer, and with it the keying of every name on the kick-exceptions list that the third answer needs.
+function Departures.Digest(guildKey, hashOnly)
 	local parts, live, now = {}, 0, GK.Now()
-	local index = Departures.ExceptionIndex()
+	local index = not hashOnly and Departures.ExceptionIndex() or nil
 	for _, rec in ipairs(Departures.All(guildKey)) do
 		parts[#parts + 1] = rec.key .. "=" .. Departures.Version(rec) .. (rec.removed and "x" or "") .. ":0"
-		if not rec.removed and Departures.Kicked(rec.name, now, guildKey, index) then live = live + 1 end
+		if index and not rec.removed and Departures.Kicked(rec.name, now, guildKey, index) then live = live + 1 end
 	end
 	return #parts, GK.Share.Checksum(table.concat(parts, ";")), live
 end

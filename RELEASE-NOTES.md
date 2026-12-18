@@ -1,8 +1,8 @@
-## 0.15.7: lighter watch list check in GuildKeeper
+## 0.15.9: lighter removals hello in GuildKeeper
 
 ### Bug fixes
 
-- **GuildKeeper built and sorted a list of every member each time it checked the watch list against the roster.** The check runs after each guild roster update, and in a big guild it made GuildKeeper put hundreds of members in order just to look at names it had nearly all checked already. It now reads the roster directly and puts in order only the few people who match. In a test with a 900-member roster and a roster update every two seconds, this check's share of a minute went from 7.2 milliseconds to 0.4 milliseconds.
+- **Each hello about removed members from a guildmate's GuildKeeper made GuildKeeper work out the key of every name on the kick-exceptions list again.** The hello is answered by comparing one number, but GuildKeeper also counted which removals block now, which needs a key for every name on the list, and then discarded that count. It now reads only the number the hello needs. In a test with a 900-member roster and three sync messages a second, the name keys worked out in a minute went from 1,020 to 0, and the share of the minute went from about 10.5 milliseconds at best to about 8.2.
 
 ### Known issues
 
