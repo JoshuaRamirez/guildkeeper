@@ -181,9 +181,8 @@ local function NewPage(spec)
 		for _, rec in ipairs(roster) do
 			if inactive then GK.Demote.SetWhy(rec, inactive, marks) end
 			if context then
+				-- sets rec.promotionFull as well, from the same working-out of the rule
 				rec.promotion = GK.Demote.NextText(rec, context)
-				local census = GK.Census.Find(rec.full or rec.name)
-				rec.promotionFull = census and GK.Policy.PromotionText(census, context) or nil
 			end
 			if Visible(rec, now) then out[#out + 1] = rec end
 		end

@@ -579,7 +579,7 @@ Demote.HisNames = HisNames
 function Demote.ProposedNames(action, now)
 	local his = HisNames(action)
 	if his then return his end
-	local plan = GK.Policy.Pass(nil, now)
+	local plan = GK.Policy.Pass(nil, now, true)
 	local out = {}
 	for _, entry in ipairs(plan[action] or {}) do
 		out[#out + 1] = Demote.ShortName(entry.record.fullName or entry.record.name)
@@ -601,12 +601,15 @@ end
 --- whole list, so every row is judged against the same moment.
 function Demote.NextText(rec, context)
 	if not rec or not context then return nil end
+	rec.promotionFull = nil
 	local census = GK.Census and GK.Census.Find(rec.full or rec.name)
 	if not census then return nil end
 	local p = GK.Policy.Promotion(census, context)
 	if not p then rec.nextOrder = nil return nil end
 	rec.nextOrder = p.due and 0 or 1
-	if p.due then return "|cff40ff40" .. GK.Policy.PromotionText(census, context) .. "|r" end
+	-- the full words, for the row's tooltip, from the same working-out (round 16)
+	rec.promotionFull = GK.Policy.PromotionTextOf(p)
+	if p.due then return "|cff40ff40" .. rec.promotionFull .. "|r" end
 	-- The reasons first: the column is narrow and the rank they would go to
 	-- is one up from the Rank column. The row's tooltip has the whole line.
 	return "|cffbfbfbf" .. format(L["PROMOTION_HELD_SHORT"], table.concat(p.reasons, "; ")) .. "|r"
@@ -617,7 +620,7 @@ end
 function Demote.InactiveNames(now)
 	local his = HisNames("kick")
 	if his then return his end
-	local plan = GK.Policy.Pass(nil, now)
+	local plan = GK.Policy.Pass(nil, now, true)
 	local out = {}
 	for _, entry in ipairs(plan.kick or {}) do
 		out[#out + 1] = Demote.ShortName(entry.record.fullName or entry.record.name)

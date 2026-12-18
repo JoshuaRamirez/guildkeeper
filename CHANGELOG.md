@@ -9,6 +9,49 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
 
 ## [Unreleased]
 
+## [0.15.19]
+
+### Fixed
+
+- **With the Promote page open, its "Next rank" column worked out each member's promotion rule up to three times** (task:wow-addon-performance-rounds-personal,
+  addon performance round 16). `Demote.NextText` asked `Policy.Promotion` for the member's rule, asked again through
+  `Policy.PromotionText` for a member who was due, and `UI/DemoteFrame.lua` asked a third time through `Policy.PromotionText` for
+  the row's tooltip, together with a second `Census.Find`.
+  - `Roster/Policy.lua`: `Policy.PromotionTextOf(p)` writes the words from a promotion already worked out;
+    `Policy.PromotionText(record, context)` is unchanged in what it answers.
+  - `Roster/Demote.lua` `Demote.NextText` works the rule out once, sets `rec.promotionFull` (the tooltip text; cleared when the
+    member is not on the census) and builds the short text from the same answer. `UI/DemoteFrame.lua` no longer asks again.
+  - Measured on the replay (900 members, five rules): the column's work for one redraw 2.9 to 3.1 ms -> 1.65 ms (best of five,
+    twice each); `Policy.Promotion` calls for the page 1 per member instead of 2 or 3. `Tests/promotion-share-load.lua` (4 checks)
+    compares the short text, the full text and the sort order with the old three-working-out code over 40 random guilds (2,400
+    rows) and counts the calls; four mutants of the new code are each caught.
+  - Left for the next round: `Evaluate` and `ExclusionReason` per member in the rules pass, `Demote.ReadRoster`'s sort and
+    `Demote.Sort`'s second sort, `Demote.SetWhy`'s exception key for every member.
+
+## [0.15.18]
+
+### Fixed
+
+- **With the Remove or Promote page open, every roster update ran the whole rules pass for 900 members with the work of a full summary: three to six settings read again for each member, a promotion text and a spared-members check that the page never shows** (task:wow-addon-performance-rounds-personal,
+  addon performance round 15). The page asks for one list of names (`Demote.InactiveNames`, `Demote.DueNames`) through
+  `Policy.Pass`; round 14 left the pass as the largest part of the handler (about 40 percent of its instructions in a guild
+  with five rules written).
+  - `Roster/Policy.lua` `Policy.Context` now samples the settings every verdict reads (`roster.promoteEnabled`,
+    `roster.demoteEnabled`, `roster.kickEnabled`, `roster.keepTag`, `roster.scanOfficerNotes`) once, beside the permissions and
+    rules it already sampled; `Evaluate`, `ExclusionReason` and `Spared` read that copy. A context built by hand without it
+    reads each setting when asked, as before. `Config.Get` calls in a full pass over 900 members: 3,730 -> 5.
+  - `Policy.Pass(guildKey, now, namesOnly)`: a third argument leaves out each verdict's `promotion` text and the `spared`
+    list, which only the standings summary reads. `Demote.InactiveNames` and `Demote.ProposedNames` pass it. Every other
+    caller gets the full answer.
+  - Measured on the replay (900 members, five rules, a roster update every 2 s, one minute, three runs each): Remove page
+    handler 262 to 265 ms -> 182 to 198 ms (worst call 14.6 to 17.2 ms -> 7.5 to 11.2 ms); Promote 295 to 305 ms -> 236 to 257 ms
+    (worst call 17.4 to 21.5 ms, unchanged: the Next rank text decides it). One names-only pass: 4.3 ms -> 2.2 ms.
+    `Tests/policy-pass-lean-load.lua` (9 checks) failed 6 of 9 on 0.15.17; every kept setting was changed in turn, and each
+    change fails a check. A checksum of the full passes over 40 random guilds (random rules, switches, keep tags, permissions,
+    exemptions and exceptions) is the same on 0.15.17 and now.
+  - Left for the next round: the Promote page's Next rank text (`Demote.NextText` and `Policy.PromotionText` each work out
+    `Policy.Promotion` again, three times a member), `Demote.ReadRoster`'s sort and `Demote.Sort`'s second sort.
+
 ## [0.15.17]
 
 ### Fixed

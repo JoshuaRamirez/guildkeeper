@@ -422,6 +422,18 @@ function Policy.Context(guildKey, now)
 			[DEMOTE] = GK.Rules.For(DEMOTE, guildKey),
 			[KICK] = GK.Rules.For(KICK, guildKey),
 		},
+		-- The settings every verdict reads, sampled here for the same reason and so that a pass over 900 members does
+		-- not read them 2,700 times and more (round 15, 17 Dec 2026). A context built by hand without this table reads
+		-- each setting when it is asked, as before.
+		config = {
+			enabled = {
+				[PROMOTE] = GK.Config.Get("roster." .. PROMOTE .. "Enabled"),
+				[DEMOTE] = GK.Config.Get("roster." .. DEMOTE .. "Enabled"),
+				[KICK] = GK.Config.Get("roster." .. KICK .. "Enabled"),
+			},
+			keepTag = GK.Config.Get("roster.keepTag"),
+			scanOfficerNotes = GK.Config.Get("roster.scanOfficerNotes"),
+		},
 	}
 end
 
@@ -704,7 +716,11 @@ Policy.SparingRule = SparingRule
 --- listed, removal off, no removal rule matches, or already out of every
 --- rule's reach for another reason (the keep tag, a named exemption, you).
 function Policy.Spared(record, context)
-	if not context.rules or not GK.Config.Get("roster.kickEnabled") then return nil end
+	if not context.rules then return nil end
+	local sampled = context.config
+	local removalOn
+	if sampled then removalOn = sampled.enabled[KICK] else removalOn = GK.Config.Get("roster.kickEnabled") end
+	if not removalOn then return nil end
 	local exception = Policy.KickException(record.name, record)
 	if not exception then return nil end
 	if Policy.ExclusionReason(record, context) then return nil end
@@ -742,8 +758,14 @@ function Policy.ExclusionReason(record, context)
 		return format(L["ROSTER_EXEMPT_RANK"], record.rankName or "?")
 	end
 
-	local tag = Get("roster.keepTag")
-	if NoteCarriesTag(record, tag, Get("roster.scanOfficerNotes")) then
+	local sampled = context.config
+	local tag, officer
+	if sampled then
+		tag, officer = sampled.keepTag, sampled.scanOfficerNotes
+	else
+		tag, officer = Get("roster.keepTag"), Get("roster.scanOfficerNotes")
+	end
+	if NoteCarriesTag(record, tag, officer) then
 		return format(L["ROSTER_KEEP_TAG"], tag)
 	end
 	return nil
@@ -782,9 +804,11 @@ function Policy.Evaluate(record, context)
 	-- as for anyone else: the file is about removal only.
 	local exception = Policy.KickException(record.name, record)
 	local spared = nil
+	local sampled = context.config
 
 	for _, action in ipairs({ KICK, DEMOTE, PROMOTE }) do
-		local enabled = Get("roster." .. action .. "Enabled")
+		local enabled
+		if sampled then enabled = sampled.enabled[action] else enabled = Get("roster." .. action .. "Enabled") end
 		if enabled and action == KICK and exception then
 			spared = SparingRule(record, context)
 			enabled = false
@@ -923,7 +947,12 @@ end
 --- "Held: in the guild 3 days, needs 10; hasn't said in Discord which
 --- character this is". Nil when no promote rule starts at their rank.
 function Policy.PromotionText(record, context)
-	local p = Policy.Promotion(record, context)
+	return Policy.PromotionTextOf(Policy.Promotion(record, context))
+end
+
+--- The same words from a promotion already worked out (`Policy.Promotion`'s answer), so a page that shows both the short
+--- and the full text asks the rules once for each member (addon performance round 16).
+function Policy.PromotionTextOf(p)
 	if not p then return nil end
 	local to = GK.Rules.RankName(p.rule.toRank)
 	if p.due then return format(L["PROMOTION_DUE"], to) end
@@ -1003,19 +1032,22 @@ end
 --- actions plus `any` for verdicts that belong to no single action (an
 --- exemption excludes from all three). The counts are what a tab shows before
 --- it is opened; the groups are what a list shows once it is.
+---
+--- A third argument, `namesOnly`, leaves out what only a summary reads: each verdict's `promotion` text and the `spared` list
+--- (round 15, 17 Dec 2026). The Remove and Promote pages ask for one list of names at every roster update and use neither.
 local PassOnce
 
-function Policy.Pass(guildKey, now)
+function Policy.Pass(guildKey, now, namesOnly)
 	-- the merged kick exceptions are built once for the whole pass, and dropped when it ends (even on an error)
 	local outer = exceptionCache == nil
 	if outer then exceptionCache = {} end
-	local ok, result = pcall(PassOnce, guildKey, now)
+	local ok, result = pcall(PassOnce, guildKey, now, namesOnly)
 	if outer then exceptionCache = nil end
 	if not ok then error(result, 0) end
 	return result
 end
 
-function PassOnce(guildKey, now)
+function PassOnce(guildKey, now, namesOnly)
 	local context = Policy.Context(guildKey, now)
 	local out = { [PROMOTE] = {}, [DEMOTE] = {}, [KICK] = {}, [HOLD] = {},
 	              context = context,
@@ -1034,7 +1066,7 @@ function PassOnce(guildKey, now)
 		local entry = { record = record, verdict = verdict }
 		-- Where their next promotion stands, whatever the verdict (2.6.0):
 		-- "Held: hasn't said in Discord which character this is".
-		verdict.promotion = Policy.PromotionText(record, context)
+		if not namesOnly then verdict.promotion = Policy.PromotionText(record, context) end
 		local into = out[verdict.action]
 		into[#into + 1] = entry
 		local group = out.standings[verdict.standing]
@@ -1046,7 +1078,7 @@ function PassOnce(guildKey, now)
 			bucket[verdict.standing] = (bucket[verdict.standing] or 0) + 1
 		end
 		if verdict.gated then out.gated = out.gated + 1 end
-		local spared = Policy.Spared(record, context)
+		local spared = not namesOnly and Policy.Spared(record, context)
 		if spared then
 			out.spared[#out.spared + 1] = { record = record, rule = spared.rule,
 			                                exception = spared.exception }
