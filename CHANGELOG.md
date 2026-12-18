@@ -9,6 +9,69 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
 
 ## [Unreleased]
 
+## [0.15.7]
+
+### Fixed
+
+- **The watch list's roster check built and sorted every member each time** (task:wow-addon-performance-rounds-personal,
+  addon performance round 4). `/gkeeper perf` over a replayed minute (a 900-member roster, a roster update every 2 s;
+  LuaJIT, interpreter only) charged 7.2 ms to the timer at `Data/WatchList.lua:480`, 30 calls, the largest place in the
+  core. Each call was `WatchList.CheckRoster`, which took `Census.Current()`, a list of every current member sorted in
+  join order (about 9,000 comparisons), to visit names that were nearly all checked already against an unchanged list.
+  - `Data/WatchList.lua`: `CheckRoster` reads the census's records directly, skips members who left, collects only the
+    names that match the list, and puts those few in join order (`Census.JoinsBefore`, the order `Current` sorts by)
+    before warning, so the warnings come in the order they did.
+  - Measured the same way: the timer 7.2 ms -> 0.4 ms a minute (0.24 ms -> 0.014 ms a call); join-order comparisons in
+    the minute 264,000 and more -> about 9,000 (the census's own once-a-minute work). `Tests/watchlist-load.lua` (7
+    checks, in suites.txt) failed first on 0.15.6 (the comparing, and 10.1 ms against a 2 ms budget); five of its
+    checks pin the answers: two listed members present are warned in join order, a member who left is not warned, a
+    name already warned is not warned again, and a listed joiner is warned at the next check.
+
+## [0.15.6]
+
+### Fixed
+
+- **Every guild chat line searched the whole roster for its speaker** (task:wow-addon-performance-rounds-personal, addon
+  performance round 3). `/gkeeper perf` over a replayed minute (a 900-member roster, two guild lines a second; LuaJIT,
+  interpreter only) charged 32.2 ms to the chat recorder's handler (`Chat/Recorder.lua`, shown as `Core/Core.lua:217`
+  because `GK.OnIfPresent` registers it), 0.27 ms a line, the largest single place in the core. Nearly all of it was
+  `Census.Find`, reached through `Census.NoteSpoke` for every line whose sender is spelled differently from the census
+  key ("Name-Realm" against "Name"): it built the whole current list, sorted it in join order (1.17 million
+  comparisons in the minute), and then scanned it for a lower-case name.
+  - `Roster/Census.lua`: `Census.Find` makes one pass over the guild's records and keeps the earliest-joined current
+    member of that name (`Census.JoinsBefore`, the order `Census.Current` sorts by), so the answer is the one it gave
+    before and nothing is built or sorted.
+  - Measured the same way: the handler 32.2 ms -> 5.8 ms a minute (0.048 ms a line); comparisons 1,172,040 -> 0.
+    `Tests/guildchat-load.lua` (7 checks, in suites.txt) failed first on 0.15.5 (the comparing, and 44.0 ms against a
+    12 ms budget); five of its checks pin the answers: any case, a sender with a realm, a member who left, and the
+    earlier joined of two members of one name. Every other caller of `Census.Find` (the roster commands, the demote and
+    leave lists, the policy) gets the same lighter lookup.
+  - Left for the next round: the watch list timer (`Data/WatchList.lua`, 7.3 ms a minute), `GuildKeeper_GM`'s GuildWatch
+    timer, then `Roster/Census.lua`'s roster handler and the Roster bar's, at about 3 ms a minute each.
+
+## [0.15.5]
+
+### Fixed
+
+- **A roster update that changed nobody still worked the Roster bar's next click out again** (task:wow-addon-performance-rounds-personal,
+  addon performance round 2). `/gkeeper perf` over a replayed minute (a 900-member roster, a roster update every 2 s;
+  LuaJIT, interpreter only) charged 47.6 ms to the bar's roster handler (`UI/RosterBar.lua`), 30 workings-out of the next
+  click in the minute, about 1.6 ms each at this size and about 8 ms in the live client. The cause was upstream of the bar:
+  `Roster/Roster.lua` `SettleAll` dropped the cached ready counts and the bar's cached click on every roster read, which
+  made the bar's own 10 s throttle (`ROSTER_GAP`) never apply, since the cache was always empty when the next update came.
+  - `Roster/Roster.lua`: `SettleAll` compares the roster's names, ranks and levels with the last read (three arrays rewritten
+    in place, no allocation) and drops the cache only when something differs, or while a macro run is armed.
+    `InvalidateReadyCounts(true)` marks the bar stale instead of clearing it.
+  - `UI/RosterBar.lua`: `MarkStale`; a stale bar works its next click out at the first roster update at least `ROSTER_GAP`
+    seconds after the last working-out, an unchanged roster keeps it for the cache's own minute (`CACHE_SECONDS`), and any
+    other invalidation (a press, a rule, a kick list) still redraws at once.
+  - Measured the same way: the bar's handler 47.6 ms -> 1.5 ms a minute together with the roster module's own (30 calls
+    each); workings-out of the next click 30 -> 1 a minute. `Tests/rosterbar-load.lua` (7 checks, in suites.txt) failed first
+    on 0.15.4 (30 workings-out; a change inside the gap was not made to wait). A change of rank, a joiner and a leaver each
+    still work it out again. Offline-day figures on the bar can now be up to a minute old, as the ready counts already were.
+  - Left for the next round: the guild chat recorder's handler (`Core/Core.lua`, 0.29 ms a line), the watch list timer
+    (`Data/WatchList.lua`, 7.3 ms a minute) and `GuildKeeper_GM`'s GuildWatch timer, then `Roster/Census.lua`.
+
 ## [0.15.4]
 
 ### Fixed

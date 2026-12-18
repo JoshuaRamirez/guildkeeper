@@ -991,11 +991,19 @@ function Census.Find(name, guildKey)
 	local short = GK.SplitFullName(name)
 	if not short then return nil end
 	short = short:lower()
-	local members = Census.Current(guildKey)
-	for i = 1, #members do
-		if (members[i].name or ""):lower() == short then return members[i] end
+	-- The earliest-joined current member of that name, as Census.Current's order would put first, without building and
+	-- sorting the whole list: a guild line from a sender spelled differently from the key came here every time
+	-- (0.15.6; 0.37 ms a line at 900 members, nearly all of it the sort).
+	local members = Census.Members(guildKey)
+	if not members then return nil end
+	local best
+	for _, member in pairs(members) do
+		if not member.left and (member.name or ""):lower() == short
+			and (best == nil or Census.JoinsBefore(member, best)) then
+			best = member
+		end
 	end
-	return nil
+	return best
 end
 
 --- Days in the guild, and whether that number is a floor rather than a date.

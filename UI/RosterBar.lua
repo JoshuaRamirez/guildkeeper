@@ -212,11 +212,19 @@ end
 local CACHE_SECONDS = 60
 RosterBar.ROSTER_GAP = 10   -- seconds: a roster update works the next click out again at most this often (0.15.2)
 local cachedAt = nil
+local stale = false   -- the roster changed since the next click was worked out
 local cacheUntil = nil   -- the soonest end of a timed exception, when sooner than the cache's own minute
 
 --- Forgets the cached next click, so the next redraw works it out again.
 function RosterBar.Invalidate()
 	cachedAt = nil
+	stale = false
+end
+
+--- The roster changed (a name, a rank or a level): the cached next click is out of date, but is worked out again at
+--- the next roster update at least ROSTER_GAP seconds after the last working-out, not at every one (round 2).
+function RosterBar.MarkStale()
+	stale = true
 end
 
 --- Works out the next click and draws the bar. Not in combat: then the bar keeps what it shows, and the redraw is
@@ -236,6 +244,7 @@ function RosterBar.Refresh()
 		or (current and current.list and current.list.Locked()) then
 		current = RosterBar.Next()
 		cachedAt = clock
+		stale = false
 		-- a timed exception ending sooner than the cache would ends it too: that person may be next for removal
 		cacheUntil = nil
 		for _, rec in ipairs(GK.Exceptions.Active(clock)) do
@@ -348,7 +357,7 @@ function RosterBar.Settle()
 	-- the client sends roster updates all evening (a member changing zone is one): every one of them worked it out.
 	if not waiting then
 		local clock = GK.Now()
-		if not cachedAt or clock < cachedAt or clock - cachedAt >= RosterBar.ROSTER_GAP then cachedAt = nil end
+		if not cachedAt or clock < cachedAt or (stale and clock - cachedAt >= RosterBar.ROSTER_GAP) then cachedAt = nil end
 		RosterBar.Refresh()
 		return
 	end

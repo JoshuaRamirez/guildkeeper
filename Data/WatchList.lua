@@ -439,26 +439,42 @@ local checked, checkedGuid, checkedStore, listVersion = {}, {}, nil, 0
 --- The list may have changed: every name is checked again at the next roster check.
 function WatchList.ListChanged() listVersion = listVersion + 1 WatchList.Reindex() end
 
---- Every listed person in the roster, warned once per session each.
+--- Every listed person in the roster, warned once per session each, in join order.
+--- The members are read straight from the census and only the few that match are put in order (0.15.7): the check
+--- used to build and sort the whole current list, 0.24 ms at 900 members, to look at names nearly all checked already.
 function WatchList.CheckRoster()
-	if not GK.Census or not GK.Census.Current then return 0 end
+	if not GK.Census or not GK.Census.Members then return 0 end
 	local store = Store()
 	if checkedStore ~= store then checked, checkedGuid, checkedStore = {}, {}, store end
+	local members = GK.Census.Members()
 	local warned = 0
-	for _, record in ipairs(GK.Census.Current()) do
-		local name = record.name
-		-- the same name and guid against the same list gives the same answer, and its warning is given already
-		local fresh = name == nil or checked[name] ~= listVersion or checkedGuid[name] ~= (record.guid or false)
-		if name ~= nil then checked[name], checkedGuid[name] = listVersion, record.guid or false end
-		local how, entry
-		if fresh then how, entry = WatchList.Match(name, record.realm, record.guid) end
-		if how and entry then
-			local key = (entry.id or "?") .. "|" .. (WatchList.Norm(name) or "?")
-			if not rosterWarned[key] then
-				rosterWarned[key] = true
-				if WatchList.Notice("roster", name, record.realm, record.guid) then
-					warned = warned + 1
+	if not members then return warned end
+	local matches
+	for _, record in pairs(members) do
+		if not record.left then
+			local name = record.name
+			-- the same name and guid against the same list gives the same answer, and its warning is given already
+			local fresh = name == nil or checked[name] ~= listVersion or checkedGuid[name] ~= (record.guid or false)
+			if name ~= nil then checked[name], checkedGuid[name] = listVersion, record.guid or false end
+			if fresh then
+				local how, entry = WatchList.Match(name, record.realm, record.guid)
+				if how and entry then
+					matches = matches or {}
+					matches[#matches + 1] = { record = record, entry = entry }
 				end
+			end
+		end
+	end
+	if not matches then return warned end
+	table.sort(matches, function(a, b) return GK.Census.JoinsBefore(a.record, b.record) end)
+	for _, found in ipairs(matches) do
+		local record, entry = found.record, found.entry
+		local name = record.name
+		local key = (entry.id or "?") .. "|" .. (WatchList.Norm(name) or "?")
+		if not rosterWarned[key] then
+			rosterWarned[key] = true
+			if WatchList.Notice("roster", name, record.realm, record.guid) then
+				warned = warned + 1
 			end
 		end
 	end

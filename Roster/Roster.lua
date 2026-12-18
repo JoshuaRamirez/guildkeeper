@@ -24,10 +24,16 @@ local readyCache = nil
 local READY_TTL = 60
 
 --- Drops the cached action ready counts so the next ReadyCounts() re-evaluates.
-function Roster.InvalidateReadyCounts()
+--- `fromRoster`: the roster itself changed (a settle). The bar is then only marked stale, and works its next click
+--- out within RosterBar.ROSTER_GAP seconds, where any other cause redraws it at once.
+function Roster.InvalidateReadyCounts(fromRoster)
 	readyCache = nil
 	-- the Roster bar's next click reads the same things (3.1.0-build.6)
-	if GK.RosterBar and GK.RosterBar.Invalidate then GK.RosterBar.Invalidate() end
+	if fromRoster == true and GK.RosterBar and GK.RosterBar.MarkStale then
+		GK.RosterBar.MarkStale()
+	elseif GK.RosterBar and GK.RosterBar.Invalidate then
+		GK.RosterBar.Invalidate()
+	end
 end
 
 -- ---------------------------------------------------------------------------
@@ -365,8 +371,39 @@ end
 --- registration order, so the records this reads are the ones the sweep just
 --- refreshed. A settle against a stale census would report nothing landing,
 --- forever.
+-- What the roster looked like at the last settle: each row's name, rank and level, kept in three arrays that are
+-- rewritten in place, so asking costs a pass of the client's reads and allocates nothing (addon performance round 2).
+local seenNames, seenRanks, seenLevels, seenCount = {}, {}, {}, -1
+
+--- Whether the roster now differs from the one seen at the last call (a joiner, a leaver, a rank or a level
+--- changed), and remembers this one. True the first time.
+local function RosterChanged()
+	local api = GK.API
+	local total = api.GetNumGuildMembers() or 0
+	local changed = total ~= seenCount
+	for i = 1, total do
+		local name, _, rankIndex, level = api.GetGuildRosterInfo(i)
+		if seenNames[i] ~= name or seenRanks[i] ~= rankIndex or seenLevels[i] ~= level then
+			changed = true
+			seenNames[i], seenRanks[i], seenLevels[i] = name, rankIndex, level
+		end
+	end
+	for i = total + 1, seenCount do seenNames[i], seenRanks[i], seenLevels[i] = nil, nil, nil end
+	seenCount = total
+	return changed
+end
+
 local function SettleAll()
-	Roster.InvalidateReadyCounts()
+	-- The ready counts and the Roster bar's next click are worked out from the roster, and the plan behind them is
+	-- the costliest single pass in the core (8 ms at 900 members). A roster update that changes nobody's name, rank
+	-- or level leaves them as they were; READY_TTL still renews them each minute for the drift of offline days.
+	-- An armed macro run is settled against every read, so it keeps the old rule.
+	local armed = false
+	for action in pairs(GK.Macro.SPEC) do
+		if GK.Macro.Run(action) then armed = true end
+	end
+	if armed then Roster.InvalidateReadyCounts()
+	elseif RosterChanged() then Roster.InvalidateReadyCounts(true) end
 	for action in pairs(GK.Macro.SPEC) do
 		local run = GK.Macro.Run(action)
 		if run and run.loaded then
