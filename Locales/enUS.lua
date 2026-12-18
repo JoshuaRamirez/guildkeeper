@@ -1654,6 +1654,8 @@ GK.RegisterLocale("enUS", false, {
 	["WN_GK_PERF"] = "If the game still stutters, type **/gkeeper perf**, play a few minutes, type it again and **send what it prints** to an officer.",
 	["WN_GK_H_CROWD"] = "Smooth in crowded places",
 	["WN_GK_CROWD"] = "GuildKeeper looked up **every name that spoke in the trade and general channels** against the removed list, one by one, which is **tens of lines a second at the auction house**. It now keeps the list **indexed** and **remembers each answer**: the **auction house and flight paths** no longer slow the game.",
+	["WN_GK_H_ROSTER"] = "Lighter guild roster updates",
+	["WN_GK_ROSTER"] = "Each time the guild roster updated, GuildKeeper **worked out the key of every member again**, hundreds of them in a big guild, although nobody had joined or left. It now **does that only when somebody joined or left**, so an ordinary update costs the game a small fraction of what it did.",
 	["WN_GK_BANDBTN"] = "After you switch a level band on or off, the **search button changes at once** with the Searching page.",
 	["WN_GK_H_BANDS"] = "Level bands ready, and yours to keep",
 	["WN_GK_BANDS"] = "A new install searches **one band per level** with nothing to set up. Your **level bands are your own**: a push no longer changes them.",

@@ -1636,6 +1636,8 @@ GK.RegisterLocale("frFR", true, {
 	["WN_GK_PERF"] = "Si le jeu saccade encore, tapez **/gkeeper perf**, jouez quelques minutes, tapez-le à nouveau et **envoyez ce qui s'affiche** à un officier.",
 	["WN_GK_H_CROWD"] = "Fluide dans les endroits bondés",
 	["WN_GK_CROWD"] = "GuildKeeper comparait **chaque nom qui parlait dans les canaux commerce et général** à la liste des personnes retirées, un par un, soit **des dizaines de lignes par seconde à l'hôtel des ventes**. La liste est maintenant **indexée** et **chaque réponse est retenue** : **l'hôtel des ventes et les trajets en vol** ne ralentissent plus le jeu.",
+	["WN_GK_H_ROSTER"] = "Mises à jour plus légères de la liste de guilde",
+	["WN_GK_ROSTER"] = "À chaque mise à jour de la liste de guilde, GuildKeeper **recalculait la clé de chaque membre**, des centaines dans une grande guilde, alors que personne n'était arrivé ni parti. Il **ne le fait plus que lorsque quelqu'un arrive ou part** : une mise à jour ordinaire ne coûte plus au jeu qu'une petite fraction de ce qu'elle coûtait.",
 	["WN_GK_BANDBTN"] = "Quand tu actives ou désactives une tranche de niveaux, le **bouton de recherche change aussitôt** avec la page de recherche.",
 	["WN_GK_H_BANDS"] = "Tranches de niveaux prêtes, et à vous",
 	["WN_GK_BANDS"] = "Une nouvelle installation cherche **une tranche par niveau**, sans réglage. Vos **tranches de niveaux sont à vous** : un envoi ne les change plus.",

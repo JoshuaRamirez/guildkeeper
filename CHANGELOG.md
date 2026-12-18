@@ -9,6 +9,27 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
 
 ## [Unreleased]
 
+## [0.15.4]
+
+### Fixed
+
+- **A roster update that changed nobody still re-keyed every member** (task:wow-addon-performance-rounds-personal, addon
+  performance round 1). `/gkeeper perf` over a replayed minute (a 900-member roster, a roster update every 2 s, two
+  guild lines a second; LuaJIT, interpreter only) put the observer's roster handler (`Tracking/Observer.lua`
+  OnRosterUpdate) second among the core's costs: 43.7 ms of 151.9 ms in the minute, 1.46 ms a call, worst 2.28 ms. Every
+  update split and keyed all 900 names again for the membership index (`IndexKeys`), although a roster that gains and
+  loses nobody has the keys it had.
+  - `Tracking/Observer.lua`: an update whose names are the previous update's (`SameNames`) returns before the join and
+    departure diff and leaves the membership index as it is; when somebody did join or leave, `IndexKeys` works out a
+    key only for a name it has not keyed yet (`keyOfName`, rebuilt from the roster each time, so it cannot grow).
+  - Measured the same way: the handler 43.7 ms -> 2.4 ms a minute (1.46 ms -> 0.08 ms a call); the whole minute
+    151.9 ms -> 96.5 ms (the second run of the probe; the run's noise is a few milliseconds). `Tests/roster-load.lua`
+    (7 checks, in suites.txt) failed first on 0.15.3: 9,000 names split in ten unchanged updates, 903 for one joiner,
+    79.5 ms for sixty updates.
+  - Left for the next round: `UI/RosterBar.lua` Settle still works the next click out every 10 s (about 8 ms at 900
+    members, 49 ms of the minute) and is now the costliest roster handler; CHAT_MSG_GUILD's recorder handler is 0.29 ms
+    a line.
+
 ## [0.15.3]
 
 ### Added
@@ -116,6 +137,14 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
   relayer). Board D: the Seal part and its wires. `Tests/seal.lua`, `Tests/seven-cracks.lua`.
 
 ### Changed
+
+- **The what's-new picture is drawn by the UI simulator and is no longer kept in git** (task:wow-retention-clean).
+  `Media/WhatsNewSync.tga` shows the Sync page drawn with Blizzard's UI textures and font, so keeping it in git
+  would keep Blizzard art without limit (`Retail/Guides/ArtAssets.md` section 8). It is gitignored and stays on disk;
+  `dotnet run --project Tests/cs/Checks -- whatsnew-picture` draws it (enUS, the clock fixed, the first eight Push and
+  Take rows, a 512x256 32-bit TGA). `Tests/release.sh`, `Tests/package.sh` and `Forever/Publish/export.sh` draw it
+  when it is absent, the package step refuses a zip while a texture the Lua names is missing, and `Tests/whatsnew.lua`
+  reports an absent picture instead of failing. The shipped zip still holds the picture; nothing a player sees changes.
 
 - **The wiring picture is drawn like the first wiring diagram again, still from the code** (task:guildkeeper-wiring-drawn-in-first-style).
   `Tests/boards-draw.py` now makes one sheet (`wiring.png`): a title and key, boards A to E as regions, and at the foot

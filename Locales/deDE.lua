@@ -1636,6 +1636,8 @@ GK.RegisterLocale("deDE", true, {
 	["WN_GK_PERF"] = "Wenn das Spiel trotzdem ruckelt, gib **/gkeeper perf** ein, spiel ein paar Minuten, gib es noch einmal ein und **schick die Ausgabe** an einen Offizier.",
 	["WN_GK_H_CROWD"] = "Flüssig an belebten Orten",
 	["WN_GK_CROWD"] = "GuildKeeper hat **jeden Namen, der im Handels- und im Allgemeinkanal schrieb**, einzeln mit der Liste der Entfernten verglichen, und das sind **am Auktionshaus Dutzende Zeilen pro Sekunde**. Jetzt ist die Liste **indiziert** und **jede Antwort wird gemerkt**: **Auktionshaus und Flugrouten** bremsen das Spiel nicht mehr.",
+	["WN_GK_H_ROSTER"] = "Leichtere Updates der Gildenliste",
+	["WN_GK_ROSTER"] = "Bei jedem Update der Gildenliste hat GuildKeeper **den Schlüssel jedes Mitglieds neu berechnet**, in einer großen Gilde Hunderte, obwohl niemand beigetreten oder gegangen war. Jetzt geschieht das **nur noch, wenn jemand beigetreten oder gegangen ist**; ein gewöhnliches Update kostet das Spiel nur noch einen kleinen Bruchteil.",
 	["WN_GK_BANDBTN"] = "Nachdem du ein Stufenband ein- oder ausschaltest, **ändert sich der Suchknopf sofort** mit der Suchseite.",
 	["WN_GK_H_BANDS"] = "Stufenbereiche sofort bereit, und Ihre eigenen",
 	["WN_GK_BANDS"] = "Eine neue Installation sucht **einen Bereich pro Stufe**, ohne Einrichtung. Ihre **Stufenbereiche gehören Ihnen**: ein Push ändert sie nicht mehr.",

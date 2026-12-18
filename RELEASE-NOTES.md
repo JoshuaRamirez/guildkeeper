@@ -1,15 +1,8 @@
-## 0.15.3: no more slowdown from GuildKeeper at the auction house and on flight paths
-
-### New features
-
-- **The Candidate Queue can be sorted by Status and by Age.** Click either column heading in the recruiter's Candidate Queue.
+## 0.15.4: lighter guild roster updates in GuildKeeper
 
 ### Bug fixes
 
-- **The recruiter windows jumped back to the top when a message arrived.** They now stay where you scrolled to.
-
-- **The game slowed down at the auction house and on flight paths while GuildKeeper was on.** Every line spoken in the trade and general channels (tens a second at the auction house) was checked name by name against the list of removed people. Now the list is indexed and each name is checked once, so the same minute of auction house costs GuildKeeper a fraction of what it did.
-- **A person added to the removed list by a guildmate's sync was not checked against the roster until the next restart.** Now the roster is checked again as soon as the entry arrives.
+- **GuildKeeper did needless work every time the guild roster updated.** In a big guild the game sends a roster update every few seconds all evening (a member changing zone is enough), and each time GuildKeeper worked out the key of every member again, hundreds of them, although nobody had joined or left. It now does that only when somebody joined or left. In a test with a 900-member roster, the part of the update that does this went from 1.5 milliseconds an update to 0.08 milliseconds, and 43.7 milliseconds of a minute to 2.4.
 
 ### Known issues
 

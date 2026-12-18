@@ -12,7 +12,11 @@ select(2, ...).Loaded[#select(2, ...).Loaded + 1] = "Data/ReleaseNotes.lua" -- s
 --
 -- THE PICTURE is a real texture in Media/, never a placeholder: WhatsNewSync.tga is the Sync page as the UI
 -- simulator draws it (enUS): its Push and Take rows, 512x256, shown at 384x192. Core/WhatsNew.lua refuses a picture that is not under
--- Interface\AddOns\, and Tests/whatsnew.lua fails a picture whose file is not in Media/.
+-- Interface\AddOns\, and Tests/whatsnew.lua fails a picture whose path is not in Media/.
+-- The file is NOT in git: it is drawn with Blizzard's UI textures and font (Retail/Guides/ArtAssets.md section 8), so
+-- it is gitignored and drawn on each machine by `dotnet run --project Tests/cs/Checks -- whatsnew-picture`.
+-- Tests/release.sh, Tests/package.sh and Forever/Publish/export.sh draw it when it is absent, and the package step
+-- refuses a zip without it.
 
 local _, GK = ...
 local L = GK.L
@@ -84,14 +88,17 @@ function RN.History()
 		{ version = "0.15.2", sections = {
 			{ heading = L["WN_GK_H_STEADY"], items = { L["WN_GK_STEADY"], L["WN_GK_PERF"] } },
 		} },
+		{ version = "0.15.3", sections = {
+			{ heading = L["WN_GK_H_CROWD"], items = { L["WN_GK_CROWD"], L["WN_GK_PERF"] } },
+		} },
 	}
 end
 
 --- Each addon's notes, in the order the window shows them.
 function RN.Entries()
 	return {
-		{ key = "GuildKeeper", name = "GuildKeeper", version = "0.15.3", history = RN.History(), sections = {
-			{ heading = L["WN_GK_H_CROWD"], items = { L["WN_GK_CROWD"], L["WN_GK_PERF"] } },
+		{ key = "GuildKeeper", name = "GuildKeeper", version = "0.15.4", history = RN.History(), sections = {
+			{ heading = L["WN_GK_H_ROSTER"], items = { L["WN_GK_ROSTER"], L["WN_GK_PERF"] } },
 		} },
 		{ key = "recruiting", name = "GuildKeeper Recruiter", version = "0.2.0",
 			shown = RN.On("recruiting"), sections = {

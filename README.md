@@ -252,6 +252,14 @@ width = 384, height = 192 }`, a texture the addon ships (a power-of-two TGA); an
 refused. The addon's own slash command can reopen its notes with `GK.WhatsNew.Open("BoL_Whispers")`. Without
 GuildKeeper the window does not appear.
 
+GuildKeeper's own picture, `Media/WhatsNewSync.tga` (the Sync page's Push and Take rows), is **not in git**: it is
+drawn with Blizzard's UI textures and font, and the workspace keeps no Blizzard art in git
+(`Retail/Guides/ArtAssets.md` section 8). It is gitignored, stays on disk, and is drawn by the UI simulator:
+`dotnet run --project Tests/cs/Checks -- whatsnew-picture` (add `--if-missing` to keep a picture already drawn).
+`Tests/release.sh`, `Tests/package.sh` and `Forever/Publish/export.sh` draw it when it is absent, and the package
+step refuses to build a zip without it. On a fresh checkout `Tests/whatsnew.lua` notes that the picture is not drawn
+and names the command, rather than failing.
+
 ### If you do not play in English
 
 Two things need your attention, and the addon will not work properly without
