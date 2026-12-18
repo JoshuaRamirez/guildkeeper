@@ -188,6 +188,31 @@ end
 --- server reorders the roster freely and an index held across an update
 --- addresses a different player. Nothing is persisted from it but the values
 --- read here and now.
+-- Lower-case short name -> the members of that name, one index for each census table (a weak key, so a census that is
+-- replaced takes its index with it). Made when Census.Find first needs it and dropped when Upsert adds a member;
+-- whatever else changes the table (a trim, a record's name or leaving) is caught by Census.Find's check of what it
+-- finds. Any code that adds a record to the census other than through Upsert must call Census.ForgetIndex.
+local findIndex = setmetatable({}, { __mode = "k" })
+
+local function ShortNameIndex(members)
+	local index = findIndex[members]
+	if index then return index end
+	index = {}
+	for _, member in pairs(members) do
+		local key = (member.name or ""):lower()
+		local list = index[key]
+		if list then list[#list + 1] = member else index[key] = { member } end
+	end
+	findIndex[members] = index
+	return index
+end
+
+--- Drops the short-name index of `members` (the census when nil), after a record was added by other means than Upsert.
+function Census.ForgetIndex(members)
+	members = members or Census.Members()
+	if members then findIndex[members] = nil end
+end
+
 local function Upsert(members, index, now, firstEver)
 	local name, rankName, rankIndex, level, _, zone, publicNote, officerNote,
 	      isOnline, _, classFile, achievementPoints, _, isMobile, _, repStanding,
@@ -238,6 +263,7 @@ local function Upsert(members, index, now, firstEver)
 			rankFrom = firstEver and SINCE or OBSERVED,
 		}
 		members[name] = record
+		findIndex[members] = nil
 
 		local held = pending[name]
 		if held and Census.Better(held.grade, held.at, record.tenureFrom, record.joinedAt) then
@@ -311,6 +337,17 @@ end
 -- The sweep
 -- ---------------------------------------------------------------------------
 
+-- The names the last sweep of each census table saw (a weak key, so a replaced census takes its state with it):
+-- { serial = the sweep's number, stamps = fullName -> the number of the sweep that last saw it, size = names held }.
+local sweepState = setmetatable({}, { __mode = "k" })
+
+--- How many names the sweep's own table holds for the census (tests; a census that has not been swept holds none).
+function Census.SweepStateSize(guildKey)
+	local members = Census.Members(guildKey)
+	local state = members and sweepState[members]
+	return state and state.size or 0
+end
+
 --- Reads the whole roster into the census.
 ---
 --- Returns the number of rows read, the number of members new to the census,
@@ -331,25 +368,41 @@ function Census.Sweep(guildKey)
 	if total <= 0 then return nil end
 
 	local now = GK.Now()
-	local present = {}
+	-- The names present in this read are kept between sweeps, each stamped with the number of the sweep that saw it,
+	-- so a sweep builds no table of 900 names (about 24 KB of garbage a roster update; addon performance round 10).
+	local state = sweepState[members]
+	if not state then
+		state = { serial = 0, stamps = {}, size = 0 }
+		sweepState[members] = state
+	end
+	local serial = state.serial + 1
+	state.serial = serial
+	local stamps = state.stamps
 	local incomplete = 0
-	local before = 0
-	for _ in pairs(members) do before = before + 1 end
+	local added = 0
 
 	-- An EMPTY census is the only evidence that this is the first look. There
 	-- is no separate "have we swept before" flag on purpose: a flag and a table
 	-- are two facts that can disagree, and the disagreement would show up as a
 	-- guild whose founders are all graded `observed` -- dated to the moment the
 	-- addon was installed, and indistinguishable from a real join.
-	local firstEver = before == 0
-	local joins = {}      -- the records this read added, for the bus below
+	local firstEver = next(members) == nil
+	local joins      -- the records this read added, for the bus below (made when there is one)
 
 	for i = 1, total do
 		local record, created = Upsert(members, i, now, firstEver)
 		if record then
-			present[record.fullName] = true
-			-- On the first look everybody found was already there: that is a floor, not a join.
-			if created and not firstEver then joins[#joins + 1] = record end
+			local fullName = record.fullName
+			if stamps[fullName] == nil then state.size = state.size + 1 end
+			stamps[fullName] = serial
+			if created then
+				added = added + 1
+				-- On the first look everybody found was already there: that is a floor, not a join.
+				if not firstEver then
+					joins = joins or {}
+					joins[#joins + 1] = record
+				end
+			end
 		else
 			-- A nil row below the reported total means the roster is still in
 			-- flight. Counted rather than ignored, because a partial read must
@@ -358,19 +411,25 @@ function Census.Sweep(guildKey)
 		end
 	end
 
-	local after = 0
-	for _ in pairs(members) do after = after + 1 end
-	local added = after - before
-
 	local departed = 0
 	if incomplete == 0 then
 		for fullName, record in pairs(members) do
-			if not present[fullName] and not record.left then
+			if stamps[fullName] ~= serial and not record.left then
 				record.left = true
 				record.leftAt = now
 				departed = departed + 1
 			end
 		end
+	end
+
+	-- Names that are no longer in the census at all (a trim) would stay in the stamps for ever: start the table over
+	-- when it holds twice what the census does, keeping only the names this sweep saw.
+	if state.size > 2 * (total + 100) then
+		local kept = 0
+		for fullName, stamp in pairs(stamps) do
+			if stamp == serial then kept = kept + 1 else stamps[fullName] = nil end
+		end
+		state.size = kept
 	end
 
 	Census.NumberJoins(guildKey)
@@ -382,7 +441,7 @@ function Census.Sweep(guildKey)
 	-- (BoL_Recruiter) its handler runs after this one. Told at once, an invited person would be told as
 	-- `observed` and made `known` a moment later; told on the next frame, every reader of this roster
 	-- update has run, and the bus carries the date and grade the record ends with.
-	if #joins > 0 then
+	if joins then
 		GK.After(0, function()
 			for i = 1, #joins do
 				local record = joins[i]
@@ -991,11 +1050,26 @@ function Census.Find(name, guildKey)
 	local short = GK.SplitFullName(name)
 	if not short then return nil end
 	short = short:lower()
-	-- The earliest-joined current member of that name, as Census.Current's order would put first, without building and
-	-- sorting the whole list: a guild line from a sender spelled differently from the key came here every time
-	-- (0.15.6; 0.37 ms a line at 900 members, nearly all of it the sort).
 	local members = Census.Members(guildKey)
 	if not members then return nil end
+	-- The earliest-joined current member of that name, as Census.Current's order would put first. Through the index
+	-- (0.15.12): a guild line from a sender spelled differently from the key came here every time, and each time
+	-- lower-cased all 900 names to compare (0.06 ms a line; before 0.15.6 it also sorted them).
+	local list = ShortNameIndex(members)[short]
+	if list then
+		local best
+		local sound = true
+		for i = 1, #list do
+			local member = list[i]
+			-- a member removed since the index was made, or renamed, means the index is out of date: search
+			if members[member.fullName] ~= member or (member.name or ""):lower() ~= short then sound = false break end
+			if not member.left and (best == nil or Census.JoinsBefore(member, best)) then best = member end
+		end
+		if sound and best then return best end
+		if not sound then findIndex[members] = nil end
+	end
+	-- Not in the index, or only members who have left: the search the index replaced, so an answer of nobody is
+	-- never an index's guess.
 	local best
 	for _, member in pairs(members) do
 		if not member.left and (member.name or ""):lower() == short

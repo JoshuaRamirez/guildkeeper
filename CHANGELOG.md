@@ -9,6 +9,50 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
 
 ## [Unreleased]
 
+## [0.15.13]
+
+### Fixed
+
+- **Every roster update made the census build a table of every member's name, about 24 KB of garbage at 900 members** (task:wow-addon-performance-rounds-personal,
+  addon performance round 10). `Census.Sweep` ran for each `GUILD_ROSTER_UPDATE`. Besides reading each row it built a
+  table of the names present (to find who had left), counted the whole census twice with `pairs` (before and after, to
+  say how many were new) and made a list for joiners that is nearly always empty. At an update every 2 s that is 1.4 MB
+  of garbage a minute for the client to collect, which the replay's CPU time understates.
+  - `Roster/Census.lua`: the names are kept between sweeps in one table per census table (a weak key), each stamped with
+    the number of the sweep that saw it, so a member is present when the stamp is this sweep's. The table starts over
+    when it holds twice what the census does (names trimmed away), so it cannot grow for ever. Joiners are counted as
+    `Upsert` creates them, the first-look test is `next(members) == nil`, and the joiners list is made only when there is
+    a joiner. What a sweep returns, which members it marks as left, the bus message for a joiner and every other use of
+    the census are unchanged. `Census.SweepStateSize` reports the table's size for tests.
+  - Measured on the replay (900 members): garbage a sweep 24.2 KB -> 0.1 to 0.3 KB; a sweep 61 to 72 microseconds ->
+    36 to 39 microseconds (best of five runs of 100, three runs each); the census handler over the probe minute (30
+    updates, one member signing in or out each time, nine runs against nine on a busy machine) best 1.70 ms -> 1.25 ms.
+    `Tests/census-sweep-load.lua` (10 checks) failed 1 of its 10 on 0.15.12 (the garbage check).
+  - Left for the next round: the Observer's twin set (24 KB a roster update) and the Roster bar's once-a-minute
+    working-out (2 to 3.7 ms).
+
+## [0.15.12]
+
+### Fixed
+
+- **A guild chat line from a sender spelled with a realm searched the whole roster, lower-casing every name** (task:wow-addon-performance-rounds-personal,
+  addon performance round 9). `Census.Find` answers a name the census does not hold as written ("Member5-Normal"
+  against "Member5") by looking for the earliest-joined current member of that short name. Round 3 took the sort out of
+  that; what remained was the search itself: all 900 names lower-cased and compared, for every guild line (the chat
+  recorder asks through `Census.NoteSpoke`), about 0.06 ms a line and 108,000 lower-casings for 120 lines.
+  - `Roster/Census.lua`: an index from each lower-case short name to the members of that name, one for each census table
+    (a weak key, so a replaced census takes its index with it), made when `Find` first needs it and dropped when `Upsert`
+    adds a member. `Find` checks what it finds (the record is still in the census, its name still matches) and falls
+    back to the search it replaced when the index is out of date, finds nobody, or finds only members who have left, so
+    an answer of nobody is never the index's guess. Which member is returned (the earliest joined of that name, not
+    left) is unchanged. `Census.ForgetIndex(members)` is for any code that adds a record by other means than `Upsert`
+    (there is none in the addon; the round 3 test does).
+  - Measured the same way: 120 guild lines from senders spelled with a realm, the recorder's handler 4.7 to 5.1 ms ->
+    1.3 to 2.2 ms (five runs, best against best 4.7 -> 1.3); lower-casings in `Census.lua` 108,120 -> 240.
+    `Tests/find-index-load.lua` (13 checks) failed 2 of its 13 on 0.15.11.
+  - Left for the next round: the Census sweep's and the Observer's per-update set of present names (about 24 KB each a
+    roster update at 900 members), and the Roster bar's once-a-minute working-out of its next click (about 2.5 ms).
+
 ## [0.15.11]
 
 ### Fixed

@@ -1,8 +1,8 @@
-## 0.15.11: lighter work on every drawn frame in GuildKeeper
+## 0.15.13: the guild census leaves less behind at each roster update in GuildKeeper
 
 ### Bug fixes
 
-- **Three small GuildKeeper checks ran on every frame the game drew, although they had nothing to do almost all the time.** They were the minimap button's drag check, the roster tooltip's look at the game tooltip, and the recruiting wait counter. The game called into GuildKeeper about ten thousand times a minute at 60 frames a second, and more at higher frame rates. The drag check now runs only while you drag the button, the tooltip check only while a tooltip is showing, and the wait counter four times a second.
+- **Each time the game sent the guild roster, GuildKeeper built a new list of every member's name only to see who had left.** For a guild of 900 members that was about 24 KB of rubbish at every roster update, which the game then had to clear away, a little more than a megabyte a minute when the roster updates every two seconds. The list is now kept between updates, so almost nothing is left behind, and the census reads the roster in about 40 percent less time.
 
 ### Known issues
 
