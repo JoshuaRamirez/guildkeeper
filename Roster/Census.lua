@@ -213,14 +213,14 @@ function Census.ForgetIndex(members)
 	if members then findIndex[members] = nil end
 end
 
-local function Upsert(members, index, now, firstEver)
+local function Upsert(members, index, now, firstEver, read, isSecret, lastOnline)
 	local name, rankName, rankIndex, level, _, zone, publicNote, officerNote,
 	      isOnline, _, classFile, achievementPoints, _, isMobile, _, repStanding,
-	      guid = GK.API.GetGuildRosterInfo(index)
+	      guid = read(index)
 
 	-- A secret name (Patch 12.0) is dropped before it is tested: the row counts as not yet read (incomplete), so it
 	-- can mark neither a join nor a departure.
-	if not name or GK.API.IsSecret(name) or name == "" then return nil end
+	if not name or isSecret(name) or name == "" then return nil end
 
 	local record = members[name]
 	local created = false
@@ -323,7 +323,7 @@ local function Upsert(members, index, now, firstEver)
 		record.lastOnline = now
 		record.offlineSeconds = 0
 	else
-		local years, months, days, hours = GK.API.GetGuildRosterLastOnline(index)
+		local years, months, days, hours = lastOnline(index)
 		local elapsed = Census.ElapsedSeconds(years, months, days, hours)
 		record.offlineSeconds = elapsed
 		record.lastOnline = now - elapsed
@@ -365,7 +365,10 @@ function Census.Sweep(guildKey)
 	local members = Census.Members(guildKey)
 	if not members then return nil end
 
-	local total = GK.API.GetNumGuildMembers() or 0
+	-- The client's calls are taken once for the whole read, not looked up again for each of 900 rows (round 24).
+	local api = GK.API
+	local read, isSecret, lastOnline = api.GetGuildRosterInfo, api.IsSecret, api.GetGuildRosterLastOnline
+	local total = api.GetNumGuildMembers() or 0
 
 	-- AN EMPTY ROSTER IS NOT AN EMPTY GUILD. GUILD_ROSTER_UPDATE fires at login
 	-- before the data has arrived and reports zero members; accepting that here
@@ -400,7 +403,7 @@ function Census.Sweep(guildKey)
 	local joins      -- the records this read added, for the bus below (made when there is one)
 
 	for i = 1, total do
-		local record, created = Upsert(members, i, now, firstEver)
+		local record, created = Upsert(members, i, now, firstEver, read, isSecret, lastOnline)
 		if record then
 			local fullName = record.fullName
 			if stamps[fullName] == nil then state.size = state.size + 1 end

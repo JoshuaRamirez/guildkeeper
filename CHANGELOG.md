@@ -9,6 +9,25 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
 
 ## [Unreleased]
 
+## [0.15.27]
+
+### Fixed
+
+- **Each roster update, the census sweep and the observer looked the client's roster calls up again for every one of 900 rows** (task:wow-addon-performance-rounds-personal, addon performance round 24). They are the two largest steady handlers every member runs.
+  - `Roster/Census.lua` and `Tracking/Observer.lua`: `GetGuildRosterInfo`, `IsSecret` and `GetGuildRosterLastOnline` are taken once for the whole read, not looked up on `GK.API` for each row. A sweep made about 2,400 lookups and the observer 1,800; each now makes 8 and 3. Nothing else changed: the handler order is as it was (the observer first, so it still sees a join before the census absorbs it), and both still read every row.
+  - Measured over the 900-member replay, no page open, three runs: census sweep 7.9 to 8.0 ms a minute -> 7.3 ms; observer 3.3 to 3.5 ms -> 2.6 ms.
+  - `Tests/roster-read-load.lua` (6 checks): the lookup counts above (failed first on 0.15.26 at 2,405 and 1,801), and over 25 random guilds of 60 changes each (joins, departures, renames, rank, level and online changes, partial reads), in both handler orders and with only one of the two readers run, the census and the observer answer as a plain model of the roster says.
+
+## [0.15.26]
+
+### Fixed
+
+- **The rules pass (the once-a-minute ready counts behind the Roster button's next click, and each refresh of an open Remove, Promote or Demote page) built about 1.4 KB of tables for every member in a guild with rules written** (task:wow-addon-performance-rounds-personal, addon performance round 23).
+  - `Roster/Policy.lua`: `Policy.Evaluate` no longer makes a table for the order of the three actions (a module constant), for the held list (made only for the first action that cannot be judged), for each action's matches (the first match and the first later one that aims at a different rank are kept, which is all the contradiction check read) or for the nearest miss (four locals); `PassOnce` counts a verdict under its action without a one-item table. `Policy.RuleException` lists the exception rules in force once for the pass (`Roster/ExceptionRules.lua`: `R.SparesFrom`, `R.Spares` unchanged), where `R.Active` copied and sorted the saved rules for every member; with none in force nothing is remembered per member.
+  - Measured over 900 members, one cold names-only pass, best of 15: five rules written 2.29 to 2.32 ms and 1,226 KB -> 1.70 to 1.79 ms and 467 KB; no rule written 1.35 to 1.42 ms and 751 KB -> 0.94 to 0.95 ms and 306 KB. An open Remove or Promote page's roster-update handler in the same replay: about 200 ms a minute, worst call 12 to 13 ms -> about 168 ms, worst 10 ms.
+  - One difference by design: the list of exception rules in force is taken when the pass first asks, so a rule that ends during a pass (a fraction of a millisecond) no longer changes the answer part-way through.
+  - `Tests/policy-lean-evaluate.lua` (5 checks): one `Active` call for a pass (652 before); the garbage of a pass at most four fifths of 0.15.25's; over 60 random guilds with random rules, switches, permissions, exemptions, kick exceptions and exception rules, both the names-only and the full pass answer exactly what 0.15.25's `Evaluate` and `PassOnce` (kept in the test) answered, field by field. `Tests/flood-probe.lua` takes `PROBE_RULES=1` (five rules written, as `states-probe.lua` does); `states-probe.lua` takes `PROBE_SITES=n`.
+
 ## [0.15.25]
 
 ### Fixed

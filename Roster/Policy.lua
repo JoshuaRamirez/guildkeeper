@@ -59,6 +59,10 @@ Policy.PROPOSED, Policy.HELD, Policy.EXCLUDED, Policy.QUIET, Policy.ACTING =
 	PROPOSED, HELD, EXCLUDED, QUIET, ACTING
 Policy.STANDINGS = { ACTING, PROPOSED, HELD, EXCLUDED, QUIET }
 
+-- the order the actions are tried in, and no rules at all, kept so that `Policy.Evaluate` makes no table for either (round 23)
+local ACTION_ORDER = { KICK, DEMOTE, PROMOTE }
+local NO_RULES = {}
+
 local function Verdict(action, reason, ...)
 	return { action = action,
 	         standing = action == HOLD and QUIET or PROPOSED,
@@ -286,7 +290,25 @@ function Policy.RuleException(record, now)
 	if not (rules and type(record) == "table") then return nil end
 	now = now or GK.Now()
 	local rule
-	if exceptionCache then
+	if exceptionCache and rules.SparesFrom then
+		-- the rules in force are listed once for the pass (round 23): `Active` copies and sorts the saved rules, and the
+		-- pass asked it about every member; with none in force there is nothing to remember per member either
+		local active = exceptionCache.active
+		if not active then
+			active = rules.Active(now)
+			exceptionCache.active = active
+		end
+		if #active == 0 then return nil end
+		exceptionCache.rules = exceptionCache.rules or {}
+		local k = record.fullName or record.name
+		local hit = k and exceptionCache.rules[k]
+		if hit == nil then
+			rule = rules.SparesFrom(active, record, now)
+			if k then exceptionCache.rules[k] = rule or false end
+		else
+			rule = hit or nil
+		end
+	elseif exceptionCache then
 		exceptionCache.rules = exceptionCache.rules or {}
 		local k = record.fullName or record.name
 		local hit = k and exceptionCache.rules[k]
@@ -791,12 +813,14 @@ function Policy.Evaluate(record, context)
 	local excluded = Policy.ExclusionReason(record, context)
 	if excluded then return Standing(Verdict(HOLD, excluded), EXCLUDED) end
 
-	local nearest = nil
+	-- The nearest miss so far (the rule, why it missed, the action it was for, and whether it could not be judged), in
+	-- four locals and not a table, because the pass runs this for every member (round 23).
+	local nearRule, nearWhy, nearAction, nearUncertain = nil, nil, nil, false
 	-- Every action that could not judge them, in precedence order. A member
 	-- the companion app hides is HELD for the kick AND the promotion, and a
 	-- count that filed them under one would tell the other list it was empty
-	-- for a different reason than the true one.
-	local heldFor = {}
+	-- for a different reason than the true one. Made only for the first one that cannot be judged.
+	local heldFor = nil
 
 	-- On the kick-exceptions file (2.9.3): the removal rules are not applied
 	-- at all, and the rule that WOULD have removed them is remembered, so the
@@ -806,7 +830,8 @@ function Policy.Evaluate(record, context)
 	local spared = nil
 	local sampled = context.config
 
-	for _, action in ipairs({ KICK, DEMOTE, PROMOTE }) do
+	for step = 1, 3 do
+		local action = ACTION_ORDER[step]
 		local enabled
 		if sampled then enabled = sampled.enabled[action] else enabled = Get("roster." .. action .. "Enabled") end
 		if enabled and action == KICK and exception then
@@ -814,40 +839,41 @@ function Policy.Evaluate(record, context)
 			enabled = false
 		end
 		if enabled then
-			local matched = {}
-			for _, rule in ipairs(context.ruleSets[action] or {}) do
+			-- the first rule that matched, and the first later one that aims at a different rank (a contradiction)
+			local first, clash
+			for _, rule in ipairs(context.ruleSets[action] or NO_RULES) do
 				local ok, why, uncertain = Policy.Matches(rule, record, context)
 				if ok then
-					matched[#matched + 1] = rule
+					if not first then
+						first = rule
+					elseif not clash and rule.toRank ~= first.toRank then
+						clash = rule
+					end
 				else
-					if uncertain and not heldFor[action] then
+					if uncertain and not (heldFor and heldFor[action]) then
+						heldFor = heldFor or {}
 						heldFor[action] = true
 						heldFor[#heldFor + 1] = action
 					end
-					if not nearest or (uncertain and not nearest.uncertain) then
+					if not nearRule or (uncertain and not nearUncertain) then
 						-- An uncertain miss outranks a plain one as the thing
 						-- to report: "not known well enough" is actionable,
 						-- "level is outside 1-60" is just a rule that was not
 						-- for them.
-						nearest = { rule = rule, reason = why, action = action,
-						            uncertain = uncertain or false }
+						nearRule, nearWhy, nearAction, nearUncertain = rule, why, action, uncertain or false
 					end
 				end
 			end
 
-			if #matched > 0 then
+			if first then
 				-- Contradiction, reported rather than resolved.
-				local target = matched[1].toRank
-				for i = 2, #matched do
-					if matched[i].toRank ~= target then
-						local verdict = Verdict(HOLD, format(L["RULE_CONFLICT"],
-							matched[1].name, matched[i].name))
-						verdict.rule = matched[1]
-						return Standing(verdict, HELD, action)
-					end
+				if clash then
+					local verdict = Verdict(HOLD, format(L["RULE_CONFLICT"], first.name, clash.name))
+					verdict.rule = first
+					return Standing(verdict, HELD, action)
 				end
 
-				local rule = matched[1]
+				local rule = first
 				local allowed, why = Policy.Permits(action, record, context, rule.toRank)
 				if not allowed then
 					local verdict = Verdict(HOLD, why)
@@ -878,14 +904,14 @@ function Policy.Evaluate(record, context)
 
 	-- The nearest miss, not a bare "no rule applies". Across a dozen rules the
 	-- useful answer is which one nearly fired and what stopped it.
-	if nearest then
-		local verdict = Verdict(HOLD, format(L["RULE_NEAREST"], nearest.rule.name, nearest.reason))
-		verdict.rule = nearest.rule
-		if nearest.uncertain then
+	if nearRule then
+		local verdict = Verdict(HOLD, format(L["RULE_NEAREST"], nearRule.name, nearWhy))
+		verdict.rule = nearRule
+		if nearUncertain then
 			verdict.heldFor = heldFor
-			return Standing(verdict, HELD, nearest.action)
+			return Standing(verdict, HELD, nearAction)
 		end
-		return Standing(verdict, QUIET, nearest.action)
+		return Standing(verdict, QUIET, nearAction)
 	end
 	return Standing(Verdict(HOLD, L["ROSTER_NO_RULE"]), QUIET)
 end
@@ -1072,10 +1098,16 @@ function PassOnce(guildKey, now, namesOnly)
 		local group = out.standings[verdict.standing]
 		group[#group + 1] = entry
 		-- A held member counts under every action that could not judge them.
-		local targets = verdict.heldFor or { verdict.forAction or "any" }
-		for t = 1, #targets do
-			local bucket = out.counts[targets[t]]
-			bucket[verdict.standing] = (bucket[verdict.standing] or 0) + 1
+		local standing, counts = verdict.standing, out.counts
+		local held = verdict.heldFor
+		if held then
+			for t = 1, #held do
+				local bucket = counts[held[t]]
+				bucket[standing] = (bucket[standing] or 0) + 1
+			end
+		else
+			local bucket = counts[verdict.forAction or "any"]
+			bucket[standing] = (bucket[standing] or 0) + 1
 		end
 		if verdict.gated then out.gated = out.gated + 1 end
 		local spared = not namesOnly and Policy.Spared(record, context)

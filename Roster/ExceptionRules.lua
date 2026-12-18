@@ -377,6 +377,15 @@ function R.Spares(record, now, guildKey)
 	return nil
 end
 
+--- The same, over a list of rules in force that the caller already holds (`R.Active`'s answer). A rules pass asks about
+--- every member, and `R.Active` copies and sorts the saved rules each time it is called (round 23, 18 Dec 2026).
+function R.SparesFrom(active, record, now)
+	for _, rule in ipairs(active) do
+		if R.Matches(rule, record, now) then return rule end
+	end
+	return nil
+end
+
 --- What a rule (saved or not) would do now: how many current members it spares, and how many of those a removal
 --- rule matches today (the ones it actually keeps off the Remove list). `rule` needs only `when`.
 function R.Preview(rule, guildKey, now)

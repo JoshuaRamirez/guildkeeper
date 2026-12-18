@@ -1,8 +1,8 @@
-## 0.15.25: the once-a-minute check of who is ready costs GuildKeeper less
+## 0.15.27: reading the guild roster takes GuildKeeper less time
 
 ### Bug fixes
 
-- **Once a minute GuildKeeper works out who is ready to be promoted, demoted or removed, and for every member it also worked out a promotion text and a list of members spared by the kick exceptions that nothing on that path shows.** It now works out only what is used. In testing with five rules written and 900 members, that call fell from about 3.6 ms to about 2.3 ms and from about 1.6 MB to about 1.2 MB of short-lived waste. The counts, the names on the roster pages and the Roster button's next click are the same; with no rule written the call costs what it did.
+- **Every few seconds the game says the guild roster changed, and GuildKeeper reads every member's row twice, once to keep its member list and once to see who joined or left. For each of the 900 rows it looked the game's reading functions up again, two to four times a row.** It now looks them up once per reading. In testing with 900 members the two readings together took about 9.9 ms a minute instead of about 11.3 ms. The member list, the joins and departures and the records are the same.
 
 ### Known issues
 

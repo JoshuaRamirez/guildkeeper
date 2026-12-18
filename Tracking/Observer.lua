@@ -1241,11 +1241,13 @@ local function ReadRoster()
 	local members = spare or {}
 	spare = nil
 	for name in pairs(members) do members[name] = nil end
-	local total = GK.API.GetNumGuildMembers()
+	local api = GK.API
+	local read, isSecret = api.GetGuildRosterInfo, api.IsSecret
+	local total = api.GetNumGuildMembers()
 	for i = 1, (total or 0) do
-		local name = GK.API.GetGuildRosterInfo(i)
+		local name = read(i)
 		-- A secret name (Patch 12.0) is dropped before it is tested: it is a row not yet read, never a join.
-		if name and not GK.API.IsSecret(name) and name ~= "" then members[name] = true end
+		if name and not isSecret(name) and name ~= "" then members[name] = true end
 	end
 	return members
 end
