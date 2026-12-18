@@ -987,18 +987,44 @@ function Census.ApproximatePlaces(current, now)
 	end)
 	local approx = {}
 	-- Sorted by the window's start, every window that overlaps this one and starts later starts before
-	-- this one ends: the inner loop stops at the first that does not.
-	for i = 1, #spans do
+	-- this one ends: the inner loop stops at the first that does not. A member already known to be approximate
+	-- needs no further partner of its own, so the loop then looks only at members not yet known to be: `nextOpen`
+	-- is a skip list (index -> the next index at or after it that is not yet approximate), which keeps a guild
+	-- of members who share a floor (every window open to the past) from comparing every pair (round 11: 405,000
+	-- comparisons and 8 ms at 900 members, on every read of the join places).
+	local n = #spans
+	local nextOpen = {}
+	for i = 1, n + 1 do nextOpen[i] = i end
+	local function open(i)
+		local root = i
+		while nextOpen[root] ~= root do root = nextOpen[root] end
+		while nextOpen[i] ~= root do
+			local after = nextOpen[i]
+			nextOpen[i] = root
+			i = after
+		end
+		return root
+	end
+	local function mark(i)
+		if nextOpen[i] ~= i then return end
+		approx[spans[i].r.fullName] = true
+		nextOpen[i] = i + 1
+	end
+	for i = 1, n do
 		local x = spans[i]
-		for j = i + 1, #spans do
+		local settled = nextOpen[i] ~= i
+		local j = i + 1
+		while j <= n do
+			if settled then j = open(j) if j > n then break end end
 			local y = spans[j]
 			if y.lo > x.hi then break end
 			-- Two exact moments that differ are ordered; so is a pair the log orders.
 			local bothPoints = x.lo == x.hi and y.lo == y.hi and x.hi ~= y.hi
 			if not bothPoints and not LogOrdered(x.r, y.r) then
-				approx[x.r.fullName] = true
-				approx[y.r.fullName] = true
+				if not settled then settled = true mark(i) end
+				mark(j)
 			end
+			j = j + 1
 		end
 	end
 	return approx

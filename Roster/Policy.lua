@@ -257,6 +257,19 @@ function Policy.InvalidateExceptions()
 	exceptionCache = nil
 end
 
+--- Runs `fn(...)` with the merged kick exceptions built once for the whole call (round 12, 17 Dec 2026): a loop that asks
+--- Policy.KickException about every member outside a rules pass otherwise rebuilt the merged list, from the file, a helper's
+--- setup and the in-game store, for every member (900 times a roster update on the Remove page). Nests inside a pass or
+--- another batch, and drops the list when the outermost call ends, even on an error. Returns the first three things `fn` returns.
+function Policy.Batch(fn, ...)
+	if exceptionCache ~= nil then return fn(...) end
+	exceptionCache = {}
+	local ok, a, b, c = pcall(fn, ...)
+	exceptionCache = nil
+	if not ok then error(a, 0) end
+	return a, b, c
+end
+
 local function ExceptionIndex()
 	local index = {}
 	for _, entry in ipairs(Policy.KickExceptions()) do

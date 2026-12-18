@@ -412,6 +412,14 @@ function Diagnostics.Perf(rest)
 	for _, s in ipairs(r.sites) do over = over + s.over end
 	local seconds = math.max(1, r.seconds)
 	GK.Print(format(L["PERF_HEADER"], seconds, r.total, r.total / seconds, over, perf.FRAME_MS))
+	-- the rate of the game's roster updates (the fewest calls any one handler of GUILD_ROSTER_UPDATE had: one line
+	-- that three pages share is charged three times), the number every roster handler's cost scales with and that
+	-- nobody had counted in a large guild (performance round 11)
+	local updates
+	for _, s in ipairs(r.sites) do
+		if s.site:find("^GUILD_ROSTER_UPDATE ") and (not updates or s.calls < updates) then updates = s.calls end
+	end
+	if updates and updates > 0 then GK.Print(format(L["PERF_ROSTER"], updates, seconds, seconds / updates)) end
 	for i = 1, math.min(8, #r.sites) do
 		local s = r.sites[i]
 		GK.Print(format(L["PERF_LINE"], s.ms, s.calls, s.worst, s.site))

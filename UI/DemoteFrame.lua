@@ -161,6 +161,10 @@ local function NewPage(spec)
 
 	--- The members the list shows, in order: filtered and sorted afresh.
 	function UI.Shown()
+		return GK.Policy.Batch(UI.ShownOnce)
+	end
+
+	function UI.ShownOnce()
 		local out = {}
 		local now = GK.Now()
 		-- One context for the whole list, so every "Next rank" is judged

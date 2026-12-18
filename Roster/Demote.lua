@@ -715,6 +715,10 @@ end
 --- the marked". Someone marked who is no longer in the roster is left out,
 --- and so is anyone the kick-exceptions file names (added to it after the mark).
 function Demote.MarkedNames(roster, guildKey)
+	return GK.Policy.Batch(Demote.MarkedNamesOnce, roster, guildKey)
+end
+
+function Demote.MarkedNamesOnce(roster, guildKey)
 	-- a helper's GuildKeeper: the guild lead's kick list stands for the marks (3.0.0)
 	local only = GK.Helper and GK.Helper.Only("kick")
 	if only then

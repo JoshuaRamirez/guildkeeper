@@ -9,6 +9,47 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
 
 ## [Unreleased]
 
+## [0.15.15]
+
+### Fixed
+
+- **With the Remove, Promote or Demote page open, every roster update read the merged kick exceptions again for each member: 901 reads, 68 ms at worst, 73 MB of garbage a minute at 900 members** (task:wow-addon-performance-rounds-personal,
+  addon performance round 12). The page's roster handler works its list out again at each update. `Demote.SetWhy`
+  (the Remove page's Why column) and `Demote.MarkedNames` ask `Policy.KickException` about every member, and outside a
+  rules pass each answer rebuilt the merged list from the kick-exceptions file, a helper's setup and the in-game store.
+  The round 11 probe missed it because its guild had nothing to kick or promote and no page was open; this round
+  varied the state (kick list picked, Roster, Standings, Exceptions, Remove, Promote and Demote pages open).
+  - `Roster/Policy.lua`: `Policy.Batch(fn, ...)` builds the merged exceptions once for the whole call, nests inside a
+    pass or another batch, and drops them when the outermost call ends, also on an error.
+  - `UI/DemoteFrame.lua` `UI.Shown` and `Roster/Demote.lua` `Demote.MarkedNames` run inside a batch.
+  - Measured on the replay (900 members, a roster update every 2 s, one minute, Remove page open, best of runs):
+    the page's handler 1,139 ms -> 331 ms, worst call 68 ms -> 16 ms, 73.7 MB -> 19.8 MB of garbage, 901 builds of the
+    merged list per update -> 1. `Tests/exceptions-batch-load.lua` (8 checks) failed 1 of 8 on 0.15.14.
+  - Left for the next round: the Promote and Demote pages (about 7 to 10 ms a roster update: `Demote.ReadRoster`
+    with `Census.JoinPlaces`, and the Next rank text for every member), and the Remove page's own 11 ms.
+
+## [0.15.14]
+
+### Fixed
+
+- **Reading the join places compared every member with every other member whose join window overlapped, 404,550 comparisons and about 8 ms at 900 members** (task:wow-addon-performance-rounds-personal,
+  addon performance round 11). `Census.JoinPlaces` (the roster's "#" column) asks `Census.ApproximatePlaces` which
+  places are only approximate, and a member whose join date is a floor (grade `since`) has a window open to the past,
+  so in a guild of such members every pair overlaps. The same call is made by `Demote.ReadRoster`, which the Roster
+  bar runs once a minute for a member who removes or promotes (and by the Roster, Standings and Exceptions pages when
+  they open): the largest single call the replay found, 8.8 to 9.8 ms against the 8 ms (half a frame) line.
+  - `Roster/Census.lua`: a member already marked approximate needs no partner of its own, so the inner loop looks only
+    at members not yet marked (a skip list of the next unmarked index). The set marked, and so every place and its
+    grade ("exact", "welcome", "message", "random"), is the pairwise loop's.
+  - `/gkeeper perf` prints how many roster updates the game sent in the time measured and the average gap (the fewest
+    calls any roster handler had, because one line shared by three pages is charged three times).
+  - Measured on the replay (900 members, all floors, best of five): `Census.JoinPlaces` 8.5 to 9.3 ms -> 1.6 to 1.8 ms;
+    `Demote.ReadRoster` 9.2 to 9.8 ms -> 2.3 to 2.6 ms; pair tests 809,100 `joinLog` reads -> 1,798.
+    `Tests/join-places-load.lua` (4 checks, and 60 random guilds against the old loop kept as the reference) failed 1
+    of 4 on 0.15.13.
+  - Left for the next round: the Observer's twin set of present names (24 KB a roster update) and the 710 KB that
+    `Demote.ReadRoster` builds once a minute.
+
 ## [0.15.13]
 
 ### Fixed
