@@ -9,6 +9,17 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
 
 ## [Unreleased]
 
+## [0.15.25]
+
+### Fixed
+
+- **The once-a-minute ready counts (the Roster button's next click and the counts on the roster pages) worked out a promotion text and a spared list for every member that nothing reads** (task:wow-addon-performance-rounds-personal, addon performance round 22).
+  - `Roster/Roster.lua`: `Roster.ReadyCounts` asks `Policy.Pass` for the names-only pass (`namesOnly`, from 0.15.18), which leaves out each verdict's `promotion` text and the `spared` list. The counts, the cached plan's lists and standings,
+    and the names the bar proposes are the same; `Roster.Standings` and the pages that show a promotion text or the spared members still ask for the full pass.
+  - Measured with five rules written over 900 members, one cold `Roster.ReadyPlan`, best of 15: 3.54 to 3.63 ms -> 2.26 to 2.35 ms, 1,587 KB -> 1,227 KB of garbage. With no rule written the call is unchanged (there is no text or spared list to leave out).
+  - `Tests/ready-counts-lean-load.lua` (4 checks): no promotion text and no spared list during the ready counts (900 and 900 before); over 40 random guilds with random rules, switches, permissions, exemptions and exceptions the counts and the plan's lists
+    and standings equal those of a full pass.
+
 ## [0.15.24]
 
 ### Fixed

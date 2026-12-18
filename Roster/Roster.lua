@@ -331,7 +331,9 @@ function Roster.ReadyCounts(guildKey, now)
 	if not HasActiveCensus(guildKey) then
 		return { promote = 0, demote = 0, kick = 0, total = 0, inGuild = true }
 	end
-	local plan = GK.Policy.Pass(guildKey, ts)
+	-- names only (round 22): the counts and the bar's names never read a promotion text or the spared list, a third of
+	-- the pass at 900 members, and this is the call a member could feel (once a minute, the bar's next click)
+	local plan = GK.Policy.Pass(guildKey, ts, true)
 	local ctx = plan.context
 	local promote = CountAction("promote", plan, ctx, guildKey)
 	local demote = CountAction("demote", plan, ctx, guildKey)
