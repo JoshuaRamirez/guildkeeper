@@ -1,10 +1,10 @@
-## 0.15.16: the Remove, Promote and Demote pages work faster at each roster update in GuildKeeper
+## 0.15.17: the Remove and Promote pages take less time at each roster update in GuildKeeper
 
 ### Bug fixes
 
-- **With the Remove, Promote or Demote page open, every guild roster update made GuildKeeper work out every member's place in the guild again.** The "#" column is each member's number in join order; for each update GuildKeeper worked all 900 out from scratch, about 4 milliseconds and 300 KB of rubbish each time in testing, although nobody had joined or left. It now keeps the numbers and works them out again only when a join date, a grade, a first message, the event log's order or the list of members changes, so the same page redraw takes about a third to a half of the time and gives the same numbers.
+- **With the Remove or Promote page open, every guild roster update made GuildKeeper put all the current members in join order again.** The page checks its list against the rules at each update, and that started by sorting all 900 members, about 9,000 comparisons and roughly 1 millisecond and 160 KB of rubbish each time in testing, although no join date or place had changed. It now keeps the order and sorts again only when a join date, a first sighting, the event log's place, a name or the list of members changes, so the same page redraw takes about a sixth less time and gives the same list.
 
 ### Known issues
 
-- The Promote and Demote pages still take a few milliseconds at each roster update in a guild of 900 members; further work is planned.
+- The Remove and Promote pages still take several milliseconds at each roster update in a guild of 900 members, mostly for checking the rules against every member; further work is planned.
 - If the game still slows down, type /gkeeper perf, play a few minutes, type it again and send what it prints to an officer.

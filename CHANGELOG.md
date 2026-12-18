@@ -9,6 +9,26 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
 
 ## [Unreleased]
 
+## [0.15.17]
+
+### Fixed
+
+- **With the Remove or Promote page open, every roster update sorted all the current members again, about 9,000 comparisons, 0.7 to 1 ms and 160 KB of garbage a call at 900 members, though no join date or place had changed** (task:wow-addon-performance-rounds-personal,
+  addon performance round 14). The page works out its removal or promotion list through `Policy.Pass`, which starts from
+  `Census.Current`, and that filtered the census and sorted it with `Census.JoinsBefore` on every call. Round 13 left it as
+  the largest single block in the handler's profile (about a ninth of its instructions).
+  - `Roster/Census.lua` `Census.Current`: keeps its sorted list in memory, with what `Census.JoinsBefore` reads from each
+    member (join time, whether the event log's place is a table and its read and position, first sighting, name), and
+    returns a copy of it while one pass over the census finds all of that the same and the same number of current members.
+    Any difference sorts again, so the list is the fresh one. The copy is the caller's to change. Nothing is saved to the
+    saved data.
+  - Measured on the replay (900 members, a roster update every 2 s, one minute, three runs each): Promote page handler
+    194 to 198 ms -> 155 to 168 ms; Remove 203 to 235 ms -> 178 to 190 ms; Demote page unchanged (it does not run the
+    rules). One unchanged read of 900 members: 0.35 ms -> 0.01 ms. `Tests/census-current-cache-load.lua` (16 checks) failed 2
+    of 12 on 0.15.16 (the comparison count of nine reads and of a read after fields the order does not use changed).
+  - Left for the next round: the rules pass itself (`Policy.Evaluate` reads three `roster.<action>Enabled` settings for every
+    member, about a fifth of a pass), `Demote.ReadRoster`'s sort and `Demote.Sort`'s second sort of an already ordered list.
+
 ## [0.15.16]
 
 ### Fixed

@@ -765,9 +765,37 @@ end
 --- Departed members are excluded but NOT deleted: a record of who left and
 --- when is the only way to tell a guild that is growing from one that is
 --- churning, and it costs a few dozen bytes each.
+-- What Census.JoinsBefore reads from a member, kept per record so the next read can tell nothing that orders them has changed
+-- (round 14): the join time, whether the event log's place is a table and its read and position, the first sighting, the name.
+local currentKept = setmetatable({}, { __mode = "k" })
+
 function Census.Current(guildKey)
 	local members = Census.Members(guildKey)
 	if not members then return {} end
+
+	local kept = currentKept[members]
+	if kept then
+		local seen, live = kept.seen, 0
+		local same = true
+		for _, r in pairs(members) do
+			if not r.left then
+				live = live + 1
+				local was = seen[r]
+				local log = r.joinLog
+				local isTable = type(log) == "table"
+				if not was or was[1] ~= r.joinedAt or was[2] ~= isTable or was[3] ~= (isTable and log.snap or nil)
+					or was[4] ~= (isTable and log.pos or nil) or was[5] ~= r.firstSeen or was[6] ~= r.fullName then
+					same = false
+					break
+				end
+			end
+		end
+		if same and live == kept.count then
+			local list, out = kept.list, {}
+			for i = 1, live do out[i] = list[i] end
+			return out
+		end
+	end
 
 	local out = {}
 	for _, record in pairs(members) do
@@ -775,6 +803,16 @@ function Census.Current(guildKey)
 	end
 
 	table.sort(out, Census.JoinsBefore)
+
+	local seen, list = {}, {}
+	for i = 1, #out do
+		local r = out[i]
+		local log = r.joinLog
+		local isTable = type(log) == "table"
+		seen[r] = { r.joinedAt, isTable, isTable and log.snap or nil, isTable and log.pos or nil, r.firstSeen, r.fullName }
+		list[i] = r
+	end
+	currentKept[members] = { seen = seen, list = list, count = #out }
 	return out
 end
 
