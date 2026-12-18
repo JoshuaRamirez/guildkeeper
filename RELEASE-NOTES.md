@@ -1,8 +1,8 @@
-## 0.15.23: whispers cost GuildKeeper less
+## 0.15.24: guild chat lines cost GuildKeeper less to record
 
 ### Bug fixes
 
-- **Every time somebody whispered you, GuildKeeper first built a list of all 900 member names, though almost no whisper asks not to be kicked.** That was about 16 KB of waste and 0.1 ms for each whisper in testing, which came to about 1 MB and 7 ms in a minute with a whisper every second. The whisper is now read first, and the list is built only when it talks about an absence, so the same minute costs about a twentieth as much. Requests not to be kicked are recognised as before.
+- **Every guild chat line GuildKeeper recorded made about 1.4 KB of short-lived waste in memory, though the line it keeps is about 130 bytes.** For each line it built and threw away several small lists (the line's details, the message to the recorder and the pieces of the saved line). It now builds the saved line directly, so a line makes about a fifth of the waste, and a busy minute of 300 lines in testing allocates about 80 KB instead of about 440 KB. The same lines are saved, with the same details and the same trimming.
 
 ### Known issues
 

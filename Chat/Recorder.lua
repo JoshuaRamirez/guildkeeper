@@ -87,6 +87,7 @@ local function MetaValue(v)
 	if v == nil then return nil end
 	v = tostring(v)
 	if v == "" or v == "0" then return nil end
+	if not v:find("[\t\r\n;=]") then return v end   -- the common value has none: no new string (round 21)
 	return (v:gsub("[\t\r\n;=]", " "))
 end
 
@@ -228,14 +229,14 @@ end
 --- is his own words going out, "c" when the game marked the line censored, "x" when a detail field
 --- (EncodeMeta) stands between the flags and the text. A line without "x" is exactly schema 1's.
 function CR.Encode(seq, t, short, charIndex, who, guid, channel, flags, text, meta)
+	-- one concatenation, not a table of nine or ten fields handed to table.concat (about 250 bytes of garbage a line)
+	local sep = CR.SEP
 	if meta and meta ~= "" then
-		return table.concat({
-			seq, t, short, charIndex, Field(who), Field(guid), Field(channel), flags .. "x", Field(meta), text or "",
-		}, CR.SEP)
+		return seq .. sep .. t .. sep .. short .. sep .. charIndex .. sep .. Field(who) .. sep .. Field(guid) .. sep
+			.. Field(channel) .. sep .. flags .. "x" .. sep .. Field(meta) .. sep .. (text or "")
 	end
-	return table.concat({
-		seq, t, short, charIndex, Field(who), Field(guid), Field(channel), flags, text or "",
-	}, CR.SEP)
+	return seq .. sep .. t .. sep .. short .. sep .. charIndex .. sep .. Field(who) .. sep .. Field(guid) .. sep
+		.. Field(channel) .. sep .. flags .. sep .. (text or "")
 end
 
 --- The inverse of Encode. Returns nil for a line that is not in the format, so a damaged line is
@@ -259,10 +260,17 @@ function CR.Decode(line)
 	}
 end
 
+-- The event's name without CHAT_MSG_, worked out once for each event (a gsub on every line made a string each time).
+local SHORT = setmetatable({}, { __index = function(t, event)
+	local short = event:gsub("^CHAT_MSG_", "")
+	t[event] = short
+	return short
+end })
+
 --- Whether a line from `event` is kept under the current settings: guild channels only, officer chat by its switch.
 function CR.Keeps(db, event)
 	if not (db and db.settings.record) then return false end
-	local short = event:gsub("^CHAT_MSG_", "")
+	local short = SHORT[event]
 	if short == "OFFICER" then return db.settings.officer == true end
 	return CR.GUILD[short] == true
 end
@@ -293,6 +301,51 @@ function CR.Meta(x, channelName)
 		if ok and type(info) == "table" then Take("bt", info.battleTag) end
 	end
 	return m
+end
+
+--- `out` with one more "key=value" part (the value as EncodeMeta writes it), or `out` unchanged when it has none.
+local function AddPart(out, key, v)
+	v = MetaValue(v)
+	if not v then return out end
+	if out == "" then return key .. "=" .. v end
+	return out .. ";" .. key .. "=" .. v
+end
+
+--- The detail field of one event, the same text as `CR.EncodeMeta(CR.Meta(x, channelName))` and nothing else: it
+--- builds no table and no closure (that pair made about 450 bytes of garbage for every guild line; addon
+--- performance round 21). Keys are written in CR.META_KEYS order, each only when the game lets an addon read its
+--- value (secret values are tested before they are compared or truth-tested, as in CR.Meta).
+function CR.MetaOf(x, channelName)
+	if type(x) ~= "table" then return "" end
+	local out = ""
+	local f, n, l, t, i, p, z = x.specialFlags, x.channelIndex, x.lang, x.who2, x.lineID, x.bnSenderID, x.zoneChannelID
+	local cbase = x.channelBaseName
+	local mobile = x.isMobile
+	-- the common line carries only a language and a line id: its other values are "", 0 or nil and give no detail
+	if f ~= nil and not IsSecret(f) then out = AddPart(out, "f", f) end
+	if n ~= nil and not IsSecret(n) then out = AddPart(out, "n", n) end
+	if not IsSecret(cbase) and cbase ~= channelName and cbase ~= nil then out = AddPart(out, "cb", cbase) end
+	if l ~= nil and not IsSecret(l) then out = AddPart(out, "l", l) end
+	if t ~= nil and not IsSecret(t) then out = AddPart(out, "t", t) end
+	if i ~= nil and not IsSecret(i) then out = AddPart(out, "i", i) end
+	local bnId
+	if p ~= nil and not IsSecret(p) then
+		out = AddPart(out, "p", p)
+		bnId = tonumber(p)
+	end
+	if bnId and bnId > 0 then
+		local bn = rawget(_G, "C_BattleNet")
+		if type(bn) == "table" and type(bn.GetAccountInfoByID) == "function" then
+			local ok, info = pcall(bn.GetAccountInfoByID, bnId)
+			if ok and type(info) == "table" then
+				local tag = info.battleTag
+				if tag ~= nil and not IsSecret(tag) then out = AddPart(out, "bt", tag) end
+			end
+		end
+	end
+	if not IsSecret(mobile) and mobile then out = AddPart(out, "m", 1) end
+	if z ~= nil and not IsSecret(z) then out = AddPart(out, "z", z) end
+	return out
 end
 
 --- Remembers who sent a line, by GUID: class, race, name and realm, from the game's own cache (no server call).
@@ -350,7 +403,7 @@ end
 --- `x` (optional) is the rest of the event's arguments, for the detail field (CR.Meta).
 function CR.Record(db, event, text, who, channelName, guid, now, x)
 	if not CR.Keeps(db, event) then return nil end
-	local short = event:gsub("^CHAT_MSG_", "")
+	local short = SHORT[event]
 	local flags = ""
 	local meta = ""
 	if IsSecret(text) or IsSecret(who) or IsSecret(guid) or IsSecret(channelName) then
@@ -365,7 +418,7 @@ function CR.Record(db, event, text, who, channelName, guid, now, x)
 	-- client), the line itself is still recorded, as schema 1 would have.
 	local secret = flags ~= ""
 	local okMeta, encoded = true, ""
-	if not secret then okMeta, encoded = pcall(function() return CR.EncodeMeta(CR.Meta(x, channelName)) end) end
+	if not secret then okMeta, encoded = pcall(CR.MetaOf, x, channelName) end
 	if okMeta and type(encoded) == "string" then meta = encoded end
 	-- his own words: a whisper going out, or his own line in a channel (WIM keeps that with no direction at all)
 	local mine = not secret and guid ~= "" and CR.playerGUID ~= nil and guid == CR.playerGUID
@@ -535,13 +588,15 @@ function Recorder:OnInit()
 	for _, event in ipairs(CR.EVENTS) do
 		local name = event
 		-- Each handler knows its own event: the dispatcher does not pass the name (LibBlades Events).
+		-- The detail table is the handler's own and is refilled for each line: nothing keeps it after Record returns
+		-- (a new table of nine fields for every line was about 400 bytes of garbage; addon performance round 21).
+		local x = {}
 		local fn = function(text, who, lang, channelName, who2, specialFlags, zoneChannelID, channelIndex,
 				channelBaseName, _, lineID, guid, bnSenderID, isMobile)
-			CR.Record(CR.db, name, text, who, channelName, guid, nil, {
-				lang = lang, who2 = who2, specialFlags = specialFlags, zoneChannelID = zoneChannelID,
-				channelIndex = channelIndex, channelBaseName = channelBaseName, lineID = lineID,
-				bnSenderID = bnSenderID, isMobile = isMobile,
-			})
+			x.lang, x.who2, x.specialFlags, x.zoneChannelID = lang, who2, specialFlags, zoneChannelID
+			x.channelIndex, x.channelBaseName, x.lineID = channelIndex, channelBaseName, lineID
+			x.bnSenderID, x.isMobile = bnSenderID, isMobile
+			CR.Record(CR.db, name, text, who, channelName, guid, nil, x)
 		end
 		if GK.OnIfPresent(name, fn) then
 			CR.handlers[name] = fn

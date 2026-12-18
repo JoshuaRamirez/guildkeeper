@@ -9,6 +9,20 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
 
 ## [Unreleased]
 
+## [0.15.24]
+
+### Fixed
+
+- **Every guild chat line made GuildKeeper build and discard about 1.4 KB of tables, closures and strings before it kept its 130-byte line** (task:wow-addon-performance-rounds-personal, addon performance round 21).
+  - `Chat/Recorder.lua`: the event handler refills one table of its own for the event's arguments (was a new table of nine fields per line); `CR.MetaOf(x, channel)` writes the detail field
+    directly, the same text as `CR.EncodeMeta(CR.Meta(x, channel))` with no table or closure (the line's `pcall` takes the function, not a new closure); `CR.Encode` joins its fields with one
+    concatenation, not a table handed to `table.concat`; the event's short name is looked up, not worked out by `gsub` for each line; a detail value with no separator is used as it is.
+    `CR.Meta` and `CR.EncodeMeta` are unchanged for callers that use them.
+  - Measured with the handler called 300 times and the collector stopped: about 1,450 bytes a line -> about 200 (the stored line included); flood minute (300 guild lines): the handler 237 to 294 KB -> 80 KB.
+    The time per line is about the same (about 4 microseconds in the replay).
+  - `Tests/chat-record-garbage-load.lua` (9 checks): `MetaOf` equals `EncodeMeta(Meta)` over 1,119,744 argument sets (secret values, separators, three Battle.net answers); `Encode` equals the old
+    form in 144 cases; a handler line equals the old line byte for byte and carries nothing of the line before it; under 600 bytes of garbage a line.
+
 ## [0.15.23]
 
 ### Fixed
