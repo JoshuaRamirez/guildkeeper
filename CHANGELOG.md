@@ -9,6 +9,38 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
 
 ## [Unreleased]
 
+## [0.15.21]
+
+### Fixed
+
+- **Every guild roster update walked all 900 member records to number the members, though almost none needed a number** (task:wow-addon-performance-rounds-personal,
+  addon performance round 18). `Census.Sweep` ended with `Census.NumberJoins`, which looks through every record for a member without a
+  valid join number; only a new member can need one. It ran 30 times a minute with no page open, in the largest handler that every member runs.
+  - `Roster/Census.lua`: the sweep reads each member's join number as it passes the record and calls the numbering only when it added a member,
+    found a member without a valid number (or one above the count), is the first sweep of that census table, or finds a count that is not the one
+    the last numbering left. The numbers, the count and the "joined" announcement are unchanged.
+  - Measured on the replay (900 members, an update every 2 s, 60 s): the census sweep 9.6 to 10.1 ms a minute -> 8.4 ms; one sweep 0.32 ms ->
+    0.26 to 0.27 ms. `Tests/number-joins-skip-load.lua` (6 checks) counts the numberings (30 -> 1 over 30 unchanged sweeps) and compares the numbers and
+    the count with numbering after every sweep over 40 random guilds (1,000 sweeps, with numbers and the count made invalid).
+
+## [0.15.20]
+
+### Fixed
+
+- **Every guild roster update built a new table of all 900 present names in the observer** (task:wow-addon-performance-rounds-personal,
+  addon performance round 17). The observer reads the roster's names to find who joined and who left since the update before;
+  each update built the table anew, 24 KB of garbage at 900 members, 0.72 MB a minute with an update every 2 s, in a handler that
+  runs for every member with no page open.
+  - `Tracking/Observer.lua`: the names are read into the table kept from two updates ago, emptied first, and the two swap places
+    (`spare` and `roster`). A read that fails part-way costs one new table and nothing else. The comparison, the joins and
+    departures it reports, `IsGuildMember` and the ledger calls are unchanged.
+  - Measured on the replay (900 members, an update every 2 s, 60 s): the observer's roster handler 723 KB of garbage a minute ->
+    25 KB (the first update's table), 4.2 to 4.3 ms -> 3.7 to 4.0 ms; one unchanged update allocates 24.1 KB -> under 2 KB.
+    `Tests/observer-present-load.lua` (5 checks) counts the allocation and compares the observer's answers with the roster over 60
+    random guilds (720 updates, 736 joins, 1,154 leaves).
+  - Also added, not part of the release: `Tests/memory-probe.lua` (startup time and Lua memory at 900 members) and
+    `Tests/flood-probe.lua` (a minute of other addons' messages, guild chat, whispers and combat flags).
+
 ## [0.15.19]
 
 ### Fixed

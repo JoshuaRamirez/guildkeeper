@@ -348,6 +348,14 @@ function Census.SweepStateSize(guildKey)
 	return state and state.size or 0
 end
 
+--- True when `n` is a positive finite integer (>= 1). Shared by NumberJoins,
+--- JoinNumber, and JoinNumberHealth so malformed, non-numeric, or non-finite
+--- values are treated consistently as unnumbered.
+local HUGE, FLOOR = math.huge, math.floor
+local function ValidJoinNumber(n)
+	return type(n) == "number" and n >= 1 and n < HUGE and n == FLOOR(n)
+end
+
 --- Reads the whole roster into the census.
 ---
 --- Returns the number of rows read, the number of members new to the census,
@@ -380,6 +388,8 @@ function Census.Sweep(guildKey)
 	local stamps = state.stamps
 	local incomplete = 0
 	local added = 0
+	local highest = 0          -- the highest valid join number among the members this read found
+	local unnumbered = false   -- a member this read found has no valid join number
 
 	-- An EMPTY census is the only evidence that this is the first look. There
 	-- is no separate "have we swept before" flag on purpose: a flag and a table
@@ -395,6 +405,15 @@ function Census.Sweep(guildKey)
 			local fullName = record.fullName
 			if stamps[fullName] == nil then state.size = state.size + 1 end
 			stamps[fullName] = serial
+			-- Whether this member needs a number is read here, with the record in hand, so the numbering below can
+			-- be left out of a sweep that finds nobody to number (addon performance round 18).
+			local joinNumber = record.joinNumber
+			-- (ValidJoinNumber, written out: a call for each of 900 members costs a third of what is saved)
+			if type(joinNumber) == "number" and joinNumber >= 1 and joinNumber < HUGE and joinNumber == FLOOR(joinNumber) then
+				if joinNumber > highest then highest = joinNumber end
+			else
+				unnumbered = true
+			end
 			if created then
 				added = added + 1
 				-- On the first look everybody found was already there: that is a floor, not a join.
@@ -432,7 +451,17 @@ function Census.Sweep(guildKey)
 		state.size = kept
 	end
 
-	Census.NumberJoins(guildKey)
+	-- NUMBERING WALKS EVERY RECORD, so it runs only when this read could have changed what it finds: a new member, a
+	-- member found without a valid number or with one above the count, the first sweep of this census table, or a
+	-- count that is not the one the last numbering left (addon performance round 18; it ran 30 times a minute and
+	-- found nobody to number almost every time). Records that this read did not find are not looked at: the only
+	-- code that creates a record is Upsert, and the numbering that follows creation numbers it.
+	local bucket = GK.Ledger.Bucket(guildKey or GK.Ledger.GuildKey())
+	local counted = state.counted
+	if added > 0 or unnumbered or serial == 1 or counted == nil or not bucket
+		or bucket.joinCount ~= counted or highest > counted then
+		state.counted = Census.NumberJoins(guildKey)
+	end
 
 	-- A JOIN IS TOLD ON THE BUS (suite plan 1.3.4): the census is the one that sees every person the
 	-- first time a roster read shows them, with or without Recruiting. Said after the numbering, so a
@@ -464,13 +493,6 @@ end
 -- it, so a rejoin is not counted twice. The count lives on the guild's bucket
 -- beside `members`, never inside it, because everything that walks `members`
 -- expects a member record.
-
---- True when `n` is a positive finite integer (>= 1). Shared by NumberJoins,
---- JoinNumber, and JoinNumberHealth so malformed, non-numeric, or non-finite
---- values are treated consistently as unnumbered.
-local function ValidJoinNumber(n)
-	return type(n) == "number" and n >= 1 and n < math.huge and n == math.floor(n)
-end
 
 --- Non-negative finite integer count, or 0 for nil/malformed/non-finite inputs.
 local function ValidJoinCount(raw)

@@ -1232,8 +1232,15 @@ end
 local roster = nil       -- nil means no baseline yet
 local memberKeys = nil   -- nil means no roster has been read at all
 
+-- The roster's names are read into the table kept from two updates ago, emptied first, and the two swap places
+-- (addon performance round 17): a table of 900 names built anew each update was 24 KB of garbage a roster update.
+-- `spare` is nil while a read is in flight, so an error part-way costs one new table and nothing else.
+local spare = {}
+
 local function ReadRoster()
-	local members = {}
+	local members = spare or {}
+	spare = nil
+	for name in pairs(members) do members[name] = nil end
 	local total = GK.API.GetNumGuildMembers()
 	for i = 1, (total or 0) do
 		local name = GK.API.GetGuildRosterInfo(i)
@@ -1333,7 +1340,7 @@ local function OnRosterUpdate()
 	-- member look like a new join on the following update. Wait for a roster
 	-- with somebody in it.
 	if roster == nil then
-		if next(current) == nil then return end
+		if next(current) == nil then spare = current return end
 		roster = current
 		memberKeys = IndexKeys(current)
 		-- The first moment both halves of "is this lead still open" can be
@@ -1355,6 +1362,7 @@ local function OnRosterUpdate()
 	-- and the keys are the ones already held, so neither is worked out again (addon performance round 1; 900
 	-- members: 1.46 ms an update to 0.4 ms).
 	if SameNames(current, roster) then
+		spare = roster
 		roster = current
 		return
 	end
@@ -1438,6 +1446,7 @@ local function OnRosterUpdate()
 		end
 	end
 
+	spare = roster
 	roster = current
 	memberKeys = IndexKeys(current)
 end
