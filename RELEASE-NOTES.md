@@ -1,8 +1,8 @@
-## 0.15.21: guild roster updates do less work noting new members in GuildKeeper
+## 0.15.23: whispers cost GuildKeeper less
 
 ### Bug fixes
 
-- **Every time the game sent the guild roster, GuildKeeper went through all 900 member records to look for a member without a join number, and found none almost every time.** Only a new member needs a number, and the work ran about 30 times a minute for every member, whether or not any GuildKeeper page is open. It now numbers only when somebody is new or has no valid number, so the step that records the roster takes about a sixth less time (0.32 ms to 0.27 ms a roster update, 9.6 to 10.1 ms a minute to 8.4 ms in testing), with the same join numbers.
+- **Every time somebody whispered you, GuildKeeper first built a list of all 900 member names, though almost no whisper asks not to be kicked.** That was about 16 KB of waste and 0.1 ms for each whisper in testing, which came to about 1 MB and 7 ms in a minute with a whisper every second. The whisper is now read first, and the list is built only when it talks about an absence, so the same minute costs about a twentieth as much. Requests not to be kicked are recognised as before.
 
 ### Known issues
 

@@ -424,7 +424,8 @@ Leave.Fit = Fit
 ---   subject  the letter's subject (optional)
 ---   sender   who sent it ("Name" or "Name-Realm")
 ---   at       when it arrived (the end is counted from here)
----   members  the guild's member names, to find the ones it names
+---   members  the guild's member names, to find the ones it names: a list, or a function that returns one (called only
+---            when the text has an absence in it, which most whispers do not)
 ---   self     this character's name (never covered)
 ---   via      "letter" | "whisper"
 --- Returns nil and why ("empty", "joke", "no ask", "no absence") or a request: { names, sender, via, at, returnAt
@@ -446,7 +447,9 @@ function Leave.Detect(input)
 	local me = Short(input.self)
 	local skip = {}
 	if me then skip[me:lower()] = true end
-	local named = Leave.NamesIn(original, input.members, skip)
+	local members = input.members
+	if type(members) == "function" then members = members() end   -- read only now: most whispers never get this far
+	local named = Leave.NamesIn(original, members, skip)
 	local othersFirst = {}
 	for _, name in ipairs(named) do
 		if not (sender and name:lower() == sender:lower()) then
@@ -587,7 +590,7 @@ end
 function Leave.FromLetter(letter)
 	if not Leave.Enabled() or type(letter) ~= "table" then return nil, {} end
 	local req = Leave.Detect({ text = letter.body, subject = letter.subject, sender = letter.from, at = letter.seen,
-		members = Leave.MemberNames(), self = Me(), via = "letter" })
+		members = Leave.MemberNames, self = Me(), via = "letter" })
 	if not req then return nil, {} end
 	return req, Leave.Apply(req)
 end
@@ -595,7 +598,7 @@ end
 --- CHAT_MSG_WHISPER: a whisper to this character. Returns the request and the records added, as FromLetter.
 function Leave.OnWhisper(text, sender)
 	if not Leave.Enabled() or type(text) ~= "string" or type(sender) ~= "string" then return nil, {} end
-	local req = Leave.Detect({ text = text, sender = sender, at = GK.Now(), members = Leave.MemberNames(),
+	local req = Leave.Detect({ text = text, sender = sender, at = GK.Now(), members = Leave.MemberNames,
 		self = Me(), via = "whisper" })
 	if not req then return nil, {} end
 	return req, Leave.Apply(req)

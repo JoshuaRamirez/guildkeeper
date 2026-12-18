@@ -9,6 +9,34 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
 
 ## [Unreleased]
 
+## [0.15.23]
+
+### Fixed
+
+- **Every whisper made GuildKeeper build a list of all 900 member names before it read the whisper** (task:wow-addon-performance-rounds-personal, addon performance round 20).
+  The leave-request check (`Roster/LeaveRequests.lua`) needs the names only to find whom a whisper or letter asks to spare, and almost every whisper has no absence in it.
+  - `Leave.Detect` takes `members` as a list or as a function and calls the function only after the text has passed the empty, joke and absence checks. `Leave.OnWhisper` and
+    `Leave.FromLetter` pass `Leave.MemberNames` itself. A list still works as before.
+  - Measured on the flood minute (900 members, 60 whispers): that handler 6.3 to 7.0 ms and 826 to 1,001 KB -> 0.34 to 0.39 ms and 5 to 18 KB; the minute's total allocation 3.7 to 4.0 MB -> 2.8 to 3.1 MB.
+  - `Tests/whisper-lazy-members-load.lua` (5 checks): ordinary whispers read the list 0 times (was once each); a whisper with an absence reads it once; the list and the function give the
+    same answer over 78 text, sender and source combinations; the same exception, end and reason as 0.15.22.
+
+## [0.15.22]
+
+### Fixed
+
+- **Every login built all 18 pages of the settings panel, 436 frames, though a member opens one page a session or none** (task:wow-addon-performance-rounds-personal,
+  addon performance round 19). The panel asked every module for its page when the addon enabled, which built each page's widgets.
+  - `UI/Settings.lua`: the panel is given a plain host frame for each module page and the module is asked for its page the first time that host
+    is shown; the page is hosted in it (it fills the host, shows and hides with it, and its own refresh on show runs as before), and the settings
+    system's `OnRefresh`, `OnCommit` and `OnDefault` are forwarded to it. A page its module had built earlier is the same page. A page that raises when built is warned
+    like a module. The 18 entries, their order and their keys are unchanged. The recruiting pools (Whispers, Welcomes, Info Message, Flyer) are still built at login.
+  - `UI/RulesFrame.lua`, `UI/StatsFrame.lua`, `UI/BandsFrame.lua` and `GuildKeeper_GM/UI/ClaimsFrame.lua` no longer build their page when they enable
+    (`StatsFrame.IsShown` answers false, not nil, with no page yet).
+  - Measured on the replay (900 members): frames made at login 443 -> 136; the addon's enable step 9.5 to 11.4 ms -> 2.7 to 2.9 ms; the replay's Lua memory after
+    enabling 15.7 MB -> 7.0 MB (most of it the test harness's fake frames, which are far larger than the client's). `Tests/settings-lazy-pages-load.lua` (15 checks).
+  - `Tests/guildwatch-load.lua` holds the collector off for its measured minute: its figure moved from 1.0 to 3.1 ms with how much else was alive in the replay.
+
 ## [0.15.21]
 
 ### Fixed
@@ -232,7 +260,7 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
     core's boundary rule `no-hook-outside-the-wrapper` allows none. The frame's own `OnShow` and `OnHide` clear what the
     step had seen, as it did itself when it found the tooltip hidden.
   - Measured the same way: OnUpdate calls in a minute at 60 frames a second 10,800 -> 0 (at 144 frames a second 25,920 ->
-    0); the pulse's steps 240 -> about 240 (now a timer). `Tests/idle-frames-load.lua` (12 checks) failed 7 of its checks on
+    0); the pulse's steps 240 -> about 240 (now a timer). `Tests/idle-frames-load.lua` (15 checks) failed 7 of its checks on
     0.15.9. `Tests/branch-gaps.lua`, `Tests/run.lua` and `Tests/whatsnew.lua` follow the new shape (a drag starts the
     script; the pulse is stepped by the clock).
   - Left for the next round: the Roster bar's once-a-minute working-out of its next click (about 2.5 ms) and the census

@@ -883,6 +883,56 @@ local function CollectSections()
 	return list
 end
 
+--- The page a module builds, built when the panel first shows it (round 19, 0.15.22).
+---
+--- Enabling the addon used to ask every module for its page, which built every page's frames at login (436 frames,
+--- 7 to 11 ms in the replay, with their memory), though a member opens one page or two a session or none. The panel is
+--- given a plain frame to place instead, and the first time that frame is shown the module is asked for its page,
+--- which is hosted in it: the page fills the frame, shows and hides with it, and keeps its own refresh on show. A page
+--- its module built earlier (the watch list's editor) is the same page, since a module builds its page once.
+--- The settings system's hooks on a canvas are forwarded to the page once there is one.
+local function LazyPage(module, label)
+	---@type table
+	local host = CreateFrame("Frame", nil, nil)
+	host.name = label
+	host.contentTop = 0
+	local page
+	local function Build()
+		if page then return page end
+		local ok, content = pcall(module.Page)
+		if not ok then
+			GK.Warn(L["ERR_MODULE"], tostring(label), "Page", tostring(content))
+			return nil
+		end
+		if not content then return nil end
+		page = content
+		page:SetParent(host)
+		page:ClearAllPoints()
+		page:SetAllPoints(host)
+		return page
+	end
+	-- shown and hidden with the host as the settings system shows and hides the canvas it was given, so the page's own
+	-- refresh on show runs each time the player comes back to it, once
+	host:SetScript("OnShow", function()
+		local built = Build()
+		if built then built:Show() end
+	end)
+	host:SetScript("OnHide", function()
+		if page then page:Hide() end
+	end)
+	local function Forward(hook)
+		return function(_, ...)
+			local target = page and page[hook]
+			if type(target) == "function" then return target(page, ...) end
+		end
+	end
+	host.OnRefresh = Forward("OnRefresh")
+	host.OnCommit = Forward("OnCommit")
+	host.OnDefault = Forward("OnDefault")
+	host:Hide()
+	return host
+end
+
 --- The canvas pages: each source's, then the ordered ones. `Into(owner)` is the category a page owned by `owner`
 --- goes in (a record with `capability` or `addon`).
 local function BuildPages(Into)
@@ -907,8 +957,9 @@ local function BuildPages(Into)
 	end)
 	for _, page in ipairs(ordered) do
 		local module = (page.wanted == nil or page.wanted()) and GK[page.module] or nil
-		local content = module and module.Page and module.Page()
-		if content then RegisterPage(Into(page), page.key, L[page.label], content, page.aliases) end
+		if module and module.Page then
+			RegisterPage(Into(page), page.key, L[page.label], LazyPage(module, L[page.label]), page.aliases)
+		end
 	end
 end
 
@@ -1010,10 +1061,9 @@ function Panel:OnEnable()
 		if item.kind == "page" then
 			local page = item.page
 			local module = GK[page.module]
-			local content = module and module.Page and module.Page()
 			-- the entry only for a page there is: an addon's entry is never registered empty
-			if content and Settings.RegisterCanvasLayoutSubcategory then
-				RegisterPage(Into(page), page.key, L[page.label], content, page.aliases)
+			if module and module.Page and Settings.RegisterCanvasLayoutSubcategory then
+				RegisterPage(Into(page), page.key, L[page.label], LazyPage(module, L[page.label]), page.aliases)
 			end
 		elseif not Sub then
 			-- Older builds without subcategories get the flat list rather than

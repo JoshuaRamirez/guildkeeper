@@ -1526,6 +1526,6 @@ end
 function UI.Fields() return fields end
 
 function UI:OnEnable()
-	if not frame then Build() end   -- the panel may have built the page already (a part's folder starts after the core's)
+	-- The page is built when the panel first shows it (round 19), not at login.
 	GK.Bus.Subscribe("changed", Refresh)
 end

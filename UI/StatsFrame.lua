@@ -211,7 +211,7 @@ end
 UI.Toggle = UI.Show
 
 function UI.IsShown()
-	return frame and frame:IsShown()
+	return frame ~= nil and frame:IsShown() == true
 end
 
 -- ---------------------------------------------------------------------------
@@ -224,7 +224,7 @@ function UI:OnEnable()
 	-- can find in order to untick it. The gate was `ui.mainWindow`, which went
 	-- away with the window it named.
 
-	if not frame then Build() end   -- the panel may have built the page already (a part's folder starts after the core's)
+	-- The page is built when the panel first shows it (round 19), not at login.
 
 	-- Subscribed, but the refresh is cheap only because it returns immediately
 	-- when hidden. A stats window left open during a grind should stay live --
