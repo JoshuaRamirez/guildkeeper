@@ -184,7 +184,7 @@ local function Build()
 		hint:SetText(hintText)
 		local hintH = math.ceil((hint.GetStringHeight and hint:GetStringHeight() or 0) + 2)
 		-- the next row anchors to the label; the extra is what a wrapped hint adds below the box
-		label.nextGap = math.max(0, hintH - boxH) + 4
+		label.nextGap = math.max(0, hintH - boxH) + 2
 		return label, box, hint
 	end
 
@@ -194,12 +194,12 @@ local function Build()
 		function(v) s.days = CR.ClampDays(v) CR.Trim(db) end)
 	page.capLabel, page.cap, page.capHint = NumberRow("CHAT_CAP",
 		L["CHAT_CAP_HINT"]:format(GK.GroupDigits(CR.CAP_MIN), GK.GroupDigits(CR.CAP_MAX)), page.daysLabel,
-		page.daysLabel.nextGap + 6, function() return s.cap end,
+		page.daysLabel.nextGap + 2, function() return s.cap end,
 		function(v) s.cap = CR.ClampCap(v) CR.Trim(db) end)
 
 	local logAnchor = GK.CreateFrame("Frame", nil, page)
 	logAnchor:SetSize(1, 1)
-	logAnchor:SetPoint("TOPLEFT", page.capLabel, "BOTTOMLEFT", -4, -(page.capLabel.nextGap + 4))
+	logAnchor:SetPoint("TOPLEFT", page.capLabel, "BOTTOMLEFT", -4, -(page.capLabel.nextGap + 2))
 	page.chatLog = Checkbox(page, L["CHAT_LOG"], L["CHAT_LOG_TIP"], logAnchor, 2, function() return s.chatLog end,
 		function(v) s.chatLog = v CR.ApplyLogging(db) UI.Refresh() end)
 	page.combatLog = Checkbox(page, L["CHAT_COMBAT_LOG"], nil, page.chatLog, page.chatLog.nextGap,
@@ -212,7 +212,7 @@ local function Build()
 	local clearW = math.max(100, math.ceil((clearFs and clearFs.GetStringWidth and clearFs:GetStringWidth() or 0) + 22))
 	clear:SetWidth(clearW)
 	clear:SetText(L["CHAT_CLEAR"])
-	clear:SetPoint("TOPLEFT", page.combatLog, "BOTTOMLEFT", 4, -(page.combatLog.nextGap + 4))
+	clear:SetPoint("TOPLEFT", page.combatLog, "BOTTOMLEFT", 4, -(page.combatLog.nextGap + 2))
 	clear:SetScript("OnClick", function() UI.ClearPressed() end)
 	page.clear = clear
 
@@ -262,7 +262,7 @@ local function Build()
 	find:SetPoint("LEFT", fields.CHAT_TEXT, "RIGHT", 12, 0)
 
 	local count = GK.Style.Text(page, "HINT", nil, nil, "ARTWORK")
-	count:SetPoint("TOPLEFT", page.person, "BOTTOMLEFT", -4, -6)
+	count:SetPoint("TOPLEFT", page.person, "BOTTOMLEFT", -4, -4)
 	count:SetWidth(PAGE_W - 40)
 	count:SetJustifyH("LEFT")
 	page.count = count

@@ -54,7 +54,7 @@ end
 --- @param name string the name exposed as GK.API.<name>
 --- @param paths table candidate paths, tried in order; the first that resolves wins
 --- @param fallback function|nil called when nothing resolves; its result is returned
-local function Bind(name, paths, fallback)
+local function Bind(name, paths, fallback, optional)
 	local resolved, attempted
 
 	API[name] = function(...)
@@ -64,7 +64,7 @@ local function Bind(name, paths, fallback)
 				resolved = Resolve(paths[i])
 				if resolved then break end
 			end
-			if not resolved then ReportMissing(paths[1]) end
+			if not resolved and not optional then ReportMissing(paths[1]) end
 		end
 
 		if not resolved then
@@ -99,7 +99,7 @@ function Compat:OnInit()
 		local b = Bindings[i]
 		-- a name something else already bound (a member's own GK.BindAPI, or a stand-in set before the
 		-- init) is left as it is: the listing only fills what is missing
-		if API[b[1]] == nil then Bind(b[1], b[2], b[3]) end
+		if API[b[1]] == nil then Bind(b[1], b[2], b[3], b[4]) end
 	end
 end
 
@@ -218,6 +218,7 @@ Bindings[#Bindings + 1] = { "SendChatMessage", { "C_ChatInfo.SendChatMessage", "
 -- gold ledger's mail hooks (2.5.14) and his /ginvite, seen as it goes out
 -- (2.7.0, Tracking/Observer.lua). Absent degrades to no hook.
 Bindings[#Bindings + 1] = { "hooksecurefunc", { "hooksecurefunc" }, function() end }
+Bindings[#Bindings + 1] = { "ModifyMenu", { "Menu.ModifyMenu" }, function() end, true }
 
 -- Which edit box has the keyboard, so the next /ginvite never takes the cursor
 -- from a box he is typing in (2.7.0, UI/QueueFrame.lua).

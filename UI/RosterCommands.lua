@@ -13,6 +13,107 @@ local Contribution = GK.NewModule("RosterCommands", "roster")
 local Commands = Contribution
 local contributed = false
 
+local KQ_REMOVE_VERBS = { remove = true, del = true, unqueue = true, unmark = true }
+
+local function PrintKickQueue()
+	local state = GK.KickQueue.Inspect()
+	local rows = state.rows
+	GK.Print(format(L["KQ_CHAT_HEADER"], #rows))
+	if #rows == 0 then
+		GK.Print(L["KQ_CHAT_EMPTY"])
+		return
+	end
+	for _, row in ipairs(rows) do
+		local census = GK.Census and GK.Census.Find and GK.Census.Find(row.name) or nil
+		local inGuild = row.inGuild or (census ~= nil and not census.left)
+		local reason = (row.reason and row.reason ~= "") and row.reason or L["KQ_NO_REASON"]
+		GK.Print(format(L["KQ_CHAT_LINE"],
+			row.pos, row.name, reason, row.by or "?", row.added or "?",
+			inGuild and L["EXCEPTIONS_IN_GUILD"] or L["EXCEPTIONS_NOT_IN_GUILD"]))
+	end
+end
+
+local function PrintKickLog()
+	local entries = GK.KickQueue.Log()
+	GK.Print(format(L["KQ_LOG_CHAT_HEADER"], #entries))
+	if #entries == 0 then
+		GK.Print(L["KQ_LOG_EMPTY"])
+		return
+	end
+	for i = 1, math.min(20, #entries) do
+		local entry = entries[i]
+		local when = type(entry.at) == "number" and date("%Y-%m-%d %H:%M", entry.at) or "?"
+		local reason = (entry.reason and entry.reason ~= "") and entry.reason or L["KQ_NO_REASON"]
+		GK.Print(format(L["KQ_LOG_CHAT_LINE"], when, entry.name or "?", entry.by or "?", reason))
+	end
+end
+
+local function AddToKickQueue(tail)
+	local name, reason = GK.KickQueue.ParseAdd(tail)
+	if not name or name == "" then
+		GK.Warn(L["KQ_USAGE"])
+		return false
+	end
+	local ok, what, extra = GK.KickQueue.Add(name, reason)
+	if ok then
+		if what == "updated" then
+			GK.Print(format(L["KICKLIST_UPDATED"], extra.name))
+		elseif extra.reason then
+			GK.Print(format(L["KQ_QUEUED_REASON"], extra.name, extra.reason))
+		else
+			GK.Print(format(L["KQ_QUEUED"], extra.name))
+		end
+		return true
+	end
+	if what == "exception" then
+		GK.Warn(format(L["KICKLIST_REFUSED_EXCEPTION"], name, GK.Policy.KickExceptionText(extra)))
+	elseif what == "noguild" then
+		GK.Warn(L["DEMOTE_NO_GUILD"])
+	else
+		GK.Warn(L["KQ_USAGE"])
+	end
+	return false
+end
+
+local function RunKickQueue(rest)
+	local trimmed = (rest or ""):gsub("^%s+", ""):gsub("%s+$", "")
+	if trimmed == "" then
+		if not (GK.KickQueueFrame and GK.KickQueueFrame.Show and GK.KickQueueFrame.Show()) then
+			PrintKickQueue()
+		end
+		return
+	end
+	local first, after = trimmed:match("^(%S+)%s*(.*)$")
+	local verb = (first or ""):lower()
+	local arg = (after or ""):gsub("^%s+", ""):gsub("%s+$", "")
+	if verb == "list" and arg == "" then
+		PrintKickQueue()
+	elseif verb == "log" and arg == "" then
+		PrintKickLog()
+	elseif verb == "clear" and arg == "" then
+		local count = GK.KickQueue.Clear()
+		GK.Print(format(L["KQ_CLEARED"], count))
+	elseif verb == "help" and arg == "" then
+		GK.Print(L["KQ_USAGE"])
+	elseif KQ_REMOVE_VERBS[verb] then
+		if arg == "" then
+			GK.Warn(L["KQ_USAGE"])
+			return
+		end
+		local ok, old = GK.KickQueue.Remove(arg)
+		if ok then
+			GK.Print(format(L["KICKLIST_UNMARKED"], (old and old.name) or arg))
+		else
+			GK.Warn(format(L["KICKLIST_NOT_MARKED"], arg))
+		end
+	elseif verb == "add" then
+		AddToKickQueue(arg)
+	else
+		AddToKickQueue(trimmed)
+	end
+end
+Commands.KickQueue = RunKickQueue
+
 --- Adds this part's words, sections and pages to the core's hosts, once (a second boot in the
 --- same session must not list them twice).
 function Contribution:OnInit()
@@ -41,6 +142,9 @@ function Contribution:OnInit()
 	Register("remover", L["CMD_HELP_REMOVER"], function()
 		GK.RemoveFrame.Show()
 	end, While("kick"))
+
+	Register("kickqueue", L["CMD_HELP_KICKQUEUE"], RunKickQueue, While("kick"))
+	Register("kq", L["CMD_HELP_KQ"], RunKickQueue, While("kick"))
 
 	-- The Promote Members page (2.5.18): one secure /gpromote press per person.
 	Register("promoter", L["CMD_HELP_PROMOTER"], function()

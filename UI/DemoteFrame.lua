@@ -45,19 +45,19 @@ local COLUMNS = {
 		{ key = "place", label = "PLACE_HEADER", x = 26, w = 38 },
 		{ key = "name", label = "DEMOTE_COL_NAME", x = 70, w = 116 },
 		{ key = "rank", label = "DEMOTE_COL_RANK", x = 192, w = 82 },
-		{ key = "level", label = "DEMOTE_COL_LEVEL", x = 280, w = 46 },
-		{ key = "joined", label = "JOIN_HEADER", x = 332, w = 142 },
-		{ key = "next", label = "NEXT_HEADER", x = 480, w = 180 },
+		{ key = "level", label = "DEMOTE_COL_LEVEL", x = 280, w = 50 },
+		{ key = "joined", label = "JOIN_HEADER", x = 336, w = 142 },
+		{ key = "next", label = "NEXT_HEADER", x = 484, w = 176 },
 	},
 	-- Remove (2.12.0): and "Why", marked by hand, inactive, or both.
 	remove = {
 		{ key = "place", label = "PLACE_HEADER", x = 26, w = 38 },
 		{ key = "name", label = "DEMOTE_COL_NAME", x = 70, w = 114 },
 		{ key = "rank", label = "DEMOTE_COL_RANK", x = 190, w = 84 },
-		{ key = "level", label = "DEMOTE_COL_LEVEL", x = 280, w = 46 },
-		{ key = "laston", label = "STANDINGS_COL_SEEN", x = 332, w = 86 },
-		{ key = "joined", label = "JOIN_HEADER", x = 424, w = 118 },
-		{ key = "why", label = "REMOVE_COL_WHY", x = 548, w = 112 },
+		{ key = "level", label = "DEMOTE_COL_LEVEL", x = 280, w = 50 },
+		{ key = "laston", label = "STANDINGS_COL_SEEN", x = 336, w = 86 },
+		{ key = "joined", label = "JOIN_HEADER", x = 428, w = 118 },
+		{ key = "why", label = "REMOVE_COL_WHY", x = 552, w = 108 },
 	},
 }
 
@@ -84,7 +84,8 @@ local DATE_W = 84
 --- A button as wide as its words.
 local function Fit(button, minWidth, pad)
 	local fs = button.GetFontString and button:GetFontString()
-	local sw = fs and fs.GetStringWidth and fs:GetStringWidth() or 0
+	local sw = fs and fs.GetUnboundedStringWidth and fs:GetUnboundedStringWidth() or 0
+	if sw <= 0 then sw = fs and fs.GetStringWidth and fs:GetStringWidth() or 0 end
 	local width = math.max(minWidth or 54, math.ceil(sw + (pad or 20)))
 	button:SetWidth(width)
 	return width
@@ -101,7 +102,8 @@ end
 --- button names, the section key and locale keys for what differs.
 local function NewPage(spec)
 	local UI = GK.NewModule(spec.module, spec.capability)
-	local frame, widgets
+	local frame, contentFrame, widgets
+	local subTab, subTabTop = "members", -32
 	local roster, me, byName = {}, nil, {}
 	local filterText = ""
 	-- The filters (2.8.3), kept per page in `spec.filterSetting`.
@@ -119,7 +121,7 @@ local function NewPage(spec)
 	local Update
 	local list = spec.list
 	local shownNames = {}
-	local rosterHandler, regenHandler, rulesHandler
+	local rosterHandler, regenHandler, rulesHandler, changedHandler
 	local rulesRedrawQueued = false
 
 	-- Clicking rows (2.5.20), the Level Bands way (UI/RowSelect.lua): the
@@ -282,6 +284,11 @@ local function NewPage(spec)
 
 	Update = function()
 		if not frame or not frame:IsVisible() then return end
+		if UI.RefreshSubTabs then UI.RefreshSubTabs() end
+		if spec.action == "kick" and subTab ~= "members" then
+			if GK.KickQueueFrame and GK.KickQueueFrame.Refresh then GK.KickQueueFrame.Refresh() end
+			return
+		end
 		if dirty then
 			Recompute()
 			UI.recomputes = UI.recomputes + 1
@@ -446,13 +453,14 @@ local function NewPage(spec)
 		end
 		local searchRowRight = 20 + (widgets.search:GetWidth() or 176) + onlineW
 
+		local hostPane = contentFrame or frame
 		if widgets.tickInactive and widgets.tickMarked then
 			local wIn = Fit(widgets.tickInactive, 100, 18)
 			local wMk = Fit(widgets.tickMarked, 100, 18)
 			widgets.tickInactive:ClearAllPoints()
 			widgets.tickMarked:ClearAllPoints()
 			if searchRowRight + 8 + wMk + 6 + wIn <= maxRight then
-				widgets.tickInactive:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -14, 0)
+				widgets.tickInactive:SetPoint("TOPRIGHT", hostPane, "TOPRIGHT", -14, 0)
 				widgets.tickInactive:SetPoint("TOP", widgets.search, "TOP", 0, 1)
 				widgets.tickMarked:SetPoint("RIGHT", widgets.tickInactive, "LEFT", -6, 0)
 			else
@@ -465,7 +473,7 @@ local function NewPage(spec)
 			local wDue = Fit(widgets.tickDue, 110, 18)
 			widgets.tickDue:ClearAllPoints()
 			if searchRowRight + 8 + wDue <= maxRight then
-				widgets.tickDue:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -14, 0)
+				widgets.tickDue:SetPoint("TOPRIGHT", hostPane, "TOPRIGHT", -14, 0)
 				widgets.tickDue:SetPoint("TOP", widgets.search, "TOP", 0, 1)
 			else
 				widgets.tickDue:SetPoint("TOPLEFT", widgets.search, "BOTTOMLEFT", -6, -6)
@@ -498,7 +506,7 @@ local function NewPage(spec)
 		if view and view.frame and widgets.filterBottom then
 			view.frame:ClearAllPoints()
 			view.frame:SetPoint("TOPLEFT", widgets.filterBottom, "BOTTOMLEFT", -6, -8)
-			view.frame:SetPoint("RIGHT", frame, "RIGHT", -12, 0)
+			view.frame:SetPoint("RIGHT", hostPane, "RIGHT", -12, 0)
 			view.frame:SetPoint("BOTTOM", widgets.listBottom, "TOP", 0, 8)
 		end
 	end
@@ -622,10 +630,11 @@ local function NewPage(spec)
 
 	--- A popup for one filter button.
 	local function Popup(owner, name, items, pick, multi, withRange)
-		local pop = GK.CreateFrame("Frame", spec.pageName .. "Filter" .. name, frame)
+		local hostPane = contentFrame or frame
+		local pop = GK.CreateFrame("Frame", spec.pageName .. "Filter" .. name, hostPane)
 		pop:SetFrameStrata("DIALOG")
 		-- Above the list's rows, whatever level the list gave them.
-		pop:SetFrameLevel(frame:GetFrameLevel() + 100)
+		pop:SetFrameLevel(hostPane:GetFrameLevel() + 100)
 		if pop.SetToplevel then pop:SetToplevel(true) end
 		pop:SetPoint("TOPLEFT", owner, "BOTTOMLEFT", 0, -2)
 		local bg = pop:CreateTexture(nil, "BACKGROUND")
@@ -761,6 +770,63 @@ local function NewPage(spec)
 
 	local function RequestRoster() GK.API.GuildRoster() end
 
+	local SUB_TAB_ORDER = { "members", "queue", "log" }
+
+	local function EnsureSubPanes()
+		if spec.action ~= "kick" or not (frame and widgets) then return end
+		if not (widgets.queuePane and widgets.logPane) and GK.KickQueueFrame and GK.KickQueueFrame.Attach then
+			local qp, lp = GK.KickQueueFrame.Attach(frame, subTabTop)
+			widgets.queuePane, widgets.logPane = qp, lp
+		end
+	end
+
+	if spec.action == "kick" then
+		function UI.RefreshSubTabs()
+			if not (widgets and widgets.subTabs) then return end
+			local qCount = GK.KickQueue and GK.KickQueue.Count and GK.KickQueue.Count() or 0
+			local lCount = GK.KickQueue and GK.KickQueue.LogCount and GK.KickQueue.LogCount() or 0
+			local labels = {
+				members = L["KQ_TAB_MEMBERS"],
+				queue = format(L["KQ_TAB_QUEUE"], qCount),
+				log = format(L["KQ_TAB_LOG"], lCount),
+			}
+			for _, key in ipairs(SUB_TAB_ORDER) do
+				local b = widgets.subTabs[key]
+				if b then
+					b:SetText(labels[key])
+					Fit(b, 80, 24)
+					if key == subTab then b:LockHighlight() else b:UnlockHighlight() end
+				end
+			end
+		end
+
+		function UI.SelectSubTab(tabKey)
+			local want = (tabKey == "queue" or tabKey == "log") and tabKey or "members"
+			if GK.API.InCombatLockdown() and want ~= subTab then
+				GK.Print(L["DEMOTE_NOT_IN_COMBAT"])
+				return subTab
+			end
+			subTab = want
+			ClosePopup()
+			if not frame then return subTab end
+			EnsureSubPanes()
+			if widgets.membersPane then widgets.membersPane:SetShown(subTab == "members") end
+			if widgets.queuePane then widgets.queuePane:SetShown(subTab == "queue") end
+			if widgets.logPane then widgets.logPane:SetShown(subTab == "log") end
+			UI.RefreshSubTabs()
+			if subTab == "members" then
+				Update()
+			elseif GK.KickQueueFrame and GK.KickQueueFrame.Refresh then
+				GK.KickQueueFrame.Refresh()
+			end
+			return subTab
+		end
+
+		function UI.SubTab()
+			return subTab
+		end
+	end
+
 	local function Build(parent)
 		local host = parent or (GK.RosterWindow and GK.RosterWindow.PaneHost and GK.RosterWindow.PaneHost()) or nil
 		frame = GK.CreateFrame("Frame", spec.pageName, host)
@@ -772,17 +838,48 @@ local function NewPage(spec)
 		frame.contentTop = -8
 		frame:Hide()
 		widgets = { frame = frame, rows = {} }
+		contentFrame = frame
+
+		if spec.action == "kick" then
+			local tabH = GK.Style.LinesHeight(1, "LABEL", 22)
+			subTabTop = -(6 + tabH + 4)
+			widgets.subTabs = {}
+			local prevTab
+			for _, key in ipairs(SUB_TAB_ORDER) do
+				local b = Button(frame, "", 80)
+				b:SetHeight(tabH)
+				local fs = b.GetFontString and b:GetFontString()
+				if fs then GK.Style.Apply(fs, "LABEL") end
+				b.key = key
+				if prevTab then
+					b:SetPoint("LEFT", prevTab, "RIGHT", 4, 0)
+				else
+					b:SetPoint("TOPLEFT", frame, "TOPLEFT", 14, -6)
+				end
+				b:SetScript("OnClick", function() UI.SelectSubTab(key) end)
+				widgets.subTabs[key] = b
+				prevTab = b
+			end
+			local mp = GK.CreateFrame("Frame", nil, frame)
+			mp:SetSize(WIDTH, HEIGHT + subTabTop)
+			mp:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, subTabTop)
+			mp:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, 0)
+			mp.contentTop = -6
+			widgets.membersPane = mp
+			contentFrame = mp
+		end
+
 		sortKey, sortDesc = GK.Demote.ParseSort(GK.Config.Get(spec.sortSetting))
 		filter = GK.Demote.ParseFilter(GK.Config.Get(spec.filterSetting))
 
-		local intro = GK.Style.Text(frame, "BODY")
-		intro:SetPoint("TOPLEFT", frame, "TOPLEFT", 14, frame.contentTop)
+		local intro = GK.Style.Text(contentFrame, "BODY")
+		intro:SetPoint("TOPLEFT", contentFrame, "TOPLEFT", 14, contentFrame.contentTop)
 		intro:SetWidth(WIDTH - 28)
 		intro:SetWordWrap(true)
 		intro:SetText(L[spec.intro])
 		widgets.intro = intro
 
-		local search = GK.CreateFrame("EditBox", spec.pageName .. "Search", frame, "InputBoxTemplate")
+		local search = GK.CreateFrame("EditBox", spec.pageName .. "Search", contentFrame, "InputBoxTemplate")
 		search:SetSize(176, 20)   -- 200 until the option labels took the standard size (core 3.0.1)
 		search:SetPoint("TOPLEFT", intro, "BOTTOMLEFT", 6, -10)
 		search:SetAutoFocus(false)
@@ -796,7 +893,7 @@ local function NewPage(spec)
 		search:SetScript("OnEscapePressed", search.ClearFocus)
 		widgets.search = search
 
-		local online = GK.CreateFrame("CheckButton", nil, frame, "UICheckButtonTemplate")
+		local online = GK.CreateFrame("CheckButton", nil, contentFrame, "UICheckButtonTemplate")
 		online:SetSize(24, 24)
 		online:SetPoint("LEFT", search, "RIGHT", 12, 0)
 		online.label = GK.Style.Text(online, "LABEL", nil, nil, "ARTWORK")
@@ -810,11 +907,11 @@ local function NewPage(spec)
 		end)
 		widgets.online = online
 
-		UI.BuildFilters(frame, search)
+		UI.BuildFilters(contentFrame, search)
 
 		if spec.action == "kick" then
-			local tick = Button(frame, format(L["REMOVE_TICK_INACTIVE"], 0), 170)
-			tick:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -14, 0)
+			local tick = Button(contentFrame, format(L["REMOVE_TICK_INACTIVE"], 0), 170)
+			tick:SetPoint("TOPRIGHT", contentFrame, "TOPRIGHT", -14, 0)
 			tick:SetPoint("TOP", search, "TOP", 0, 1)
 			tick.names = {}
 			tick:SetScript("OnClick", function(self)
@@ -831,7 +928,7 @@ local function NewPage(spec)
 			widgets.tickInactive = tick
 
 			-- 2.12.0: everyone on the kick list, beside the inactive.
-			local marked = Button(frame, format(L["REMOVE_TICK_MARKED"], 0), 150)
+			local marked = Button(contentFrame, format(L["REMOVE_TICK_MARKED"], 0), 150)
 			marked:SetPoint("RIGHT", tick, "LEFT", -6, 0)
 			marked.names = {}
 			marked:SetScript("OnClick", function(self)
@@ -849,8 +946,8 @@ local function NewPage(spec)
 		end
 
 		if spec.action == "promote" then
-			local tick = Button(frame, format(L["PROMOTE_TICK_DUE"], 0), 170)
-			tick:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -14, 0)
+			local tick = Button(contentFrame, format(L["PROMOTE_TICK_DUE"], 0), 170)
+			tick:SetPoint("TOPRIGHT", contentFrame, "TOPRIGHT", -14, 0)
 			tick:SetPoint("TOP", search, "TOP", 0, 1)
 			tick.names = {}
 			tick:SetScript("OnClick", function(self)
@@ -868,30 +965,30 @@ local function NewPage(spec)
 		end
 
 
-		local skip = Button(frame, L["DEMOTE_SKIP"], 80)
+		local skip = Button(contentFrame, L["DEMOTE_SKIP"], 80)
 		Fit(skip, 72, 18)
-		skip:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 14, 12)
+		skip:SetPoint("BOTTOMLEFT", contentFrame, "BOTTOMLEFT", 14, 12)
 		skip:SetScript("OnClick", function() list.Skip(); Update() end)
 		widgets.skip = skip
-		local clear = Button(frame, L["DEMOTE_CLEAR"], 80)
+		local clear = Button(contentFrame, L["DEMOTE_CLEAR"], 80)
 		Fit(clear, 72, 18)
 		clear:SetPoint("LEFT", skip, "RIGHT", 6, 0)
 		clear:SetScript("OnClick", function() list.Clear(); Update() end)
 		widgets.clear = clear
-		local refresh = Button(frame, L["DEMOTE_REFRESH"], 80)
+		local refresh = Button(contentFrame, L["DEMOTE_REFRESH"], 80)
 		Fit(refresh, 72, 18)
-		refresh:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -14, 12)
+		refresh:SetPoint("BOTTOMRIGHT", contentFrame, "BOTTOMRIGHT", -14, 12)
 		refresh:SetScript("OnClick", RequestRoster)
 		widgets.refresh = refresh
 
 		-- Seconds between presses (2.5.20), one setting for all three pages.
-		local gap = GK.CreateFrame("EditBox", spec.pageName .. "Gap", frame, "InputBoxTemplate")
+		local gap = GK.CreateFrame("EditBox", spec.pageName .. "Gap", contentFrame, "InputBoxTemplate")
 		gap:SetSize(28, 20)
 		gap:SetPoint("BOTTOMRIGHT", refresh, "BOTTOMLEFT", -10, 1)
 		gap:SetAutoFocus(false)
 		gap:SetNumeric(true)
 		gap:SetMaxLetters(2)
-		gap.label = GK.Style.Text(frame, "HINT", L["MEMBERS_GAP_LABEL"], "tip", "OVERLAY")
+		gap.label = GK.Style.Text(contentFrame, "HINT", L["MEMBERS_GAP_LABEL"], "tip", "OVERLAY")
 		gap.label:SetPoint("RIGHT", gap, "LEFT", -6, 0)
 		gap.label:SetPoint("LEFT", clear, "RIGHT", 8, 0)
 		gap.label:SetJustifyH("RIGHT")
@@ -913,10 +1010,10 @@ local function NewPage(spec)
 		gap:SetScript("OnLeave", function() GameTooltip:Hide() end)
 		widgets.gap = gap
 
-		local act = GK.CreateFrame("Button", spec.buttonName, frame,
+		local act = GK.CreateFrame("Button", spec.buttonName, contentFrame,
 			"UIPanelButtonTemplate, SecureActionButtonTemplate")
 		act:SetSize(WIDTH - 28, 26)
-		act:SetPoint("BOTTOM", frame, "BOTTOM", 0, 42)
+		act:SetPoint("BOTTOM", contentFrame, "BOTTOM", 0, 42)
 		if act.RegisterForClicks then act:RegisterForClicks("AnyUp") end
 		act:SetAttribute("useOnKeyDown", false)
 		act:SetAttribute("type", "macro")
@@ -957,14 +1054,14 @@ local function NewPage(spec)
 			if Update then Update() end
 		end)
 
-		local status = GK.Style.Text(frame, "HINT")
+		local status = GK.Style.Text(contentFrame, "HINT")
 		status:SetPoint("BOTTOMLEFT", act, "TOPLEFT", 2, 8)
 		status:SetWidth(WIDTH - 150)
 		status:SetJustifyH("LEFT")
 		status:SetWordWrap(true)
 		widgets.status = status
 
-		local ticked = GK.Style.Text(frame, "LABEL")
+		local ticked = GK.Style.Text(contentFrame, "LABEL")
 		ticked:SetPoint("BOTTOMRIGHT", act, "TOPRIGHT", -2, 8)
 		ticked:SetJustifyH("RIGHT")
 		widgets.ticked = ticked
@@ -973,7 +1070,7 @@ local function NewPage(spec)
 		-- the ticked rows), an optional reason, Mark and Unmark.
 		local listBottom = status
 		if spec.action == "kick" then
-			local row = GK.CreateFrame("Frame", nil, frame)
+			local row = GK.CreateFrame("Frame", nil, contentFrame)
 			row:SetSize(WIDTH - 28, 22)
 			row:SetPoint("BOTTOMLEFT", status, "TOPLEFT", -2, 8)
 			local label = GK.Style.Text(row, "LABEL", L["KICKLIST_LABEL"])
@@ -1044,7 +1141,7 @@ local function NewPage(spec)
 		local warnC = GK.Style.TINTS.warn
 		local demoteC = GK.Style.TINTS.demote
 		local goldC = GK.Style.TINTS.gold
-		view = GK.ListView.New(frame, {
+		view = GK.ListView.New(contentFrame, {
 			columns = cols,
 			rowHeight = GK.Style.LinesHeight(1, "BODY", ROW_H),
 			tick = {
@@ -1072,7 +1169,16 @@ local function NewPage(spec)
 				if rec.promotionFull then lines[#lines + 1] = { rec.promotionFull, 1, 1, 1 } end
 				return lines
 			end,
-			onClick = function(_, index, mouseButton)
+			onClick = function(rec, index, mouseButton)
+				if spec.action == "kick" and mouseButton == "RightButton"
+					and not list.IsQueued(rec.name)
+					and GK.KickQueueFrame and GK.KickQueueFrame.OpenRowMenu then
+					GK.KickQueueFrame.OpenRowMenu(contentFrame, rec.name, function(who)
+						if UI.SelectSubTab then UI.SelectSubTab("queue") end
+						if GK.KickQueueFrame.Prefill then GK.KickQueueFrame.Prefill(who) end
+					end)
+					return
+				end
 				local shift, ctrl = GK.RowSelect.Modifiers(mouseButton)
 				UI.ClickShown(index, shift, ctrl)
 			end,
@@ -1106,10 +1212,16 @@ local function NewPage(spec)
 		widgets.lastHeader = view.sortHeaders.laston   -- the 2.5.16 name
 		widgets.rows = {}
 
+		if spec.action == "kick" then
+			EnsureSubPanes()
+			UI.SelectSubTab(subTab)
+		end
+
 		frame:SetScript("OnHide", ClosePopup)
 		frame:SetScript("OnShow", function()
 			widgets.gap:SetText(tostring(GK.Config.Get("roster.pressGapSeconds") or 2))
 			UI.Reload()
+			if UI.RefreshSubTabs then UI.RefreshSubTabs() end
 			RequestRoster()
 		end)
 	end
@@ -1171,6 +1283,13 @@ local function NewPage(spec)
 			end)
 		end
 		GK.Bus.Subscribe("rules", rulesHandler)
+		if spec.action == "kick" then
+			changedHandler = function()
+				dirty = true
+				if frame and frame:IsVisible() then Update() end
+			end
+			GK.Bus.Subscribe("changed", changedHandler)
+		end
 	end
 
 	function UI:OnDisable()
@@ -1181,6 +1300,10 @@ local function NewPage(spec)
 		if rulesHandler then
 			GK.Bus.Unsubscribe("rules", rulesHandler)
 			rulesHandler = nil
+		end
+		if changedHandler then
+			GK.Bus.Unsubscribe("changed", changedHandler)
+			changedHandler = nil
 		end
 		if regenHandler then
 			GK.Off("PLAYER_REGEN_ENABLED", regenHandler)

@@ -480,12 +480,18 @@ local function NewList(action)
 		if action == "kick" then
 			if not rec then
 				Drop()
-				-- Gone from the guild: off the kick list too (2.12.0).
-				Demote.Unmark(p.name)
+				local now = GK.Now()
+				local actor = GK.API.UnitName("player") or "?"
+				-- Gone from the guild: logged with who, when and why, and taken off the kick queue (task:wow-kick-queue).
+				if GK.KickQueue and GK.KickQueue.RecordKick then
+					GK.KickQueue.RecordKick(p.name, { by = actor, at = now })
+				else
+					Demote.Unmark(p.name)
+				end
 				-- and never recruited again (2026-12-04, Data/Departures.lua): filed now, not when the event
 				-- log is next read, so a recruiter on this GuildKeeper cannot whisper them in between
 				if GK.Departures then
-					GK.Departures.NoteKick(p.name, GK.Now(), GK.API.UnitName("player"), "settle")
+					GK.Departures.NoteKick(p.name, now, actor, "settle")
 				end
 				-- and a line in a helper's results for the guild lead (3.0.0)
 				if GK.Helper then GK.Helper.Note("removed", p.name) end
@@ -668,6 +674,11 @@ end
 --- `true, "marked" | "updated"`, or `false, why, exceptionEntry` where why
 --- is "empty", "exception" or "noguild".
 function Demote.Mark(name, reason, guildKey, now)
+	if GK.KickQueue and GK.KickQueue.Add then
+		local ok, what, extra = GK.KickQueue.Add(name, reason, { guildKey = guildKey, at = now })
+		if not ok then return false, what, extra end
+		return true, what
+	end
 	local key = GK.Policy.ExceptionKey(name)
 	if not key then return false, "empty" end
 	local exception = GK.Policy.KickException(name)
@@ -695,6 +706,9 @@ end
 
 --- Takes a member off the kick list; whether they were on it.
 function Demote.Unmark(name, guildKey)
+	if GK.KickQueue and GK.KickQueue.Remove then
+		return (GK.KickQueue.Remove(name, { guildKey = guildKey })) == true
+	end
 	local key = GK.Policy.ExceptionKey(name)
 	local marks = key and Demote.Marks(guildKey)
 	if not marks or marks[key] == nil then return false end

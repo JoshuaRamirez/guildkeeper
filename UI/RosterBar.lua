@@ -111,7 +111,9 @@ local function Candidates(spec, roster, byName, me, numRanks, plan)
 	for _, name in ipairs(list.queue) do Add(name) end
 	for _, name in ipairs(Proposed(spec.action, plan)) do Add(name) end
 	if spec.action == "kick" then
-		for _, name in ipairs(GK.Demote.MarkedNames(roster)) do Add(name) end
+		local queued = (GK.KickQueue and GK.KickQueue.RosterNames) and GK.KickQueue.RosterNames(roster)
+			or GK.Demote.MarkedNames(roster)
+		for _, name in ipairs(queued) do Add(name) end
 	end
 	return names
 end

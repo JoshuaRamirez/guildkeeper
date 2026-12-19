@@ -36,9 +36,20 @@ local TAB_ALIASES = {
 	demote    = "demote",
 	remove    = "remove",
 	kick      = "remove",
+	kickqueue = "remove",
+	kq        = "remove",
+	kicklog   = "remove",
 	standings = "standings",
 	exceptions = "exceptions",
 	exempt    = "exceptions",
+}
+
+local REMOVE_SUBTABS = {
+	remove    = "members",
+	kick      = "members",
+	kickqueue = "queue",
+	kq        = "queue",
+	kicklog   = "log",
 }
 
 local frame, body, titleText, tabBar, driver
@@ -113,6 +124,12 @@ local function NormalizeTab(tab)
 	local trimmed = tab:gsub("^%s+", ""):gsub("%s+$", ""):lower()
 	if trimmed == "" then return nil end
 	return TAB_ALIASES[trimmed] or false
+end
+
+local function RemoveSubTabFor(tab)
+	if type(tab) ~= "string" then return nil end
+	local trimmed = tab:gsub("^%s+", ""):gsub("%s+$", ""):lower()
+	return REMOVE_SUBTABS[trimmed]
 end
 
 local function AnySecureActive()
@@ -353,6 +370,7 @@ function RosterWindow.SelectTab(tab)
 		GK.Print(L["DEMOTE_NOT_IN_COMBAT"])
 		return false
 	end
+	local sub = RemoveSubTabFor(tab)
 	local norm = NormalizeTab(tab)
 	if norm == false then
 		GK.Warn(format(L["ROSTER_TAB_UNKNOWN"], tostring(tab)))
@@ -386,6 +404,9 @@ function RosterWindow.SelectTab(tab)
 		pane:ClearAllPoints()
 		pane:SetPoint("TOPLEFT", body, "TOPLEFT", 0, 0)
 		pane:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", 0, 0)
+		if norm == "remove" and sub and mod.SelectSubTab then
+			mod.SelectSubTab(sub)
+		end
 		pane:Show()
 		if alreadyShown and frame:IsShown() then
 			RefreshActivePane()
@@ -436,7 +457,8 @@ function RosterWindow.Open(tab)
 	end
 	frame:Show()
 	if frame.Raise then frame:Raise() end
-	return RosterWindow.SelectTab(norm)
+	local sub = RemoveSubTabFor(tab)
+	return RosterWindow.SelectTab(sub and tab or norm)
 end
 
 RosterWindow.Show = RosterWindow.Open
@@ -466,10 +488,12 @@ function RosterWindow.Toggle(tab)
 		GK.Warn(format(L["ROSTER_TAB_UNKNOWN"], tostring(tab)))
 		return false
 	end
-	if frame and frame:IsShown() and (norm == nil or norm == activeTab) then
+	local sub = RemoveSubTabFor(tab)
+	local sameSub = not sub or not (GK.RemoveFrame and GK.RemoveFrame.SubTab) or GK.RemoveFrame.SubTab() == sub
+	if frame and frame:IsShown() and (norm == nil or (norm == activeTab and sameSub)) then
 		return RosterWindow.Close()
 	end
-	return RosterWindow.Open(norm)
+	return RosterWindow.Open(sub and tab or norm)
 end
 
 function RosterWindow.ActiveTab()

@@ -38,10 +38,10 @@ local COLUMNS = {
 	place  = { x = 18,  w = 36 },
 	name   = { x = 58,  w = 110 },
 	rank   = { x = 174, w = 82 },
-	level  = { x = 262, w = 44 },
-	laston = { x = 312, w = 76 },
-	joined = { x = 394, w = 86 },
-	reason = { x = 486, w = 168 },
+	level  = { x = 262, w = 50 },
+	laston = { x = 318, w = 76 },
+	joined = { x = 400, w = 86 },
+	reason = { x = 492, w = 162 },
 }
 -- Every current member's place by join order, worked out once per list (UI.Rows): fullName -> place,
 local places = {}

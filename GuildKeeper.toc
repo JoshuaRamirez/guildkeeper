@@ -82,8 +82,6 @@ Data/Departures.lua
 Data/Trim.lua
 # What GuildKeeper and each plugin show in the "what's new" window for their current release (2026-12-08).
 Data/ReleaseNotes.lua
-Data/WatchListSeed.lua
-Data/DiscordClaimsSeed.lua
 
 # Roster facts -- who has been in the guild for how long, and the rank macros.
 Roster/Census.lua
@@ -154,12 +152,14 @@ Roster/ExceptionRules.lua
 Roster/LeaveRequests.lua
 Roster/Roster.lua
 Roster/Demote.lua
+Roster/KickQueue.lua
 Roster/RosterSetup.lua
 UI/RulesFrame.lua
 UI/RosterWindow.lua
 UI/RosterBar.lua
 UI/StandingsFrame.lua
 UI/DemoteFrame.lua
+UI/KickQueueFrame.lua
 UI/ExceptionsFrame.lua
 UI/RosterSettings.lua
 UI/RosterCommands.lua

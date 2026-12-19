@@ -9,6 +9,23 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
 
 ## [Unreleased]
 
+## [0.15.28]
+
+### Added
+
+- **The kick queue and the kick log** (task:wow-kick-queue; first released here). With the kick capability on (GuildKeeper Kicker), the Remove page of the Roster window has three tabs: Members, Kick Queue (N) and Kick Log (M).
+  - `Roster/KickQueue.lua`: the queue of members waiting to be removed, first in, first out, in this guild's saved `kickMarks` (the list that Remove Members and the Roster button already use, so there is one list everywhere), each entry with who queued it, when and an optional reason of up to 160 bytes. A member kept by a kick exception is refused. The completed-kick log (`kickQueueLog`, the newest 200) records who was removed, by whom, when and why once the member has left the roster.
+  - `UI/KickQueueFrame.lua`, `UI/DemoteFrame.lua`: the Kick Queue tab (name and reason boxes, Add, Remove, Skip, Remove gone, and the long secure button "Kick next", one `/gremove` per press, enabled for the first queued member that the player's rank may remove) and the Kick Log tab. "Add to kick queue" is on the right-click menu of a Members row and of a member in the game's Communities guild roster.
+  - `UI/RosterCommands.lua`: `/gkeeper kickqueue` and `/gk kq` (`add`, `remove`, `list`, `log`, `clear`, or `<Name> -- reason`), offered only while the kick capability is on.
+  - `Tests/kickqueue.lua`; what's new in five languages (`WN_GK_H_KICKQUEUE`, `WN_GK_KICKQUEUE`, `WN_GK_KICKQUEUE_ADD`, `WN_GK_KICKQUEUE_NEXT`).
+
+### Fixed
+
+- **A public install showed an "Error loading" message at login for `Data/WatchListSeed.lua` and `Data/DiscordClaimsSeed.lua`** (task:guildkeeper-kick-queue-seed-load-error). `GuildKeeper.toc` listed the seed files and no public zip holds them, so the client reported each listed file that was absent.
+  - `Tests/cs/Checks/Package.cs`: `ShippedToc` removes the never-shipped seed files (those two and `Data/KickQueueSeed.lua`) from the `.toc` that a zip ships. Only the seeds are removed: any other listed file that is absent stays listed and fails the build.
+  - `Tests/cs/Checks/InstalledCheck.cs`: the `installed-check` command reports every file that an installed GuildKeeper folder's `.toc` lists and the folder does not hold.
+  - What's new in five languages (`WN_GK_H_SEEDLOAD`, `WN_GK_SEEDLOAD`). Nothing else changes for a member.
+
 ## [0.15.27]
 
 ### Fixed
