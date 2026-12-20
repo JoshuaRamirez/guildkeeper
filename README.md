@@ -231,16 +231,17 @@ have installed, one at a time. **Got it** or the X puts it away; it is not shown
 characters (the record is account-wide, `GuildKeeperDB.whatsNew`). It never opens in combat. `/gk new` shows every
 installed addon's notes again, `/gk new recruiter` (or welcomer, kicker, promoter, core) one addon's.
 
-**Any other addon can use the same window** (BoL Whispers, BoL Deals, BoL Calendar, GuildPolls: each already lists
-GuildKeeper in `## OptionalDeps`, so it loads after GuildKeeper). At file load:
+**Any other addon can use the same window** (GuildKeeper Whispers, which names GuildKeeper in `## Dependencies` since
+its 0.4.0, when its folder changed from `BoL_Whispers` to `GuildKeeper_Whispers`; BoL Deals, BoL Calendar and
+GuildPolls, which list it in `## OptionalDeps`; either way it loads after GuildKeeper). At file load:
 
 ```lua
 local GK = rawget(_G, "GuildKeeper")
 if GK and GK.WhatsNew then
-	GK.WhatsNew.Register("BoL_Whispers", {
-		name = "BoL Whispers",           -- the title reads "New in BoL Whispers 0.3.0"
-		version = "0.3.0",               -- the release these notes describe; a new version shows them again
-		fresh = BoLWhispersDB == nil,    -- this addon's own first install: record quietly, show nothing
+	GK.WhatsNew.Register("GuildKeeper_Whispers", {
+		name = "GuildKeeper Whispers",   -- the title reads "New in GuildKeeper Whispers 0.4.0"
+		version = "0.4.0",               -- the release these notes describe; a new version shows them again
+		fresh = GuildKeeperWhispersDB == nil,   -- this addon's own first install: record quietly, show nothing
 		sections = {
 			{ heading = "Whispers", items = { "**Shift-click** a name to whisper them." } },
 		},
@@ -248,9 +249,9 @@ if GK and GK.WhatsNew then
 end
 ```
 
-`**word**` is drawn in gold. A section may add `picture = { texture = "Interface\\AddOns\\BoL_Whispers\\Media\\Shot",
+`**word**` is drawn in gold. A section may add `picture = { texture = "Interface\\AddOns\\GuildKeeper_Whispers\\Media\\Shot",
 width = 384, height = 192 }`, a texture the addon ships (a power-of-two TGA); anything outside `Interface\AddOns\` is
-refused. The addon's own slash command can reopen its notes with `GK.WhatsNew.Open("BoL_Whispers")`. Without
+refused. The addon's own slash command can reopen its notes with `GK.WhatsNew.Open("GuildKeeper_Whispers")`. Without
 GuildKeeper the window does not appear.
 
 GuildKeeper's own picture, `Media/WhatsNewSync.tga` (the Sync page's Push and Take rows), is **not in git**: it is

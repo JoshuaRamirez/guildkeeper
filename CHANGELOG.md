@@ -9,6 +9,19 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
 
 ## [Unreleased]
 
+## [0.15.29]
+
+### Fixed
+
+- **After a /who search that the server did not answer, the game kept sending /who results to the Who window** (task:guildkeeper-third-party-addon-compatibility). GuildKeeper switches `C_FriendList.SetWhoToUi` on before each of its searches and off when the answer arrives; the 8-second timeout did not switch it off, so it stayed on until the next answered search. During that time the player's own `/who` opened the Who window and printed nothing in chat, and LayerSwap, which uses the same flag for its own search, worked against a setting it did not choose.
+  - `Sources/Who.lua`: the timeout of `Who.Query` and of `Who.Lookup` calls `SetWhoToUi(false)`.
+  - `Tests/who-flag.lua` (12 checks; 2 failed before the fix).
+  - What's new in five languages (`WN_GK_H_WHOFLAG`, `WN_GK_WHOFLAG`, `WN_GK_WHOFLAG_ADDONS`). Nothing else changes for a member.
+
+### Added
+
+- **A headless check of GuildKeeper beside other addons** (task:guildkeeper-third-party-addon-compatibility). `Tests/compat/run.sh <addons-root>` loads GuildKeeper, Chat, Kicker and Recruiter alone, with each addon found under the root, and with all of them, under LuaJIT with a sandbox and a tolerant fake client for the other addons' code. It records Lua errors, names written by two addons, shared hooks and chat filters, library versions, server queries, and time and memory per addon, and it compares GuildKeeper's behaviour probes with the run alone. Its `README.md` states what it cannot show (taint, secure frames, XML layout, the real cost of the other addons' code). The other addons' sources are never kept in this repository.
+
 ## [0.15.28]
 
 ### Added

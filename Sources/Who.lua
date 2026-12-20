@@ -493,6 +493,12 @@ function Who.Query(group, callback)
 		if pending and pending.id == id then
 			pending = nil
 
+			-- No answer came, so the answer handler never switched the flag off.
+			-- Left on, the player's own /who opens the Who window and prints
+			-- nothing in chat, and another addon that uses /who (LayerSwap) works
+			-- against a setting it did not choose (Tests/who-flag.lua).
+			GK.API.SetWhoToUi(false)
+
 			-- Back off. The server told us nothing, so the only honest reading
 			-- is that we are asking too often.
 			interval = math.min(interval + 2, 30)
@@ -541,6 +547,7 @@ function Who.Lookup(candidate, callback)
 	GK.After(RESPONSE_TIMEOUT, function()
 		if pending and pending.id == id then
 			pending = nil
+			GK.API.SetWhoToUi(false) -- as in Query's timeout: no answer came to switch it off
 			interval = math.min(interval + 2, 30)
 			if callback then callback(nil, { timedOut = true }) end
 		end
