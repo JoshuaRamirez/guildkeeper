@@ -43,6 +43,7 @@ local function OnSettingWritten() if enabled then RosterBar.Sync() end end
 local current = nil           -- what the button will do: { action, name, rec, index, total, label }
 local stats = { refreshes = 0, presses = 0, settled = 0 }
 local inCombat = false
+local dragging = false
 local heldInCombat = false     -- a redraw was asked for in combat; done once when combat ends
 -- On Automatic the bar shows only while there is something to press or wait on (9 Dec 2026: an officer's screen
 -- carried a "Roster clear" bar all evening). Hidden that way it still redraws on the same signals and comes back.
@@ -433,9 +434,13 @@ local function Build()
 	bar:EnableMouse(true)
 	bar:RegisterForDrag("LeftButton")
 	bar:SetScript("OnDragStart", function(self)
-		if not GK.API.InCombatLockdown() then self:StartMoving() end
+		if not GK.API.InCombatLockdown() then
+			self:StartMoving()
+			dragging = true
+		end
 	end)
 	bar:SetScript("OnDragStop", function(self)
+		dragging = false
 		if not GK.API.InCombatLockdown() then
 			self:StopMovingOrSizing()
 			if GK.RosterWindow then GK.RosterWindow.SavePosition(self, "ui.rosterButtonPos") end
@@ -577,7 +582,15 @@ function RosterBar:OnEnable()
 	rosterHandler = function() if bar and (bar:IsShown() or autoHidden) then RosterBar.Settle() end end
 	-- entering combat changes nothing on the bar; leaving it does the one redraw (Sync, which also catches a setting
 	-- written in combat)
-	combatHandler = function() inCombat = true end
+	combatHandler = function()
+		inCombat = true
+		-- The bar holds a secure button, so it cannot be stopped in the lockdown that follows this event: a drag ends here.
+		if dragging and bar and not GK.API.InCombatLockdown() then
+			dragging = false
+			bar:StopMovingOrSizing()
+			if GK.RosterWindow then GK.RosterWindow.SavePosition(bar, "ui.rosterButtonPos") end
+		end
+	end
 	regenHandler = function()
 		inCombat = false
 		cachedAt = nil

@@ -431,9 +431,11 @@ function UI.RuleDraft(now)
 	local reason = widgets.ruleReason:GetText() or ""
 	if reason == "" then reason = parsed.reason end
 	local old = rules.Get(name)
+	local on = parsed.on
+	if old then on = old.on ~= false end
 	return {
 		name = name, when = parsed.when, reason = reason,
-		on = old == nil and parsed.on or old.on ~= false,
+		on = on,
 		ends = ends > 0 and (now or GK.Now()) + ends * GK.Exceptions.DAY or 0,
 	}
 end

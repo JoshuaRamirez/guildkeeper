@@ -422,11 +422,12 @@ local function NewList(action)
 
 	function list.Head() return list.queue[1] end
 
-	--- Skip: the head goes to the back.
+	--- Skip: the head goes to the back. Not while a press waits for the roster: the person would stay in the list with
+	--- the wait forgotten, and the same rank change would be offered again.
 	function list.Skip()
+		if list.pending then return end
 		local head = list.Head()
 		if head then table.remove(list.queue, 1); list.queue[#list.queue + 1] = head end
-		list.pending = nil
 	end
 
 	function list.MacroFor(name)

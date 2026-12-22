@@ -585,6 +585,16 @@ function Policy.Outside(rule, record)
 	return true
 end
 
+--- Whether a member already holds the rule's target rank or is past it. A target rank is a direction, whatever the source
+--- ranks: with "all ranks" a promotion to rank 4 also matched ranks 2 and 4, and moved them up from there.
+--- (Rules.Validate asks the same of source ranks that are named.)
+local function PastTarget(rule, rank)
+	local to = rule.toRank
+	if not to then return false end
+	if rule.action == PROMOTE then return rank <= to end
+	return rule.action == DEMOTE and rank >= to
+end
+
 --- Whether one rule matches one member.
 ---
 --- Returns true, or false plus a localized reason naming the criterion that
@@ -599,7 +609,7 @@ function Policy.Matches(rule, record, context)
 	local Days = GK.Rules.Days
 
 	-- Source ranks. A nil set means every rank.
-	if rule.ranks and not rule.ranks[record.rankIndex or -1] then
+	if (rule.ranks and not rule.ranks[record.rankIndex or -1]) or PastTarget(rule, record.rankIndex or 0) then
 		return false, L["RULE_WRONG_RANK"]
 	end
 

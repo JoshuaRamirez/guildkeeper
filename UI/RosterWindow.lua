@@ -367,13 +367,14 @@ function RosterWindow.PaneHost()
 	return body
 end
 
-function RosterWindow.SelectTab(tab)
+--- `keepSub`: the Remove page stays on the sub-tab it was on.
+function RosterWindow.SelectTab(tab, keepSub)
 	if not GK.IsActive("roster") then return false end
 	if GK.API.InCombatLockdown() then
 		GK.Print(L["DEMOTE_NOT_IN_COMBAT"])
 		return false
 	end
-	local sub = RemoveSubTabFor(tab)
+	local sub = not keepSub and RemoveSubTabFor(tab) or nil
 	local norm = NormalizeTab(tab)
 	if norm == false then
 		GK.Warn(format(L["ROSTER_TAB_UNKNOWN"], tostring(tab)))
@@ -419,7 +420,7 @@ function RosterWindow.SelectTab(tab)
 	return true
 end
 
-function RosterWindow.Open(tab)
+function RosterWindow.Open(tab, keepSub)
 	if not GK.IsActive("roster") then return false end
 	if GK.API.InCombatLockdown() then
 		GK.Print(L["DEMOTE_NOT_IN_COMBAT"])
@@ -461,7 +462,7 @@ function RosterWindow.Open(tab)
 	frame:Show()
 	if frame.Raise then frame:Raise() end
 	local sub = RemoveSubTabFor(tab)
-	return RosterWindow.SelectTab(sub and tab or norm)
+	return RosterWindow.SelectTab(sub and tab or norm, keepSub)
 end
 
 RosterWindow.Show = RosterWindow.Open
@@ -559,7 +560,7 @@ local function OnCombatEnd()
 	if combatHidden then
 		local tab = activeTab
 		combatHidden = false
-		RosterWindow.Open(tab)
+		RosterWindow.Open(tab, true)
 		return
 	end
 	if frame and frame:IsShown() then

@@ -51,7 +51,7 @@ local Departures = GK.NewModule("Departures")
 local DAY = 86400
 Departures.DAY = DAY
 Departures.KICK, Departures.QUIT = "kick", "quit"
-Departures.NAME_MAX = 48
+Departures.NAME_MAX = 49 -- two parts of 12 two-byte letters and a space (Core/Text.lua WORST_BYTES)
 -- Two reads of one log entry can land hours apart: the log says "3 days, 4 hours ago", not when. Within this, a
 -- kick read again is the same kick, so a clear stays cleared however often the log is read.
 Departures.SAME_EVENT = 2 * DAY

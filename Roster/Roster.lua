@@ -395,6 +395,14 @@ local function RosterChanged()
 	return changed
 end
 
+--- Whether anything a loaded macro holds shows in the roster. Until something does, the macro has not been pressed (or
+--- the server refused all of it): settling then would unload the batch while its names stay in the macro, so a kick
+--- exception made later could not take a name out of it.
+local function AnyLanded(batch, Landed)
+	for i = 1, #batch do if Landed(batch[i]) then return true end end
+	return false
+end
+
 local function SettleAll()
 	-- The ready counts and the Roster bar's next click are worked out from the roster, and the plan behind them is
 	-- the costliest single pass in the core (8 ms at 900 members). A roster update that changes nobody's name, rank
@@ -408,7 +416,7 @@ local function SettleAll()
 	elseif RosterChanged() then Roster.InvalidateReadyCounts(true) end
 	for action in pairs(GK.Macro.SPEC) do
 		local run = GK.Macro.Run(action)
-		if run and run.loaded then
+		if run and run.loaded and AnyLanded(run.loaded, LANDED[action]) then
 			local settled, refused = GK.Macro.Settle(action, LANDED[action])
 
 			if settled > 0 or refused > 0 then

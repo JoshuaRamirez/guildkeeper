@@ -739,6 +739,8 @@ local function CreateRow(parent, index)
 		if not ok then
 			self:SetChecked(not self:GetChecked())
 			if reason then GK.Warn(reason) end
+		elseif owner.ruleId == selectedId then
+			draft.enabled = self:GetChecked() and true or false -- else Save in the open form would undo the tick
 		end
 		Refresh()
 		GK.Bus.Changed()

@@ -2224,10 +2224,9 @@ local function Build()
 		if not GK.API.InCombatLockdown() then self:StartMoving() end
 	end)
 	frame:SetScript("OnDragStop", function(self)
-		if not GK.API.InCombatLockdown() then
-			self:StopMovingOrSizing()
-			PinTop(true)
-		end
+		-- in combat too: the window is not protected, and unstopped it would follow the cursor
+		self:StopMovingOrSizing()
+		PinTop(true)
 	end)
 	frame:HookScript("OnSizeChanged", function(_, w, h)
 		if not sizing or GK.API.InCombatLockdown() then return end
@@ -2513,9 +2512,7 @@ local function Build()
 	resizeGrip:SetScript("OnMouseUp", function()
 		if not sizing then return end
 		sizing = false
-		if not GK.API.InCombatLockdown() and frame.StopMovingOrSizing then
-			frame:StopMovingOrSizing()
-		end
+		if frame.StopMovingOrSizing then frame:StopMovingOrSizing() end
 		PinTop(true)
 		ApplyDraggedSize(frame:GetWidth(), frame:GetHeight())
 		Refresh()

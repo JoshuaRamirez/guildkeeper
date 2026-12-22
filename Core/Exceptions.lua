@@ -34,7 +34,7 @@ Exceptions.MAX_DAYS = 3650
 -- clock is wrong would otherwise beat every later edit until that date (Data/Departures.lua FUTURE_SLACK, the same).
 Exceptions.FUTURE_SLACK = DAY
 Exceptions.REASON_MAX = 80
-Exceptions.NAME_MAX = 48
+Exceptions.NAME_MAX = 49 -- two parts of 12 two-byte letters and a space (Core/Text.lua WORST_BYTES)
 
 -- ---------------------------------------------------------------------------
 -- Shape

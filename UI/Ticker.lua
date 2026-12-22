@@ -226,10 +226,9 @@ local function Build()
 		if not GK.API.InCombatLockdown() then self:StartMoving() end
 	end)
 	bar:SetScript("OnDragStop", function(self)
-		if not GK.API.InCombatLockdown() then
-			self:StopMovingOrSizing()
-			Ticker.SavePosition()
-		end
+		-- in combat too: the bar is not protected, and unstopped it would follow the cursor
+		self:StopMovingOrSizing()
+		Ticker.SavePosition()
 	end)
 	bar:SetClampedToScreen(true)
 	bar:SetBackdrop(BACKDROP_SPEC)

@@ -42,7 +42,7 @@ local R = {}
 GK.ExceptionRules = R
 
 R.TOPIC = "gk.exrules"
-R.NAME_MAX = 48
+R.NAME_MAX = 49 -- two parts of 12 two-byte letters and a space (Core/Text.lua WORST_BYTES)
 R.REASON_MAX = 80
 R.TEXT_MAX = 48
 R.MAINS_MAX = 20

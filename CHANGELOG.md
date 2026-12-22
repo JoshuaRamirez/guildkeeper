@@ -15,6 +15,25 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
   - GuildKeeper Kicker, Promoter, Recruiter and Welcomer: the tooltip (`## Notes`) now says that GuildKeeper GM switches the feature on itself, so the entry can stay unticked with GuildKeeper GM loaded. Nothing about which features are on has changed.
   - The GuildKeeper Chat stub is titled "GuildKeeper Chat (moved into GuildKeeper)", as the other retired entries are.
 
+## [0.15.31]
+
+### Fixed
+
+- **A rule from "All ranks" with a target rank moved people past it.** A promotion to rank 4 also promoted members at
+  rank 4 and above, and a demotion to rank 5 also demoted members at rank 5 and below. Only members on the far side of
+  the target rank are matched now.
+- **A kick macro could still hold a member who had just been made a kick exception.** Any roster update between arming
+  the macro and pressing it disconnected GuildKeeper from the macro; on a long list the next batch then never loaded
+  and the removals were not recorded.
+- **A kick exception for a name of 49 bytes** (two parts of 12 Cyrillic letters) was saved but did not protect.
+- **"Skip this one" pressed while a promotion or demotion waited for the roster offered the same person again**, so a
+  second press changed the rank twice. Skip now does nothing until the roster has answered (8 seconds at most).
+- **Saving an edited rule switched it back on** when it had been unticked while its form was open.
+- **A Lua error on the exceptions Rules tab** when a new rule ended in `off`; the rule could not be saved.
+- **A window dragged or resized as a fight began stayed attached to the cursor**: the recruiting bar, the recruiting
+  queue and the Roster bar.
+- **The Remove Members page returned to Members after every fight.** It returns to the sub-tab that was open.
+
 ## [0.15.30]
 
 ### Fixed

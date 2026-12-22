@@ -196,7 +196,11 @@ local function AttachMover(mello, frame, opts)
 		if not GK.API.InCombatLockdown() then melloStart(self, ...) end
 	end)
 	frame:SetScript("OnDragStop", function(self, ...)
-		if melloStop and not GK.API.InCombatLockdown() then melloStop(self, ...) end
+		if not GK.API.InCombatLockdown() then
+			if melloStop then melloStop(self, ...) end
+		elseif not self:IsProtected() then
+			self:StopMovingOrSizing() -- unstopped it would follow the cursor; a protected frame was stopped as combat began
+		end
 	end)
 end
 
