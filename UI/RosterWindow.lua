@@ -61,7 +61,7 @@ local combatHidden = false
 local escapeRegistered = false
 local driverRegistered = false
 local enabled = false
-local busHandler, rosterHandler, regenHandler
+local busHandler, rosterHandler, regenHandler, combatStartHandler
 
 -- ---------------------------------------------------------------------------
 -- Position persistence (shared with UI/RosterBar.lua)
@@ -259,6 +259,9 @@ function RosterWindow.RefreshTabs()
 	end
 end
 
+-- The window counts as protected only while it holds a secure button (the Promote, Demote and Remove pages). In combat
+-- the client refuses every handle method but IsProtected on a frame that is not protected ("Invalid frame handle"), so
+-- the snippet asks first; OnCombatStart hides the window in both cases, just before the lockdown.
 local function SetupCombatDriver(targetFrame)
 	if not driver then
 		driver = GK.CreateFrame("Frame", "GuildKeeperRosterCombatDriver", UIParent, "SecureHandlerStateTemplate")
@@ -269,7 +272,7 @@ local function SetupCombatDriver(targetFrame)
 			driver:SetAttribute("_onstate-combat", [[
 				if newstate == "hide" then
 					local f = self:GetFrameRef("roster")
-					if f and f:IsShown() then f:Hide() end
+					if f and f:IsProtected() and f:IsShown() then f:Hide() end
 				end
 			]])
 		end
@@ -540,6 +543,15 @@ local function OnChanged()
 	end
 end
 
+-- PLAYER_REGEN_DISABLED comes just before the lockdown, while any window may still be hidden. OnHide takes a hide
+-- outside the lockdown for the player's own close, so the window is marked for reopening after it.
+local function OnCombatStart()
+	if not (frame and frame:IsShown()) or GK.API.InCombatLockdown() then return end
+	frame:Hide()
+	wasOpen = true
+	combatHidden = true
+end
+
 local function OnCombatEnd()
 	if enabled and frame and driver and not driverRegistered then
 		driverRegistered = GK.RegisterStateDriver(driver, "combat", "[combat] hide; show")
@@ -566,9 +578,11 @@ function RosterWindow:OnEnable()
 	busHandler = OnChanged
 	rosterHandler = OnChanged
 	regenHandler = OnCombatEnd
+	combatStartHandler = OnCombatStart
 	GK.Bus.Subscribe("changed", busHandler)
 	GK.On("GUILD_ROSTER_UPDATE", rosterHandler)
 	GK.On("PLAYER_REGEN_ENABLED", regenHandler)
+	GK.On("PLAYER_REGEN_DISABLED", combatStartHandler)
 	if frame and driver and not driverRegistered and not GK.API.InCombatLockdown() then
 		driverRegistered = GK.RegisterStateDriver(driver, "combat", "[combat] hide; show")
 	end
@@ -587,6 +601,10 @@ function RosterWindow:OnDisable()
 	if regenHandler then
 		GK.Off("PLAYER_REGEN_ENABLED", regenHandler)
 		regenHandler = nil
+	end
+	if combatStartHandler then
+		GK.Off("PLAYER_REGEN_DISABLED", combatStartHandler)
+		combatStartHandler = nil
 	end
 	if driver and not GK.API.InCombatLockdown() then
 		GK.UnregisterStateDriver(driver, "combat")

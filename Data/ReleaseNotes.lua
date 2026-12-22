@@ -167,14 +167,17 @@ function RN.History()
 			{ heading = L["WN_GK_H_KICKQUEUE"], items = { L["WN_GK_KICKQUEUE"], L["WN_GK_KICKQUEUE_ADD"], L["WN_GK_KICKQUEUE_NEXT"] } },
 			{ heading = L["WN_GK_H_SEEDLOAD"], items = { L["WN_GK_SEEDLOAD"] } },
 		} },
+		{ version = "0.15.29", sections = {
+			{ heading = L["WN_GK_H_WHOFLAG"], items = { L["WN_GK_WHOFLAG"], L["WN_GK_WHOFLAG_ADDONS"] } },
+		} },
 	}
 end
 
 --- Each addon's notes, in the order the window shows them.
 function RN.Entries()
 	return {
-		{ key = "GuildKeeper", name = "GuildKeeper", version = "0.15.29", history = RN.History(), sections = {
-			{ heading = L["WN_GK_H_WHOFLAG"], items = { L["WN_GK_WHOFLAG"], L["WN_GK_WHOFLAG_ADDONS"] } },
+		{ key = "GuildKeeper", name = "GuildKeeper", version = "0.15.30", history = RN.History(), sections = {
+			{ heading = L["WN_GK_H_ROSTERCOMBAT"], items = { L["WN_GK_ROSTERCOMBAT"], L["WN_GK_ROSTERCOMBAT_NOW"] } },
 		} },
 		{ key = "recruiting", name = "GuildKeeper Recruiter", version = "0.2.0",
 			shown = RN.On("recruiting"), sections = {

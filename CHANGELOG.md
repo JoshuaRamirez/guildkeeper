@@ -9,6 +9,21 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
 
 ## [Unreleased]
 
+### Changed
+
+- **The AddOns list says which entries are not needed.** Two reports from the guild lead's own list (2026-12-20): Kicker was unticked while the Remove Members button still worked, and a retired entry looked like a live addon.
+  - GuildKeeper Kicker, Promoter, Recruiter and Welcomer: the tooltip (`## Notes`) now says that GuildKeeper GM switches the feature on itself, so the entry can stay unticked with GuildKeeper GM loaded. Nothing about which features are on has changed.
+  - The GuildKeeper Chat stub is titled "GuildKeeper Chat (moved into GuildKeeper)", as the other retired entries are.
+
+## [0.15.30]
+
+### Fixed
+
+- **A Lua error at the start of combat with the Roster window open** ("Invalid frame handle", the guild lead's report of 2026-12-22). The window hides itself in combat through the client's secure code, which refuses a window that is not protected, and the Roster window is protected only while it holds a Promote, Demote or Remove button. Without one, the error came up and the window stayed open.
+  - `UI/RosterWindow.lua`: the window is hidden on `PLAYER_REGEN_DISABLED`, just before the lockdown, on every page, and reopens after combat as before; the secure snippet acts only on a protected window.
+  - `Tests/run.lua` (5 checks; 2 failed before the fix).
+  - What's new in five languages (`WN_GK_H_ROSTERCOMBAT`, `WN_GK_ROSTERCOMBAT`, `WN_GK_ROSTERCOMBAT_NOW`). Nothing else changes for a member.
+
 ## [0.15.29]
 
 ### Fixed
