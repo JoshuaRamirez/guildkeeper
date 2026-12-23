@@ -1,11 +1,9 @@
-## 0.16.2: how long recruits stay
+## 0.16.3: a saved file the game can always load
 
 ### Bug fixes
 
-- **The statistics counted almost nobody who stayed longer than a few days before leaving,** so most departures seemed to happen on the first day. Every recruit who leaves is now counted. At your first login, earlier departures are added from your member list. The figures for each recruiting message and each source cannot be restored; they are right from now on.
-- **The number of contacts who joined was too low** for the same reason.
-- **A recruit who left while you were offline still counted as a member.** Their whisper asking to come back could be ignored just after login.
-- **A recruit who came back while you were offline stayed marked as having left.**
+- **The saved file could have grown until the game could no longer load it,** which would have lost your contacts, members and history. The game cannot load a file with more than about 262,000 different values, and in a guild that recruits heavily it had reached 209,000. The copies of your guild's shared records now take far less of that room.
+- **At most 80,000 contacts are kept, even when your setting is higher,** so the file stays below that size. When the limit is reached, the oldest people who may be whispered again anyway are forgotten first.
 
 ### Known issues
 

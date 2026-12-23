@@ -629,11 +629,14 @@ end
 --- all. Deletion has a margin for the same reason, a small one: at the cap, every new contact sorted the whole
 --- history and wrote its warning in chat.
 local MARGIN = 0.9
+-- The most contacts kept, whatever `ledger.maxEntries` says: each is about 2.6 different values in the saved file, and
+-- the game cannot load a file of more than 262,143 (Core/SyncCatalog.lua, PackSaved). The rest of it needs about 30,000.
+Ledger.SAFE_MAX = 80000
 local DELETE_MARGIN = 0.99
 
 function Ledger.EnforceCap(bucket)
 	local detailLimit = GK.Config.Get("ledger.detailEntries")
-	local hardLimit = GK.Config.Get("ledger.maxEntries")
+	local hardLimit = math.min(GK.Config.Get("ledger.maxEntries"), Ledger.SAFE_MAX)
 
 	bucket.fullCount = bucket.fullCount or CountFull(bucket)
 

@@ -9,6 +9,15 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
 
 ## [Unreleased]
 
+## [0.16.3]
+
+### Fixed
+
+- **The saved file could have grown until the game could no longer load it,** which would have lost every record in it.
+  WoW cannot load a file with more than 262,143 different values, and a guild lead's had reached 209,000. The copies of
+  the guild's shared records are now saved packed (about 75,000 values fewer), and at most 80,000 contacts are kept,
+  even when the setting is higher. As before, the oldest people who may be asked again are forgotten first.
+
 ## [0.16.2]
 
 ### Fixed

@@ -283,9 +283,11 @@ local function BuildLedger(category)
 		-- and the first drag would have quietly cut the ledger by more than
 		-- half -- silently making people re-contactable who are not.
 		-- And it starts at the number kept in full (ledger.detailEntries): below that the store refuses every value.
+		-- It ends at the most the game can load again, which holds whatever is set (Data/Ledger.lua, SAFE_MAX).
+		local most = GK.Ledger.SAFE_MAX
 		local low = math.max(1000, math.ceil((GK.Config.Get("ledger.detailEntries") or 0) / 1000) * 1000)
 		Settings.CreateSlider(category, cap,
-			WithReadout(Settings.CreateSliderOptions(math.min(low, 99000), 100000, 1000),
+			WithReadout(Settings.CreateSliderOptions(math.min(low, most - 1000), most, 1000),
 				function(value) return format(L["OPT_PEOPLE"], value) end),
 			L["OPT_LEDGER_CAP_TIP"])
 	end

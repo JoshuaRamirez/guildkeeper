@@ -662,6 +662,70 @@ function Sync.Saved()
 	return db.courier
 end
 
+-- The saved file is one Lua chunk, and a chunk holds at most 262,143 different values ("constant table overflow"):
+-- a file past that is written and never loads again, and every record in it is lost. The replicas alone were 75,000
+-- of a guild lead's 209,000 (22 Dec 2026), so a large topic is saved as strings of Sync.PACK_SIZE records each.
+Sync.PACK_FROM = 500   -- a topic with fewer records is saved as it is
+Sync.PACK_SIZE = 50
+
+local function PackTopic(st)
+	if type(st) ~= "table" or type(st.rep) ~= "table" then return st end
+	local keys = {}
+	for key in pairs(st.rep) do keys[#keys + 1] = key end
+	if #keys < Sync.PACK_FROM then return st end
+	table.sort(keys)
+	local packed = {}
+	for from = 1, #keys, Sync.PACK_SIZE do
+		local part = {}
+		for i = from, math.min(from + Sync.PACK_SIZE - 1, #keys) do part[keys[i]] = st.rep[keys[i]] end
+		local text = GK.Share.Encode(part)
+		if not text then return st end
+		packed[#packed + 1] = text
+	end
+	local copy = {}
+	for k, v in pairs(st) do copy[k] = v end
+	copy.rep, copy.packed = {}, packed   -- an older GuildKeeper finds an empty replica and asks the guild for it
+	return copy
+end
+
+--- The courier's table as it is saved: a copy with the large topics packed. The running courier keeps its own.
+function Sync.PackSaved(saved)
+	if type(saved) ~= "table" or type(saved.guilds) ~= "table" then return saved end
+	local copy = {}
+	for k, v in pairs(saved) do copy[k] = v end
+	copy.guilds = {}
+	for guild, state in pairs(saved.guilds) do
+		local g = state
+		if type(state) == "table" and type(state.topics) == "table" then
+			g = {}
+			for k, v in pairs(state) do g[k] = v end
+			g.topics = {}
+			for id, st in pairs(state.topics) do g.topics[id] = PackTopic(st) end
+		end
+		copy.guilds[guild] = g
+	end
+	return copy
+end
+
+--- Unpacks a saved courier table where it stands. A string that cannot be read is left out: guildmates send its
+--- records again. A record that is there already is kept.
+function Sync.UnpackSaved(saved)
+	for _, state in pairs(type(saved) == "table" and type(saved.guilds) == "table" and saved.guilds or {}) do
+		for _, st in pairs(type(state) == "table" and type(state.topics) == "table" and state.topics or {}) do
+			if type(st) == "table" and type(st.packed) == "table" then
+				st.rep = type(st.rep) == "table" and st.rep or {}
+				for _, text in ipairs(st.packed) do
+					for key, rec in pairs(GK.Share.Decode(text) or {}) do
+						if st.rep[key] == nil then st.rep[key] = rec end
+					end
+				end
+				st.packed = nil
+			end
+		end
+	end
+	return saved
+end
+
 --- The Sync screen's boxes, kept whether or not the courier runs.
 function Sync.Prefs()
 	local saved = Sync.Saved()
@@ -829,7 +893,11 @@ local function Wake()
 	if runner then runner.Wake() end
 end
 
-function Live:OnInit()
+function Live:OnInit(saved)
+	Sync.UnpackSaved((saved or GK.db or {}).courier)
+	GK.On("PLAYER_LOGOUT", function()
+		if GK.db then GK.db.courier = Sync.PackSaved(GK.db.courier) end
+	end)
 	GK.Net.Hold = Sync.Busy
 	GK.On("PLAYER_REGEN_ENABLED", Wake)
 	GK.OnIfPresent("ZONE_CHANGED_NEW_AREA", Wake)
