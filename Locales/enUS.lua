@@ -1637,6 +1637,8 @@ GK.RegisterLocale("enUS", false, {
 	["DEPART_CLEAR"] = "Unblock",
 	["DEPART_EMPTY"] = "Nobody is kept out: nobody was removed from the guild or left it lately, as far as the event log and your presses show.",
 	["DEPART_COUNT"] = "%d removed, %d cooling down",
+	["DEPART_FOUND"] = "%d of %d match",
+	["DEPART_NO_MATCH"] = "Nobody on this list matches the search.",
 	["DEPART_HINT"] = "Keep out adds a name by hand. Unblock lets recruiting approach that character again, here and on every officer's GuildKeeper.",
 
 	-- The "what's new" window (2026-12-08, Core/WhatsNew.lua, UI/WhatsNewFrame.lua, Data/ReleaseNotes.lua) ---
@@ -1741,6 +1743,9 @@ GK.RegisterLocale("enUS", false, {
 	["WN_GK_H_SAFE"] = "Your records are safer",
 	["WN_GK_SAFE_FILE"] = "The game cannot load a **saved file that has grown too large**, and in a busy guild it could have come to that. GuildKeeper now saves its shared records in **much less space**.",
 	["WN_GK_SAFE_CAP"] = "At most **80,000 contacts** are kept, even when your setting is higher.",
+	["WN_GK_H_FIND"] = "Find who left, by name",
+	["WN_GK_FIND_BOX"] = "**Removed & Left has a search box.** Type part of a name, or of the officer who removed them.",
+	["WN_GK_FIND_QUEUE"] = "An applicant you answer with **/gkeeper accept** or **/gkeeper decline** now leaves the queue, so nobody whispers them again by mistake.",
 	["WN_GK_BANDBTN"] ="After you switch a level band on or off, the **search button changes at once** with the Searching page.",
 	["WN_GK_H_BANDS"] = "Level bands ready, and yours to keep",
 	["WN_GK_BANDS"] = "A new install searches **one band per level** with nothing to set up. Your **level bands are your own**: a push no longer changes them.",

@@ -169,7 +169,10 @@ function Finder.Respond(candidate, accept)
 	-- Consumed from the queue either way. Whether the server honoured the call
 	-- is not observable here (G-10), and leaving the applicant queued would
 	-- block every later press if it did not.
-	if candidate.key then GK.Queue.Remove(candidate.key) end
+	-- The key is looked up when the record has none: the typed commands read the list again, and that new record of
+	-- a queued applicant never went through the queue, so a declined person used to stay in it.
+	local key = candidate.key or GK.Ledger.ResolveKey(candidate.guid, candidate.name, candidate.realm)
+	if key then GK.Queue.Remove(key) end
 
 	local id = candidate.playerGUID or candidate.fullName
 	if id then seen[id] = true end

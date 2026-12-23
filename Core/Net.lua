@@ -569,7 +569,8 @@ end
 --- GuildKeeper whispered in the last WHISPER_ECHO seconds. Every other system line passes untouched.
 function Net.HideEcho(_, _, message)
 	local pattern = Net.echoPattern
-	if not pattern or type(message) ~= "string" then return false end
+	-- a line the game keeps secret (in a fight) cannot be read, and trying to raises an error in the chat window
+	if not pattern or type(message) ~= "string" or (GK.API.IsSecret and GK.API.IsSecret(message)) then return false end
 	local name = message:match(pattern)
 	local key = name and Net.NameKey(name)
 	local at = key and echoes[key]
@@ -626,7 +627,10 @@ function Net.Subscribe(kind, fn)
 		GK.On("GUILD_ROSTER_UPDATE", onRoster)
 		-- a guildmate logging off: the roster index is stale until the next roster update, so mark it now
 		GK.OnIfPresent("CHAT_MSG_SYSTEM", onRoster)
-		local addFilter = rawget(_G, "ChatFrame_AddMessageEventFilter")
+		-- ChatFrameUtil's on newer clients, which may no longer have the old global (2026-12-22)
+		local util = rawget(_G, "ChatFrameUtil")
+		local addFilter = type(util) == "table" and util.AddMessageEventFilter
+			or rawget(_G, "ChatFrame_AddMessageEventFilter")
 		Net.echoPattern = Net.echoPattern or Net.EchoPattern(rawget(_G, "ERR_CHAT_PLAYER_NOT_FOUND_S"))
 		if type(addFilter) == "function" and Net.echoPattern and not Net.filtering then
 			Net.filtering = true

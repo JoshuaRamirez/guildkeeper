@@ -4,7 +4,8 @@ select(2, ...).Loaded[#select(2, ...).Loaded + 1] = "UI/DeparturesFrame.lua" -- 
 --
 -- Everyone recruiting quietly leaves alone (Data/Departures.lua): the people removed from the guild and the people who
 -- left it lately, with when, and one press to let a wrongly blocked character be recruited again (Unblock) or to keep
--- one out by hand (Keep out). His rule that a mode gets a visible control on the page it affects: the switch and the
+-- one out by hand (Keep out). A guild that trims its ranks has hundreds here (736 on the guild lead's, 2026-12-22), so
+-- the search box narrows the list; it is not the name box, where Enter keeps the typed name out. His rule that a mode gets a visible control on the page it affects: the switch and the
 -- two lengths are on the History settings (UI/Settings.lua); this page is the list. "/gkeeper kicked" is the same
 -- from chat, and its word is registered here, so the core's slash file keeps its count of top-level registrations.
 
@@ -19,6 +20,8 @@ local FALLBACK_ROWS = 8
 
 local frame, widgets
 local rows, offset = {}, 0
+local entries, search = {}, ""   -- what the list shows, made at a refresh; a scroll only paints it again
+local WHEEL_ROWS = 3
 local Refresh
 local onChanged
 
@@ -61,6 +64,16 @@ function UI.Entries(now)
 		local left = math.max(1, math.ceil((rec.at + days * GK.Departures.DAY - now) / GK.Departures.DAY))
 		out[#out + 1] = { kind = "quit", rec = rec,
 			text = format(L["DEPART_LINE_QUIT"], L["DEPART_MARK_LEFT"] .. " " .. rec.name, Day(rec.at), left) }
+	end
+	return out
+end
+
+--- Those of `list` whose name, or the name of who removed them, holds every word of `words` (case ignored).
+function UI.Matching(list, words)
+	if (words or ""):find("%S") == nil then return list end
+	local out = {}
+	for _, entry in ipairs(list) do
+		if GK.Records.Matches(entry.rec.name .. " " .. (entry.rec.by or ""), words) then out[#out + 1] = entry end
 	end
 	return out
 end
@@ -132,14 +145,9 @@ local function Row(i)
 	return row
 end
 
-local function RefreshList()
-	local entries = UI.Entries()
+local function PaintRows()
 	local fit = Fit()
-	local overflow = math.max(0, #entries - fit)
-	if offset > overflow then offset = overflow end
-	widgets.slider:SetMinMaxValues(0, overflow)
-	widgets.slider:SetShown(overflow > 0)
-	widgets.empty:SetShown(#entries == 0)
+	offset = math.max(0, math.min(offset, #entries - fit))
 	for i = 1, math.max(fit, #rows) do
 		local entry = entries[offset + i]
 		if i <= fit and entry then
@@ -152,6 +160,29 @@ local function RefreshList()
 			rows[i]:Hide()
 		end
 	end
+end
+
+local function RefreshList()
+	local all = UI.Entries()
+	entries = UI.Matching(all, search)
+	local searching = entries ~= all
+	local fit = Fit()
+	local overflow = math.max(0, #entries - fit)
+	widgets.slider:SetMinMaxValues(0, overflow)
+	widgets.slider:SetShown(overflow > 0)
+	widgets.empty:SetText(searching and L["DEPART_NO_MATCH"] or L["DEPART_EMPTY"])
+	widgets.empty:SetShown(#entries == 0)
+	widgets.found:SetText(searching and format(L["DEPART_FOUND"], #entries, #all) or "")
+	PaintRows()
+end
+
+--- Narrows the list to the words typed in the search box, from its top.
+function UI.SetSearch(words)
+	words = words or ""
+	if words == search then return end
+	search, offset = words, 0
+	if widgets then widgets.slider:SetValue(0) end
+	Refresh()
 end
 
 Refresh = function()
@@ -207,12 +238,28 @@ local function Build()
 
 	local hint = Text(frame, "HINT", "tip")
 	hint:SetPoint("TOPLEFT", label, "BOTTOMLEFT", 0, -10)
-	hint:SetPoint("RIGHT", frame, "RIGHT", -14, 0)
+	GK.Style.FillWidth(hint, frame, 14)
 	hint:SetText(L["DEPART_HINT"])
 	widgets.hint = hint
 
+	local searchBox = GK.CreateFrame("EditBox", nil, frame, "SearchBoxTemplate")
+	searchBox:SetSize(220, GK.Style.LinesHeight(1, "INPUT", 20))
+	searchBox:SetPoint("TOPLEFT", hint, "BOTTOMLEFT", 6, -10)
+	searchBox:SetAutoFocus(false)
+	searchBox:HookScript("OnEscapePressed", searchBox.ClearFocus)
+	searchBox:HookScript("OnEnterPressed", searchBox.ClearFocus)
+	searchBox:HookScript("OnTextChanged", function(self) UI.SetSearch(self:GetText()) end)
+	widgets.search = searchBox
+
+	local found = GK.Style.Text(frame, "HINT")
+	found:SetPoint("LEFT", searchBox, "RIGHT", 12, 0)
+	found:SetPoint("RIGHT", frame, "RIGHT", -14, 0)
+	found:SetJustifyH("LEFT")
+	found:SetWordWrap(false)
+	widgets.found = found
+
 	local listArea = CreateFrame("Frame", nil, frame)
-	listArea:SetPoint("TOPLEFT", hint, "BOTTOMLEFT", 0, -10)
+	listArea:SetPoint("TOPLEFT", searchBox, "BOTTOMLEFT", -6, -8)
 	listArea:SetPoint("RIGHT", frame, "RIGHT", -12, 0)
 	listArea:SetPoint("BOTTOM", frame, "BOTTOM", 0, 12)
 	widgets.listArea = listArea
@@ -233,11 +280,11 @@ local function Build()
 	slider:SetValue(0)
 	slider:SetScript("OnValueChanged", function(_, value)
 		offset = math.floor(value + 0.5)
-		Refresh()
+		PaintRows()
 	end)
 	listArea:EnableMouseWheel(true)
 	listArea:SetScript("OnMouseWheel", function(_, delta)
-		slider:SetValue(slider:GetValue() - delta)
+		slider:SetValue(slider:GetValue() - delta * WHEEL_ROWS)
 	end)
 	listArea:SetScript("OnSizeChanged", function() Refresh() end)
 	widgets.slider = slider

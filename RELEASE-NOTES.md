@@ -1,9 +1,15 @@
-## 0.16.3: a saved file the game can always load
+## 0.16.4: search the list of people who left
+
+### New features
+
+- **The Removed & Left page has a search box.** Type part of a name, or of the officer who removed them, to narrow the list. The mouse wheel moves three rows at a time, and a long list scrolls more smoothly.
 
 ### Bug fixes
 
-- **The saved file could have grown until the game could no longer load it,** which would have lost your contacts, members and history. The game cannot load a file with more than about 262,000 different values, and in a guild that recruits heavily it had reached 209,000. The copies of your guild's shared records now take far less of that room.
-- **At most 80,000 contacts are kept, even when your setting is higher,** so the file stays below that size. When the limit is reached, the oldest people who may be whispered again anyway are forgotten first.
+- **An applicant answered with /gkeeper accept or /gkeeper decline stayed in the queue,** so the next press could whisper someone who had just been declined. They leave the queue now.
+- **Level ranges that had never been searched could be left for last,** because joining two of them recorded the result as searched and empty.
+- **Text was cut off** on the Rules page with the game's text size enlarged, and at the right edge of the Removed & Left and Watch List pages in German.
+- **"No player named ..." lines** that GuildKeeper's own hidden messages can cause are hidden on newer game clients too.
 
 ### Known issues
 

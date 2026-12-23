@@ -1619,6 +1619,8 @@ GK.RegisterLocale("esES", true, {
 	["DEPART_CLEAR"] = "Liberar",
 	["DEPART_EMPTY"] = "Nadie está fuera: según el registro y tus expulsiones, nadie fue expulsado ni se fue hace poco.",
 	["DEPART_COUNT"] = "%d expulsados, %d en espera",
+	["DEPART_FOUND"] = "%d de %d coinciden",
+	["DEPART_NO_MATCH"] = "Nadie de esta lista coincide con la búsqueda.",
 	["DEPART_HINT"] = "Dejar fuera añade un nombre a mano. Liberar deja que el reclutamiento vuelva a contactar a ese personaje, aquí y en el GuildKeeper de cada oficial.",
 
 	-- The "what's new" window (2026-12-08, Core/WhatsNew.lua, UI/WhatsNewFrame.lua, Data/ReleaseNotes.lua) ---
@@ -1723,6 +1725,9 @@ GK.RegisterLocale("esES", true, {
 	["WN_GK_H_SAFE"] = "Tus registros están más seguros",
 	["WN_GK_SAFE_FILE"] = "El juego no puede cargar un **archivo guardado demasiado grande**, y en una hermandad activa podía llegar a ocurrir. GuildKeeper guarda ahora los registros compartidos en **mucho menos espacio**.",
 	["WN_GK_SAFE_CAP"] = "Se conservan como máximo **80.000 contactos**, aunque tu ajuste sea mayor.",
+	["WN_GK_H_FIND"] = "Busca por nombre a quien se fue",
+	["WN_GK_FIND_BOX"] = "**La página «Expulsados y Idos» tiene un cuadro de búsqueda.** Escribe parte de un nombre, o del oficial que los expulsó.",
+	["WN_GK_FIND_QUEUE"] = "Quien recibe respuesta con **/gkeeper accept** o **/gkeeper decline** sale ahora de la cola, y nadie le susurra otra vez por error.",
 	["WN_GK_BANDBTN"] ="Al activar o desactivar una franja de nivel, el **botón de búsqueda cambia al instante** con la página de búsqueda.",
 	["WN_GK_H_BANDS"] = "Franjas de nivel listas, y tuyas",
 	["WN_GK_BANDS"] = "Una instalación nueva busca **una franja por nivel** sin configurar nada. Tus **franjas de nivel son tuyas**: un envío ya no las cambia.",

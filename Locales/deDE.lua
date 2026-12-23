@@ -1619,6 +1619,8 @@ GK.RegisterLocale("deDE", true, {
 	["DEPART_CLEAR"] = "Freigeben",
 	["DEPART_EMPTY"] = "Niemand ist ausgeschlossen: Laut Ereignisprotokoll und deinem Entfernen wurde niemand entfernt oder ist kürzlich ausgetreten.",
 	["DEPART_COUNT"] = "%d entfernt, %d in Wartezeit",
+	["DEPART_FOUND"] = "%d von %d gefunden",
+	["DEPART_NO_MATCH"] = "Niemand auf dieser Liste passt zur Suche.",
 	["DEPART_HINT"] = "Ausschließen fügt einen Namen von Hand hinzu. Freigeben lässt die Anwerbung diesen Charakter wieder ansprechen, hier und auf dem GuildKeeper jedes Offiziers.",
 
 	-- The "what's new" window (2026-12-08, Core/WhatsNew.lua, UI/WhatsNewFrame.lua, Data/ReleaseNotes.lua) ---
@@ -1723,6 +1725,9 @@ GK.RegisterLocale("deDE", true, {
 	["WN_GK_H_SAFE"] = "Deine Daten sind sicherer",
 	["WN_GK_SAFE_FILE"] = "Das Spiel kann eine **zu groß gewordene Speicherdatei** nicht laden, und in einer aktiven Gilde hätte es dazu kommen können. GuildKeeper speichert die geteilten Einträge jetzt auf **viel weniger Platz**.",
 	["WN_GK_SAFE_CAP"] = "Es werden höchstens **80.000 Kontakte** behalten, auch wenn deine Einstellung höher ist.",
+	["WN_GK_H_FIND"] = "Ehemalige nach Namen finden",
+	["WN_GK_FIND_BOX"] = "**Die Seite „Entfernt & Gegangen“ hat ein Suchfeld.** Gib einen Teil des Namens ein, oder des Offiziers, der sie entfernt hat.",
+	["WN_GK_FIND_QUEUE"] = "Wer per **/gkeeper accept** oder **/gkeeper decline** eine Antwort erhält, verlässt jetzt die Warteschlange und wird nicht versehentlich erneut angeflüstert.",
 	["WN_GK_BANDBTN"] ="Nachdem du ein Stufenband ein- oder ausschaltest, **ändert sich der Suchknopf sofort** mit der Suchseite.",
 	["WN_GK_H_BANDS"] = "Stufenbereiche sofort bereit, und Ihre eigenen",
 	["WN_GK_BANDS"] = "Eine neue Installation sucht **einen Bereich pro Stufe**, ohne Einrichtung. Ihre **Stufenbereiche gehören Ihnen**: ein Push ändert sie nicht mehr.",

@@ -151,12 +151,12 @@ local function Build()
 
 	local mode = Text(frame, "LABEL")
 	mode:SetPoint("TOPLEFT", intro, "BOTTOMLEFT", 0, -10)
-	mode:SetPoint("RIGHT", frame, "RIGHT", -14, 0)
+	GK.Style.FillWidth(mode, frame, 14)
 	widgets.mode = mode
 
 	local rights = Text(frame, "HINT")
 	rights:SetPoint("TOPLEFT", mode, "BOTTOMLEFT", 0, -6)
-	rights:SetPoint("RIGHT", frame, "RIGHT", -14, 0)
+	GK.Style.FillWidth(rights, frame, 14)
 	widgets.rights = rights
 
 	-- one button per role this install has, then the helper's own results
@@ -244,12 +244,12 @@ local function Build()
 
 	local result = Text(frame)
 	result:SetPoint("TOPLEFT", import, "BOTTOMLEFT", 0, -10)
-	result:SetPoint("RIGHT", frame, "RIGHT", -14, 0)
+	GK.Style.FillWidth(result, frame, 14)
 	widgets.result = result
 
 	local helpers = Text(frame, "HINT", "tip")
 	helpers:SetPoint("TOPLEFT", result, "BOTTOMLEFT", 0, -12)
-	helpers:SetPoint("RIGHT", frame, "RIGHT", -14, 0)
+	GK.Style.FillWidth(helpers, frame, 14)
 	widgets.helpers = helpers
 
 	-- read when the page is shown, not when the panel is built at login: the rank's rights are the game's

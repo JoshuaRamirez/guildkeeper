@@ -242,11 +242,11 @@ function Records.RecordLog(store, listKey, floorKey, max, lines, now, keyOf, mak
 	return added
 end
 
---- Every word of `words` (case ignored) is somewhere in `hay`. No words: true.
+--- Every word of `words` (case ignored, accented and Cyrillic letters too) is somewhere in `hay`. No words: true.
 function Records.Matches(hay, words)
 	if not words or words == "" then return true end
-	hay = (hay or ""):lower()
-	for w in words:lower():gmatch("%S+") do
+	hay = GK.Text.Lower(hay or "")
+	for w in GK.Text.Lower(words):gmatch("%S+") do
 		if not hay:find(w, 1, true) then return false end
 	end
 	return true

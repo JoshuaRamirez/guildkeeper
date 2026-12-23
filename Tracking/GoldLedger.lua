@@ -653,16 +653,10 @@ end
 -- Letters newest first; with words, only those whose sender, subject or words
 -- hold every word (case ignored).
 function Ledger.FindLetters(words)
-	local want = {}
-	for w in (words or ""):lower():gmatch("%S+") do want[#want + 1] = w end
 	local list = {}
 	for _, l in ipairs(Ledger.db.letters) do
-		local hay = ((l.from or "") .. " " .. (l.subject or "") .. " " .. (l.body or "")):lower()
-		local all = true
-		for _, w in ipairs(want) do
-			if not hay:find(w, 1, true) then all = false break end
-		end
-		if all then list[#list + 1] = l end
+		local hay = (l.from or "") .. " " .. (l.subject or "") .. " " .. (l.body or "")
+		if GK.Records.Matches(hay, words) then list[#list + 1] = l end
 	end
 	return GK.Records.NewestFirst(list, "seen")
 end
@@ -904,16 +898,9 @@ end
 -- Deposits newest first; with words, only those whose who or item name holds
 -- every word (case ignored).
 function Ledger.FindDeposits(words)
-	local want = {}
-	for w in (words or ""):lower():gmatch("%S+") do want[#want + 1] = w end
 	local list = {}
 	for _, d in ipairs(Ledger.db.bankDeposits) do
-		local hay = ((d.who or "") .. " " .. itemName(d.item)):lower()
-		local all = true
-		for _, w in ipairs(want) do
-			if not hay:find(w, 1, true) then all = false break end
-		end
-		if all then list[#list + 1] = d end
+		if GK.Records.Matches((d.who or "") .. " " .. itemName(d.item), words) then list[#list + 1] = d end
 	end
 	return GK.Records.NewestFirst(list)
 end

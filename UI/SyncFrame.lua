@@ -328,7 +328,7 @@ local function Build()
 
 	local status = Text(frame, "HINT")
 	status:SetPoint("TOPLEFT", intro, "BOTTOMLEFT", 0, -8)
-	status:SetPoint("RIGHT", frame, "RIGHT", -14, 0)
+	GK.Style.FillWidth(status, frame, 14)
 	widgets.status = status
 
 	-- the list fills what is left between the status lines and the foot

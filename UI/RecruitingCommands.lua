@@ -255,10 +255,10 @@ function Contribution:OnInit()
 	local function Respond(rest, accept, announce)
 		GK.GuildFinder.Refresh()
 		local list = GK.GuildFinder.Applicants()
-		local target = ((rest or ""):gsub("^%s+", ""):gsub("%s+$", ""):gsub("%s+", " ")):lower()
+		local target = GK.Text.Lower((GK.Text.Trim(rest or ""):gsub("%s+", " ")))
 
 		for i = 1, #list do
-			if list[i].name:lower() == target then
+			if GK.Text.Lower(list[i].name) == target then
 				-- A PLAIN BRANCH, not `accept and Accept(...) or Decline(...)`.
 				--
 				-- That idiom is wrong twice over here, and the second way is

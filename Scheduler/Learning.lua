@@ -310,6 +310,7 @@ function Learning.InheritSplit(parentKey, leftKey, rightKey)
 	-- The parent is gone from the partition; drop its state so it does not sit
 	-- in saved variables forever.
 	state.groups[parentKey] = nil
+	typicalDirty = true
 end
 
 --- Moves a group's learning to a new key: the class's one range rebuilt to a
@@ -388,9 +389,11 @@ function Learning.MergeSplit(leftKey, rightKey, mergedKey)
 
 	-- Yield is per query, so the merged range expects roughly what its parts
 	-- returned between them.
-	local ly = left and left.yield or 0
-	local ry = right and right.yield or 0
-	merged.yield = ly + ry
+	-- Two parts that were never asked stay "never asked" (nil): a zero says "asked, and nobody was there", and the
+	-- scheduler would leave the range for last.
+	local ly = left and left.yield
+	local ry = right and right.yield
+	merged.yield = (ly or ry) and (ly or 0) + (ry or 0) or nil
 
 	merged.lastVisitAt = math.max(
 		(left and left.lastVisitAt) or 0, (right and right.lastVisitAt) or 0)
@@ -428,6 +431,7 @@ function Learning.MergeSplit(leftKey, rightKey, mergedKey)
 	-- 1-50 and 51-90, say -- is untouched by either.
 	state.groups[leftKey] = nil
 	state.groups[rightKey] = nil
+	typicalDirty = true
 end
 
 -- ---------------------------------------------------------------------------
@@ -477,7 +481,7 @@ Learning.Shrink = Shrink
 --- Callers pass the bucket they intend to act in, which is normally now. With
 --- time buckets disabled the group-level estimate is returned unchanged.
 function Learning.ConversionRate(key, weekday, hour)
-	local g = GroupState(key)
+	local g = Learning.PeekGroup(key)   -- a read: it must not make a record for a range nobody asked about
 	if not g then return GlobalRate() end
 
 	local strength = GK.Config.Get("scheduler.shrinkageStrength")
@@ -489,7 +493,7 @@ function Learning.ConversionRate(key, weekday, hour)
 		return groupRate
 	end
 
-	local bucket = g.buckets[BucketKey(weekday, hour)]
+	local bucket = g.buckets and g.buckets[BucketKey(weekday, hour)]
 	if not bucket then return groupRate end
 
 	return Shrink(bucket.joins, bucket.contacts, groupRate, strength)
@@ -577,7 +581,7 @@ end
 function Learning.EstimateYield(key, groupCount)
 	local cap = GK.Config.Get("scan.resultCap")
 
-	local g = GroupState(key)
+	local g = Learning.PeekGroup(key)
 	if not g then return cap end
 
 	local observed = g.yield

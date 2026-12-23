@@ -1619,6 +1619,8 @@ GK.RegisterLocale("frFR", true, {
 	["DEPART_CLEAR"] = "Libérer",
 	["DEPART_EMPTY"] = "Personne n'est exclu : d'après le journal et vos renvois, personne n'a été renvoyé ni n'est parti récemment.",
 	["DEPART_COUNT"] = "%d renvoyés, %d en attente",
+	["DEPART_FOUND"] = "%d sur %d trouvés",
+	["DEPART_NO_MATCH"] = "Personne dans cette liste ne correspond à la recherche.",
 	["DEPART_HINT"] = "Exclure ajoute un nom à la main. Libérer laisse le recrutement recontacter ce personnage, ici et sur le GuildKeeper de chaque officier.",
 
 	-- The "what's new" window (2026-12-08, Core/WhatsNew.lua, UI/WhatsNewFrame.lua, Data/ReleaseNotes.lua) ---
@@ -1723,6 +1725,9 @@ GK.RegisterLocale("frFR", true, {
 	["WN_GK_H_SAFE"] = "Vos données sont mieux protégées",
 	["WN_GK_SAFE_FILE"] = "Le jeu ne peut pas charger un **fichier de sauvegarde devenu trop volumineux**, et cela aurait pu arriver dans une guilde active. GuildKeeper enregistre désormais les données partagées dans **beaucoup moins de place**.",
 	["WN_GK_SAFE_CAP"] = "Au plus **80 000 contacts** sont conservés, même si votre réglage est plus élevé.",
+	["WN_GK_H_FIND"] = "Retrouver un départ par son nom",
+	["WN_GK_FIND_BOX"] = "**La page « Renvoyés & Partis » a un champ de recherche.** Tapez une partie du nom, ou de celui de l'officier qui a exclu la personne.",
+	["WN_GK_FIND_QUEUE"] = "Un candidat qui reçoit une réponse par **/gkeeper accept** ou **/gkeeper decline** quitte maintenant la file, et personne ne lui chuchote de nouveau par erreur.",
 	["WN_GK_BANDBTN"] ="Quand tu actives ou désactives une tranche de niveaux, le **bouton de recherche change aussitôt** avec la page de recherche.",
 	["WN_GK_H_BANDS"] = "Tranches de niveaux prêtes, et à vous",
 	["WN_GK_BANDS"] = "Une nouvelle installation cherche **une tranche par niveau**, sans réglage. Vos **tranches de niveaux sont à vous** : un envoi ne les change plus.",

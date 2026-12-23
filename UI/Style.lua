@@ -182,6 +182,25 @@ function Style.Rule(parent)
 	return rule
 end
 
+--- Gives a wrapped text the width of `frame` less `margin` on each side, now and whenever the frame's size changes.
+--- For a text that hangs below another by its TOPLEFT: a RIGHT point on the frame as well ties the text's middle to the
+--- frame's, and the text was drawn as one line cut off at the edge (seen in German, 2026-12-22).
+--- The page's size is followed by one child frame of its own (`frame.sizer`), so no script of the page is hooked.
+function Style.FillWidth(fs, frame, margin)
+	local texts = frame.fillTexts
+	if not texts then
+		texts = {}
+		local sizer = CreateFrame("Frame", nil, frame)
+		sizer:SetAllPoints(frame)
+		sizer:SetScript("OnSizeChanged", function()
+			for text, less in pairs(texts) do text:SetWidth(math.max(1, (frame:GetWidth() or 0) - less)) end
+		end)
+		frame.sizer, frame.fillTexts = sizer, texts
+	end
+	texts[fs] = 2 * margin
+	fs:SetWidth(math.max(1, (frame:GetWidth() or 0) - 2 * margin))
+end
+
 --- Heads a settings canvas page as the game heads its own: `title` in PAGE_TITLE at 7, -22, the divider
 --- under it. Returns the y offset (negative) at which the page's content starts, so a page anchors its first
 --- row there. The divider moves down when a larger text size makes the title taller than the game's header

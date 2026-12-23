@@ -55,7 +55,7 @@ local QUIET_HEIGHT = 18      -- a rank nothing touches
 local LINE_PAD = 6          -- above and below a rule's wrapped condition
 local MIN_ROWS = 3           -- the list is never shorter than this many rows, editor open or not
 local VISIBLE_ROWS = 6       -- the list's height when the page has not been given one (a headless build)
-local FOOTER_HEIGHT = 60     -- the help text's three lines and the buttons beside them, with their gaps
+local STATUS_LINES = 3       -- the help text's lines at the foot, beside the buttons
 local WIDTH = 620
 local FIELD_HEIGHT = 26
 
@@ -478,6 +478,10 @@ function UI.ToggleMore()
 	UI.Layout()
 	return moreOpen
 end
+
+--- The help text's height at the text size in use now, and the foot of the page: that and its gaps.
+local function StatusHeight() return GK.Style.LinesHeight(STATUS_LINES, "WARN", 48) end
+local function FooterHeight() return StatusHeight() + 12 end
 
 SetStatus = function(result)
 	if not status then return end
@@ -1528,7 +1532,7 @@ local function Build()
 	form = BuildForm(list)
 	-- The height a page left to itself takes: the editor open under four rows. The settings canvas gives
 	-- the page its own height, and the list takes whatever of it the rest leaves (UI.Layout).
-	frame:SetHeight(listTop + (VISIBLE_ROWS - 2) * ROW_HEIGHT + 8 + form:GetHeight() + 8 + FOOTER_HEIGHT)
+	frame:SetHeight(listTop + (VISIBLE_ROWS - 2) * ROW_HEIGHT + 8 + form:GetHeight() + 8 + FooterHeight())
 
 	-- The buttons and the status share one row: the buttons at the right,
 	-- the status filling what is left. The page has to fit the settings
@@ -1558,10 +1562,10 @@ local function Build()
 	frame.buttons = { save, cancel, deleteButton, defaultsButton, ladderButton }
 
 	status = GK.Style.Text(frame, "WARN")
-	status:SetHeight(48)
+	status:SetHeight(StatusHeight())
 	status:SetJustifyH("LEFT")
 	if status.SetJustifyV then status:SetJustifyV("TOP") end
-	if status.SetMaxLines then status:SetMaxLines(3) end
+	if status.SetMaxLines then status:SetMaxLines(STATUS_LINES) end
 	status:SetTextColor(unpack(COLOUR_BAD))
 
 	UI.Clear()
@@ -1581,7 +1585,7 @@ function UI.Layout()
 		-- help text and buttons at the foot; never less than a few rows.
 		local pageHeight = frame:GetHeight() or 0
 		local formHeight = editing and ((form:GetHeight() or 0) + 8) or 0
-		local fill = pageHeight - listTop - formHeight - FOOTER_HEIGHT
+		local fill = pageHeight - listTop - formHeight - FooterHeight()
 		local height = math.max(MIN_ROWS * ROW_HEIGHT + 8, math.floor(fill))
 		local was = list:GetHeight()
 		list:SetHeight(height)
@@ -1612,6 +1616,7 @@ function UI.Layout()
 	end
 	local rowWidth = (above and above.GetWidth and above:GetWidth()) or 0
 	if rowWidth <= 0 then rowWidth = WIDTH - 20 end
+	status:SetHeight(StatusHeight())
 	status:ClearAllPoints()
 	status:SetPoint("TOPLEFT", above, "BOTTOMLEFT", 4, -6)
 	status:SetWidth(math.max(60, rowWidth - buttonsWidth - 10))

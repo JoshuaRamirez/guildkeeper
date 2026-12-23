@@ -9,6 +9,24 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
 
 ## [Unreleased]
 
+## [0.16.4]
+
+### Added
+
+- **Removed & Left has a search box.** Type part of a name, or of the officer who removed them, to narrow the list.
+  The mouse wheel moves three rows at a time, and scrolling a long list no longer rebuilds all of it.
+
+### Fixed
+
+- **An applicant answered with /gkeeper accept or /gkeeper decline stayed in the queue,** so the next press could whisper
+  someone who had just been declined. They leave the queue now.
+- **"No player named ..." lines** that GuildKeeper's own hidden messages can cause are hidden on newer game clients too.
+- **Recruiting searches:** two level ranges that were never searched counted as "searched, nobody there" once they were
+  joined, and were left for last. The average that ranks the ranges is also read again after ranges split or join.
+- **The Rules page's help text** was cut off at the bottom with the game's text size enlarged.
+- **Long hints were cut off at the right edge** on the Removed & Left and Watch List pages, seen in German. They wrap now, and
+  the Watch List's Save button is as wide as its longer label. The Helpers and Sync pages have the same change.
+
 ## [0.16.3]
 
 ### Fixed

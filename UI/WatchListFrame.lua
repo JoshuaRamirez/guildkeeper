@@ -22,13 +22,18 @@ local rows, offset = {}, 0
 local editing           -- the id being edited, or nil for a new entry
 local Refresh
 
-local function Button(parent, text, width)
-	local b = GK.CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
-	b:SetSize(width, 22)
+--- Gives a button its text, and widens it when the text needs more than it has.
+local function Label(b, text)
 	b:SetText(text)
 	local fs = b.GetFontString and b:GetFontString()
 	local sw = fs and fs.GetStringWidth and fs:GetStringWidth() or 0
-	b:SetWidth(math.max(width, math.ceil(sw + 16)))
+	b:SetWidth(math.max(b:GetWidth(), math.ceil(sw + 16)))
+end
+
+local function Button(parent, text, width)
+	local b = GK.CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
+	b:SetSize(width, 22)
+	Label(b, text)
 	return b
 end
 
@@ -359,7 +364,9 @@ local function Build()
 	widgets.labels = { namesLabel, discordLabel, dateLabel, reasonLabel }
 	AlignLabels()
 
-	local save = Button(frame, L["WATCH_ADD"], 120)
+	-- one button, two labels: as wide as the longer of them needs
+	local save = Button(frame, L["WATCH_SAVE"], 120)
+	Label(save, L["WATCH_ADD"])
 	save:SetPoint("TOPLEFT", reasonLabel, "BOTTOMLEFT", 0, -12)
 	save:SetScript("OnClick", function() UI.Save() end)
 	widgets.save = save
@@ -377,7 +384,7 @@ local function Build()
 
 	local hint = Text(frame, "HINT", "tip")
 	hint:SetPoint("TOPLEFT", save, "BOTTOMLEFT", 0, -8)
-	hint:SetPoint("RIGHT", frame, "RIGHT", -14, 0)
+	GK.Style.FillWidth(hint, frame, 14)
 	local hintText = L["WATCH_HINT"]
 	local hintSync = rawget(L, "WATCH_HINT_SYNC")
 	if type(hintSync) == "string" and hintSync ~= "" then
