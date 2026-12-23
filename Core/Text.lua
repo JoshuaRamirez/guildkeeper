@@ -134,6 +134,49 @@ end
 -- One whisper's worth (2.5.9)
 -- ---------------------------------------------------------------------------
 
+--- `text` in at most `max` bytes, never ending inside a letter: an accented letter is two bytes or more, and half of
+--- one is drawn as a box. The one place text is shortened by bytes (2026-12-22; the ledger's replies, the leave
+--- reasons, the stats page, the sync log and the printed lists each had their own cut, or none).
+function Text.Cut(text, max)
+	if #text <= max then return text end
+	while max > 0 do
+		local after = text:byte(max + 1)
+		if after < 0x80 or after >= 0xC0 then break end
+		max = max - 1
+	end
+	return text:sub(1, max)
+end
+
+--- `text` without the spaces around it; "" for anything that is not text.
+function Text.Trim(text)
+	if type(text) ~= "string" then return "" end
+	return (text:gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+--- Text safe to keep and to send: no control characters, no "|" (the chat escape), one space between words, at most
+--- `max` bytes and never half a letter. Names, reasons and rules are all cleaned here before they are kept or sent.
+function Text.Clean(text, max)
+	text = Text.Trim(text):gsub("[%c|]", " "):gsub("%s+", " ")
+	return Text.Trim(Text.Cut(text, max))
+end
+
+--- `text` in lower case, for comparing. The live client's string.lower already does this for every alphabet
+--- (`/gkeeper diag`: "case folding beyond ASCII: true", Sources/ChatWatch.lua); other Luas change ASCII only, and the
+--- suites run there. This gives the same answer in both: also Latin-1 (U+00C0..U+00DE but the multiplication sign) and
+--- Cyrillic (U+0410..U+042F, and U+0401).
+function Text.Lower(text)
+	text = text:lower()
+	if not text:find("[\195\208]") then return text end
+	text = text:gsub("\195([\128-\150\152-\158])", function(c) return "\195" .. string.char(c:byte() + 32) end)
+	text = text:gsub("\208([\144-\175])", function(c)
+		local b = c:byte()
+		if b < 160 then return "\208" .. string.char(b + 32) end
+		return "\209" .. string.char(b - 32)
+	end)
+	text = text:gsub("\208\129", "\209\145")
+	return text
+end
+
 --- The most bytes each token can become, so a box can refuse a text that
 --- might not fit one whisper BEFORE it is sent to anyone. The guild lead,
 --- 2026-11-19: "this should support multi line template setup that doesn't

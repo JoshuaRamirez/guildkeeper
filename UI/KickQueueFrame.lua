@@ -10,7 +10,6 @@ local UI = GK.NewModule("KickQueueFrame", "kick")
 
 local WIDTH = 708
 local ROW_H = 20
-UI.CONFIRM_SECONDS = 8
 
 local qWidgets, lWidgets
 local queueView, logView
@@ -37,12 +36,7 @@ local LOG_COLUMNS = {
 }
 
 local function Fit(button, minWidth, pad)
-	local fs = button.GetFontString and button:GetFontString()
-	local w = fs and fs.GetUnboundedStringWidth and fs:GetUnboundedStringWidth() or 0
-	if w <= 0 then w = fs and fs.GetStringWidth and fs:GetStringWidth() or 0 end
-	local width = math.max(minWidth or 54, math.ceil(w + (pad or 22)))
-	button:SetWidth(width)
-	return width
+	return GK.Widgets.FitButton(button, minWidth or 54, pad or 22)
 end
 
 local function Button(parent, text, width)
@@ -402,21 +396,9 @@ function UI.AfterPress()
 		qWidgets.status:SetText(format(L["DEMOTE_SENT"], sent))
 	end
 	GK.Print(format(L["DEMOTE_SENT"], sent))
-	local at = list.pending and list.pending.at
-	GK.After(1, RequestRoster)
-	GK.After(4, function()
-		if list.pending and list.pending.name == head and list.pending.at == at then
-			if qWidgets and qWidgets.status then
-				qWidgets.status:SetText(format(L["REMOVE_NO_CHANGE"], head))
-			end
-			RequestRoster()
-		end
-	end)
-	GK.After(UI.CONFIRM_SECONDS, function()
-		if list.pending and list.pending.name == head and list.pending.at == at then
-			list.MarkUnconfirmed(head)
-			GK.Print(L["MEMBERS_UNCONFIRMED"], head)
-			UI.RefreshQueue()
+	list.Follow(UI.RefreshQueue, function()
+		if qWidgets and qWidgets.status then
+			qWidgets.status:SetText(format(L["REMOVE_NO_CHANGE"], head))
 		end
 	end)
 	return true

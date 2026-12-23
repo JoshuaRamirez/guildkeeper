@@ -102,6 +102,19 @@ function ChatWatch.RemoveKeyword(text)
 	return false
 end
 
+--- The keywords as the Searching page's box shows them, and taking them from it: one line, separated by commas.
+--- Each is stored as AddKeyword stores it, and a repeat is kept once.
+function ChatWatch.KeywordText()
+	return table.concat(db.chatKeywords, ", ")
+end
+
+function ChatWatch.SetKeywordText(text)
+	local before = db.chatKeywords
+	db.chatKeywords = {}
+	for phrase in tostring(text or ""):gmatch("[^,]+") do ChatWatch.AddKeyword(phrase) end
+	return table.concat(before, ",") ~= table.concat(db.chatKeywords, ",")
+end
+
 --- Whether a message asks for a guild.
 ---
 --- Plain substring matching, not Lua patterns. A user-supplied keyword
@@ -143,6 +156,8 @@ end
 
 local function OnChannelMessage(message, sender)
 	if not GK.Config.Get("chatWatchEnabled") then return end
+	-- Hidden during a boss fight, a keystone or a match (Tracking/Observer.lua, OnSystemMessage): comparing it raises.
+	if GK.API.IsSecret(message) or GK.API.IsSecret(sender) then return end
 	if not sender or sender == "" then return end
 	if not ChatWatch.Matches(message) then return end
 	if SeenRecently(sender) then return end

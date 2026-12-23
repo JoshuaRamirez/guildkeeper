@@ -171,7 +171,20 @@ local function OnSystem(message)
 	if not who then return end
 	-- Told to the queue window (3.1.0), so an Info that never reached them is not remembered as sent.
 	if Actions.onNotFound then Actions.onNotFound(who) end
-	if gate and BareName(who) == BareName(gate.target) then OpenGate("not-found") end
+	-- The rest of a message in parts is not sent to somebody who is not there: each part brought the same error line.
+	local dropped = false
+	for key, flight in pairs(inFlight) do
+		if flight.channel == "WHISPER" and not flight.held and BareName(flight.target) == BareName(who) then
+			inFlight[key] = nil
+			dropped = true
+		end
+	end
+	if gate and BareName(who) == BareName(gate.target) then
+		OpenGate("not-found")
+	elseif dropped then
+		StartNextHeld()
+		GK.Controller.Notify()
+	end
 end
 
 --- Extension point, nil by default: called with the name in the server's "no such player online" (3.1.0,
@@ -209,7 +222,6 @@ local function Whisper(candidate, template)
 	return true, text
 end
 
---- Invites one candidate to the guild.
 --- When an invite was last attempted, so an error arriving just after one can
 --- be attributed to it rather than to whatever else the player was doing.
 local lastInviteAt = 0
@@ -225,6 +237,7 @@ function Actions.NoteInviteAttempt()
 	lastInviteAt = GK.API.GetTime() or 0
 end
 
+--- Invites one candidate to the guild.
 local function Invite(candidate)
 	local target = candidate.fullName or candidate.name
 	if not target or target == "" then return false end
@@ -292,7 +305,7 @@ function Actions.InviteNamed(input)
 
 	local entry = GK.Ledger.Get(key)
 	local member = GK.Observer.IsGuildMember and GK.Observer.IsGuildMember(key)
-	if (entry and entry.joined) or member then
+	if GK.Ledger.InGuild(entry) or member then
 		return false, format(L["INVITE_ALREADY"], name)
 	end
 
@@ -435,7 +448,13 @@ SendPart = function(flight, index)
 	end
 	if not ok then
 		inFlight[flight.key] = nil
-		error(err, 0)
+		if index == 1 then error(err, 0) end
+		-- A later part goes out on a timer or an echo, where nobody catches it: the rest is dropped, and the whispers
+		-- waiting behind this one still go (they were left waiting for ever, with every whisper button off).
+		GK.Debug("part %d of a message was refused: %s", index, tostring(err))
+		StartNextHeld()
+		GK.Controller.Notify()
+		return
 	end
 
 	if index >= #flight.parts then
@@ -805,6 +824,13 @@ function Actions.Process(candidate)
 
 	local wantsWhisper, wantsInvite = plan.whisper, plan.invite
 
+	-- Asked before the claim: a press with nothing to say told every other recruiter they had been contacted.
+	if wantsWhisper and not GK.Templates.Choose(guildKey, false) then
+		result.skipped = true
+		result.reason = "no-template"
+		return result
+	end
+
 	-- Claimed the moment before it leaves (2026-12-06, Pipeline/Claims.lua): every other recruiter's copy marks them
 	-- contacted. A reply is already ours; an invite the player typed is said but never refused.
 	if not isReply and (wantsWhisper or wantsInvite) and GK.Claims then
@@ -822,12 +848,6 @@ function Actions.Process(candidate)
 
 	if wantsWhisper then
 		template = GK.Templates.Choose(guildKey, true)
-		if not template then
-			result.skipped = true
-			result.reason = "no-template"
-			return result
-		end
-
 		local sent, text = Whisper(candidate, template)
 		result.whispered = sent
 		result.template = template
@@ -945,7 +965,7 @@ function Actions.Plan(candidate)
 	local member = GK.Observer and GK.Observer.IsGuildMember
 		and (GK.Observer.IsGuildMember(key)
 			or (nameKey and nameKey ~= key and GK.Observer.IsGuildMember(nameKey)))
-	if (entry and entry.joined) or member then
+	if GK.Ledger.InGuild(entry) or member then
 		return { skip = true, reason = "already-in-guild" }
 	end
 
@@ -1009,6 +1029,16 @@ function Actions.Plan(candidate)
 	end
 
 	return { whisper = whisper, invite = invite, isReply = isReply }
+end
+
+--- Sends a line someone typed as whispers that each fit. The boxes count letters and the client counts bytes,
+--- so 255 accented or Cyrillic letters are two whispers and not one cut short (2026-12-22). Not behind the gate:
+--- a person typing never comes near the server's limit. MUST be called from a hardware event.
+--- @return number  how many whispers went out
+function Actions.WhisperTyped(text, target)
+	local parts = GK.SplitChat(text, GK.CHAT_LIMIT)
+	for i = 1, #parts do GK.API.SendChatMessage(parts[i], "WHISPER", nil, target) end
+	return #parts
 end
 
 --- True when a press on `candidate` would whisper someone: a welcome with

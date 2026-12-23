@@ -22,10 +22,10 @@
 # kicking, promoting, demoting and the guild chat recorder. The recorder is ON in every GuildKeeper (2026-12-06; its
 # history is GuildKeeperChat, saved here). Every other feature is DORMANT until an addon that names this one as a
 # dependency switches it on (GuildKeeper.Activate, Core/Core.lua): GuildKeeper_Recruiter, _Welcomer, _Kicker,
-# _Promoter, and the guild lead's own GuildKeeper_GM. Design:
-# docs/design/2026-11-28-guildkeeper-fat-core-thin-shells.md.
+# _Promoter, or the account-wide guild lead setting (capability "lead", Data/Lead.lua; GuildKeeper_GM until 2026-12-21).
+# Design: docs/design/2026-11-28-guildkeeper-fat-core-thin-shells.md.
 # The saved data is GuildKeeperDB, the table every GuildKeeper before this one loaded (SavedVariables/GuildKeeper.lua).
-# It loads when GuildKeeper_GM has loaded (its guild's lines change the defaults), else at PLAYER_LOGIN (Core/Init.lua).
+# It loads at PLAYER_LOGIN on every install (Core/Init.lua).
 
 # Embedded libraries -- LibStub, then the Blades of Law standard library. Copies of Libs/ at the
 # repository root, kept byte-identical (Tools/cs/LibSync); LibStub keeps one instance per session.
@@ -72,7 +72,7 @@ Core/DepartureSync.lua
 # through GuildKeeper.WhatsNew.Register.
 Core/WhatsNew.lua
 
-# Data -- persistent state and configuration rules. The two seeds are MechaBot's (gitignored, real people).
+# Data -- persistent state and configuration rules. The three seeds are MechaBot's (gitignored, real people).
 Data/Config.lua
 Data/Ledger.lua
 Data/WatchList.lua
@@ -82,6 +82,8 @@ Data/Departures.lua
 Data/Trim.lua
 # What GuildKeeper and each plugin show in the "what's new" window for their current release (2026-12-08).
 Data/ReleaseNotes.lua
+# The guild lead setting, and what the retired GuildKeeper_GM stub hands over once (2026-12-21).
+Data/Lead.lua
 
 # Roster facts -- who has been in the guild for how long, and the rank macros.
 Roster/Census.lua
@@ -104,7 +106,7 @@ UI/SyncLogFrame.lua
 UI/DataFrame.lua
 UI/WhatsNewFrame.lua
 
-# Recruiting (capability "recruiting", switched on by GuildKeeper_Recruiter or GuildKeeper_GM). Templates, Actions and
+# Recruiting (capability "recruiting", switched on by GuildKeeper_Recruiter or the guild lead setting). Templates, Actions and
 # TemplatesFrame are capability "messages" (2026-11-30): the pools, sending in order and the Messages pages, which
 # recruiting and welcoming both bring.
 Scheduler/Groups.lua
@@ -137,7 +139,7 @@ UI/Pulse.lua
 UI/RecruitingSettings.lua
 UI/RecruitingCommands.lua
 
-# Welcoming (capability "welcoming", switched on by GuildKeeper_Welcomer or GuildKeeper_GM, 2026-11-30): greeting the
+# Welcoming (capability "welcoming", switched on by GuildKeeper_Welcomer or the guild lead setting, 2026-11-30): greeting the
 # people who join. Design: Forever/Docs/GuildKeeper-Welcomer-Thin-Client-Design-2026-11-30.md.
 Pipeline/Welcome.lua
 Pipeline/WelcomerSetup.lua
@@ -163,6 +165,24 @@ UI/KickQueueFrame.lua
 UI/ExceptionsFrame.lua
 UI/RosterSettings.lua
 UI/RosterCommands.lua
+
+# The guild lead's pages (capability "lead", the account-wide setting lead.on; the files of GuildKeeper_GM until
+# 2026-12-21): the gold ledger, the guild bank's and the guild's records, the message of the day, the Discord claims and
+# the exact join times. Their words are in Locales/<code>.lua. Data/JoinTimes.lua is written by chat-archive
+# (Tools/cs/ChatArchive; gitignored: names) and is optional, like MechaBot's seeds: never in a zip.
+Data/DiscordClaims.lua
+Roster/JoinTimes.lua
+# Records first: the log matching and the caps the gold ledger, the bank watcher and the guild watcher share (2026-12-06).
+Tracking/Records.lua
+Tracking/GoldLedger.lua
+Roster/Motd.lua
+Tracking/BankWatch.lua
+Tracking/GuildWatch.lua
+UI/MotdFrame.lua
+UI/GoldFrame.lua
+UI/RecordsFrame.lua
+UI/ClaimsFrame.lua
+UI/KeeperCommands.lua
 
 # The guild chat recorder: every GuildKeeper, its history in GuildKeeperChat (2026-12-06). GuildKeeper_Chat and
 # ChatRecorder are stubs whose old saved histories are copied in once (Chat/Recorder.lua).

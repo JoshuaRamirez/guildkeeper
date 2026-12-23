@@ -79,7 +79,6 @@ function InviteFlow.WaitingKey()
 	return waitingKey
 end
 
---- How long the invite out now has been waiting, in whole seconds, or nil.
 --- The row for `key`: a queued row, or (2.7.1) a [QUESTION] row, through the
 --- queue window's own lookup when it is loaded.
 local function Queued(key)
@@ -92,6 +91,7 @@ local function Queued(key)
 	return nil
 end
 
+--- How long the invite out now has been waiting, in whole seconds, or nil.
 function InviteFlow.WaitingFor(now)
 	if not waitingKey then return nil end
 	local c = Queued(waitingKey)
@@ -111,17 +111,21 @@ function InviteFlow.Sent(candidate, now)
 	now = now or time()
 	local attempts = ((mark and mark.attempts) or (mark and 1) or 0) + 1
 	if mark and mark.rearm then InviteFlow.counts.resent = InviteFlow.counts.resent + 1 end
-	candidate.invite = { state = InviteFlow.WAITING, at = now, attempts = attempts }
+	local out = { state = InviteFlow.WAITING, at = now, attempts = attempts }
+	candidate.invite = out
 	waitingKey = candidate.key
 	waitSeq = waitSeq + 1
 	local seq, key = waitSeq, candidate.key
 	GK.After(InviteFlow.WaitSeconds(), function()
-		if waitSeq ~= seq or waitingKey ~= key then return end
+		-- The row's own wait: it ends although another invite has gone out since ("Next now", or the switch off), or
+		-- that row would count for ever. An answer, or an invite sent again, has put another mark in its place.
 		local item = Queued(key)
-		if item then
+		if item and item.invite == out then
 			InviteFlow.Settle(item, InviteFlow.NOANSWER)
-		else
+		elseif waitSeq == seq and waitingKey == key then
 			InviteFlow.Drop(key)
+		else
+			return
 		end
 		GK.Controller.Notify()
 	end)

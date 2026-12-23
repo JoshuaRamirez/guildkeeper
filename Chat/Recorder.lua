@@ -438,7 +438,8 @@ function CR.Record(db, event, text, who, channelName, guid, now, x)
 	local lines = db.lines
 	lines[#lines + 1] = line
 	-- a tenth over the limit, the oldest go: outside combat only (the trim's rule); in combat it waits for the next line
-	if #lines > db.settings.cap + math.floor(db.settings.cap / 10) and not InCombat() then CR.Compact(db) end
+	local cap = InForce(db, "chat.cap", db.settings.cap)
+	if #lines > cap + math.floor(cap / 10) and not InCombat() then CR.Compact(db) end
 	-- a member's first guild message orders them among others who joined in the same hour (Census.JoinOrder)
 	if short == "GUILD" and not secret and GK.Census and GK.Census.NoteSpoke then
 		pcall(GK.Census.NoteSpoke, who, now)
@@ -574,8 +575,7 @@ local function OnLogout()
 end
 
 --- Binds the store, copies the old histories in and starts listening. At OnInit every saved variable it reads is in
---- place: the store starts at GuildKeeper_GM's load, which loads after GuildKeeper_Chat and ChatRecorder (its
---- ## OptionalDeps), or at PLAYER_LOGIN, when every addon's saved variables are.
+--- place: the store starts at PLAYER_LOGIN, when every addon's saved variables are.
 function Recorder:OnInit()
 	local db = CR.LoadDB(rawget(_G, CR.SAVED))
 	rawset(_G, CR.SAVED, db)   -- GuildKeeper's declared saved variable

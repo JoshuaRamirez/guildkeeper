@@ -481,6 +481,8 @@ Sync.SCAN_GAP = 15             -- seconds between scans the bus asks for
 Sync.ANSWERERS = 3             -- guildmates who answer a newcomer's hello about one topic
 
 local live, generation, attempts = nil, 0, 0
+local liveGuild = nil          -- the guild the running courier's records belong to
+local wanted = false           -- started and not stopped since: a change of guild starts it again
 local scanQueued, lastScan = false, -math.huge
 local onChanged, runner
 
@@ -740,6 +742,7 @@ end
 --- Starts the courier: when the client has addon messages and the guild is known (tried again for a few minutes).
 function Sync.Start()
 	if live or not GK.Net.Live() then return false end
+	wanted = true
 	local guildKey = GK.Ledger and GK.Ledger.GuildKey and GK.Ledger.GuildKey()
 	if not guildKey then
 		attempts = attempts + 1
@@ -768,7 +771,9 @@ function Sync.Start()
 		},
 		-- board A's combat gate: what another player sends waits while busy (Core/SyncBoards.lua)
 		hold = function(fn) return Holding(fn) end,
-		me = GK.Share.Me(), guildKey = function() return GK.Ledger.GuildKey() end,
+		-- nil from the moment the character is in another guild, or in none: nothing of this guild is then sent,
+		-- compared or taken in, until CheckGuild starts the other guild's
+		me = GK.Share.Me(), guildKey = function() return GK.Ledger.GuildKey() == guildKey and guildKey or nil end,
 		member = GK.Net.Member, now = GK.Now, state = state, catalog = Sync.catalog, version = GK.version,
 		trustRank = function() return tonumber(GK.Config.Get("roster.trustRank")) or 1 end,
 		note = GK.Diagnostics and GK.Diagnostics.Note,
@@ -778,6 +783,7 @@ function Sync.Start()
 		breathe = function(units) Runner().Breathe(units) end,
 	})
 	live.kinds = kinds
+	liveGuild = guildKey
 	-- a change here (a roster update among them): scan soon, and judge the pushes again at once, so a pusher's
 	-- demotion stops their push the moment the roster shows it (a no-op when the winners are the same)
 	onChanged = function()
@@ -792,6 +798,7 @@ end
 
 function Sync.Stop()
 	generation = generation + 1
+	wanted = false
 	-- messages for the courier that is stopping; those held for the kick exception and removal syncs stay (F4)
 	local keep = {}
 	for _, m in ipairs(held) do if m.owner then keep[#keep + 1] = m end end
@@ -802,7 +809,19 @@ function Sync.Stop()
 		live.Stop()
 		for _, kind in ipairs(live.kinds or {}) do GK.Net.Unsubscribe(kind) end
 	end
-	live = nil
+	live, liveGuild = nil, nil
+end
+
+--- The character joined a guild, or went to another one, while playing: the courier starts over that guild's own
+--- records. Before, it went on with the last guild's until the next /reload, and one who joined more than five
+--- minutes after login had none at all. A guild not known at the moment changes nothing.
+function Sync.CheckGuild()
+	if not wanted then return false end
+	local key = GK.Ledger.GuildKey()
+	if not key or key == liveGuild then return false end
+	if live then Sync.Stop() end
+	attempts = 0
+	return Sync.Start()
 end
 
 --- Combat over, or an instance left: what waited goes on now.
@@ -815,6 +834,9 @@ function Live:OnInit()
 	GK.On("PLAYER_REGEN_ENABLED", Wake)
 	GK.OnIfPresent("ZONE_CHANGED_NEW_AREA", Wake)
 	GK.On("PLAYER_ENTERING_WORLD", Wake)
+	-- the roster too: the guild's name can arrive after the first of them
+	GK.On("PLAYER_GUILD_UPDATE", Sync.CheckGuild)
+	GK.On("GUILD_ROSTER_UPDATE", Sync.CheckGuild)
 	Sync.Register(Sync.WATCH)
 	Sync.Register(Sync.CENSUS)
 	Sync.Register(Sync.NUMBERS)

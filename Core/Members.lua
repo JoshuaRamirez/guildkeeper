@@ -24,13 +24,13 @@ GK.Members = Members
 -- THE ONE GLOBAL (2.9.0; GuildKeeper again from the fat core, 2026-11-28). An addon in its own folder is handed
 -- its own empty namespace table by the client, not this one, so it finds the core through a global the core owns,
 -- declared in its .toc as `## X-GuildKeeper-Global:` (both global contracts, the harness's and the bytecode check's,
--- are read from it): `GuildKeeper`. The plugin shells, GuildKeeper_GM, GuildWhispers, GuildPolls and BoL Whispers
+-- are read from it): `GuildKeeper`. The plugin shells, GuildWhispers, GuildPolls, BoL Whispers and the data-only stub
+-- GuildKeeper_GM (since 2026-12-21: Data/Lead.lua)
 -- read `_G.GuildKeeper` and stop quietly when it is absent. It is a name the suite owns, so assigning it taints
 -- nothing of Blizzard's.
 --
--- THE STORE. The core's saved variable is GuildKeeperDB (`## X-GuildKeeper-SavedVariable:`); a folder that loads
--- after this one may ask for it to load after its own files (`## X-GuildKeeper-Store: GuildKeeperDB`,
--- GuildKeeper_GM's .toc), so his guild's lines are in place for the migrations (Core/Init.lua).
+-- THE STORE. The core's saved variable is GuildKeeperDB (`## X-GuildKeeper-SavedVariable:`); it loads at PLAYER_LOGIN on
+-- every install (Core/Init.lua).
 GK.GLOBAL = Lib.Addon.Metadata(ADDON, "X-GuildKeeper-Global") or "GuildKeeper"
 GK.SAVED = Lib.Addon.Metadata(ADDON, "X-GuildKeeper-SavedVariable") or "GuildKeeperDB"
 _G[GK.GLOBAL] = GK   -- luacheck: ignore 122 (the core's own declared global; no game global is assigned)
@@ -888,8 +888,8 @@ end
 -- ---------------------------------------------------------------------------
 -- Parts in their own folders (3.0.0)
 -- ---------------------------------------------------------------------------
--- A folder built on the core whose files use the core's own namespace (GuildKeeper_GM, 3.0.0 on; Recruiting and
--- Roster were such folders until the fat core, 2026-11-28, which moved their files back in) declares core modules
+-- A folder built on the core whose files use the core's own namespace (Recruiting and Roster were such folders until
+-- the fat core, 2026-11-28, and GuildKeeper_GM until 2026-12-21, which moved their files back in) declares core modules
 -- with GK.NewModule, as files inside the core folder do, and they start through GK.CatchUp on their folder's load.
 -- Every one of their files first asks PartLoads, with the folder name the client hands it, and stops
 -- when the answer is no. The answer is worked out once per folder: the folder's contract number must be
@@ -915,12 +915,6 @@ function GK.PartLoads(folder)
 		GK.Warn(L["MEMBER_CONTRACT"], folder, tostring(theirs), tostring(GK.contract))
 		parts[folder] = false
 		return false
-	end
-	-- A folder that names the store (GuildKeeper_GM: `## X-GuildKeeper-Store`) is the host the core is built into, not a
-	-- part beside it: its files load, and it is not listed as a member that could be switched off.
-	if Lib.Addon.Metadata(folder, "X-GuildKeeper-Store") then
-		parts[folder] = true
-		return true
 	end
 	local name = Lib.Addon.Metadata(folder, "X-GuildKeeper-Module") or folder:gsub("^GuildKeeper_", ""):gsub("^BoL_", "")
 	-- AN OLD FOLDER LEFT INSTALLED (3.0.0): GuildKeeper_Recruiting was recruiting's folder in the 3.0.0 candidates,

@@ -24,6 +24,13 @@ local L = GK.L
 
 local Demote = GK.NewModule("Demote", "roster")
 
+-- How long a press waits for the roster to show it: after SLOW the page says there is no change yet, after CONFIRM the
+-- person is marked unconfirmed and the button moves on (list.Follow).
+Demote.SLOW_SECONDS = 4
+Demote.CONFIRM_SECONDS = 8
+
+local function RequestRoster() GK.API.GuildRoster() end
+
 -- "John Thornbridge-Normal" -> "John Thornbridge". Forever names never
 -- contain a hyphen, and the suffix is a ruleset, not a realm the command needs.
 function Demote.ShortName(full)
@@ -333,13 +340,24 @@ local function NewList(action)
 	-- the same person again. `unconfirmed`: pressed, and the roster never
 	-- showed it inside the wait; taken off the list, shown, never pressed again
 	-- on their own. A batch ends with Clear picks or an empty list.
-	local list = { action = action, queue = {}, pending = nil, acted = {}, unconfirmed = {}, listeners = {} }
+	local list = { action = action, queue = {}, pending = nil, acted = {}, unconfirmed = {}, listeners = {}, watchers = {} }
 
 	--- Calls `fn(name)` in the same click as every press on this list, from any button (3.1.0-build.6). The Roster
 	--- bar and the page work the same list with two secure buttons: each empties its own command at once, so the
 	--- other button can never run the command a second time before the roster shows it.
 	function list.Listen(fn)
 		if type(fn) == "function" then list.listeners[#list.listeners + 1] = fn end
+	end
+
+	--- Calls `fn()` when the picks change by hand (a tick, a Shift range, Clear, Skip), so another button working this
+	--- list (the Roster bar) is never left holding a command for someone just unticked.
+	function list.Watch(fn)
+		if type(fn) == "function" then list.watchers[#list.watchers + 1] = fn end
+	end
+
+	--- Says the picks changed. The member pages change `queue` themselves for a click, and call this once after it.
+	function list.Picked()
+		for i = 1, #list.watchers do pcall(list.watchers[i]) end
 	end
 
 	--- Whether this person was already pressed in this batch.
@@ -385,6 +403,7 @@ local function NewList(action)
 		elseif not list.acted[name] then
 			list.queue[#list.queue + 1] = name
 		end
+		list.Picked()
 	end
 
 	--- Ticks everyone named who is not ticked yet; returns how many were added.
@@ -396,6 +415,7 @@ local function NewList(action)
 				added = added + 1
 			end
 		end
+		if added > 0 then list.Picked() end
 		return added
 	end
 
@@ -406,6 +426,7 @@ local function NewList(action)
 		local waiting = list.pending
 		list.acted, list.unconfirmed = {}, {}
 		if waiting then list.acted[waiting.name] = true end
+		list.Picked()
 	end
 
 	--- Whether a press is waiting to be seen in the roster: the button stays
@@ -427,7 +448,10 @@ local function NewList(action)
 	function list.Skip()
 		if list.pending then return end
 		local head = list.Head()
-		if head then table.remove(list.queue, 1); list.queue[#list.queue + 1] = head end
+		if not head then return end
+		table.remove(list.queue, 1)
+		list.queue[#list.queue + 1] = head
+		list.Picked()
 	end
 
 	function list.MacroFor(name)
@@ -456,6 +480,37 @@ local function NewList(action)
 		if i then table.remove(list.queue, i) end
 		list.unconfirmed[name] = true
 		list.pending = nil
+		return true
+	end
+
+	--- What follows a press, the same wherever it was made (a member page, the Kick Queue, the Roster bar): the roster
+	--- is asked for after a second, and when it has not shown the change after Demote.CONFIRM_SECONDS the person is
+	--- marked unconfirmed and said so. Call it right after MarkPressed. A later press of the same person has its own
+	--- wait: this one's timers see the newer `at` and do nothing.
+	---   onSlow        fn() after Demote.SLOW_SECONDS with no change yet; the roster is then asked for once more
+	---   onUnconfirmed fn() once the person is marked unconfirmed
+	function list.Follow(onUnconfirmed, onSlow)
+		local pressed = list.pending
+		if not pressed then return false end
+		local name, at = pressed.name, pressed.at
+		local function Waiting()
+			local p = list.pending
+			return p ~= nil and p.name == name and p.at == at
+		end
+		GK.After(1, RequestRoster)
+		if onSlow then
+			GK.After(Demote.SLOW_SECONDS, function()
+				if not Waiting() then return end
+				onSlow()
+				RequestRoster()
+			end)
+		end
+		GK.After(Demote.CONFIRM_SECONDS, function()
+			if not Waiting() then return end
+			list.MarkUnconfirmed(name)
+			GK.Print(L["MEMBERS_UNCONFIRMED"], name)
+			onUnconfirmed()
+		end)
 		return true
 	end
 
@@ -565,11 +620,6 @@ Demote.MarkPressed = demoteList.MarkPressed
 Demote.Settle = demoteList.Settle
 Demote.Prune = demoteList.Prune
 setmetatable(Demote, { __index = function(_, key) if key == "pending" then return demoteList.pending end end })
-
---- The reason a member cannot be acted on, in words.
-function Demote.WhyText(code)
-	return code and L[code] or nil
-end
 
 --- The names on the guild lead's list for `action` on a helper's GuildKeeper (3.0.0), or nil elsewhere.
 local function HisNames(action)

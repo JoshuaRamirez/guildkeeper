@@ -71,18 +71,22 @@ end
 
 Manual.Queue = Queue
 
---- Adds whoever the player currently has targeted.
-function Manual.AddTarget()
-	local name, realm = GK.API.UnitName("target")
+--- Adds the player that `unit` is. A guard or a boss has a name too, and used to be queued like anybody else.
+local function AddUnit(unit)
+	if not GK.API.UnitIsPlayer(unit) then return false, L["MANUAL_NO_TARGET"] end
+	local name, realm = GK.API.UnitName(unit)
 	if not name then return false, L["MANUAL_NO_TARGET"] end
 	return Queue(name, realm)
 end
 
+--- Adds whoever the player currently has targeted.
+function Manual.AddTarget()
+	return AddUnit("target")
+end
+
 --- Adds whoever the cursor is over.
 function Manual.AddMouseover()
-	local name, realm = GK.API.UnitName("mouseover")
-	if not name then return false, L["MANUAL_NO_TARGET"] end
-	return Queue(name, realm)
+	return AddUnit("mouseover")
 end
 
 --- Adds a whole pasted list. Split on commas, semicolons, tabs and newlines

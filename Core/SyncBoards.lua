@@ -250,7 +250,7 @@ Board.MAKERS = {
 				{ "same rank: the push taken first stays (10 Dec 2026, crack 5)", "Core/Courier.lua: if recHeld ~= otherHeld then return recHeld end" } } })
 		d.Wire("Courier:gone", "Resolve:gone", "withdrawn or demoted", {}, { call = "Core/Courier.lua: local gone = TakenGone(f.id) and not (win and state.applied[f.id] == win.h)",
 			checks = { { "undone before another push is taken (11 Dec 2026)", "Core/Courier.lua: if gone then" } } })
-		d.Wire("Resolve:apply", "Feature:apply", "each setting taken", {}, { call = "Core/Courier.lua: pcall(f.apply, path, Copy(value), win.o)",
+		d.Wire("Resolve:apply", "Feature:apply", "each setting taken", {}, { call = "Core/Courier.lua: return f.apply(path, Copy(part[path]), win.o)",
 			checks = {
 				{ "Take box ticked", "Core/Courier.lua: elseif win and not c.TakeOn(f.id) then" },
 				{ "guild master's settings: only from him", "Core/Courier.lua: local kept, gone = WithoutGmOnlyNamed(f, win.v)" },

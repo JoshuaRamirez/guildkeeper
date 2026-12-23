@@ -436,6 +436,20 @@ Schema.DEFAULTS = {
 		rosterButtonPos = "",
 		-- Where the recruiting bar was dragged (3.1.0-build.6); "" is its old place, the middle a little below centre.
 		tickerPos       = "",
+		-- where the whisper window was dragged, "POINT,RELPOINT,X,Y" (22 Dec 2026)
+		whisperPos      = "",
+	},
+
+	-- The guild lead setting (2026-12-21, Data/Lead.lua): `on` switches on capability "lead" when the store loads (every
+	-- feature and the guild lead's pages), account-wide, from the Interface page. `discordInvite` is the guild's invite
+	-- for the About page and the MOTD's {discord}; `wordings` the guild's earlier texts that the retired GuildKeeper_GM
+	-- set on the schema; `moved` when each of those was carried from that folder (0: never), the kick exceptions per
+	-- guild. Add-only, no version bump: an older release keeps the unknown key.
+	lead = {
+		on = false,
+		discordInvite = "",
+		wordings = {},
+		moved = { lead = 0, invite = 0, wordings = 0, exceptions = {} },
 	},
 
 	-- The guild's message of the day, changed once a day (2.5.12,

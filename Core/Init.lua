@@ -58,75 +58,18 @@ end
 -- installation is still carrying one. It costs nothing to leave.
 
 -- ---------------------------------------------------------------------------
--- The store (3.0.0; the fat core, 2026-11-28)
+-- The store (3.0.0; the fat core, 2026-11-28; one path since 2026-12-21)
 -- ---------------------------------------------------------------------------
 -- The store is GuildKeeperDB, declared in this folder's .toc: the table every GuildKeeper before this one loaded,
 -- in WTF/.../SavedVariables/GuildKeeper.lua (a saved variable lives in the file of the folder that declares it,
--- and this folder is GuildKeeper again). It is not read at this folder's ADDON_LOADED. A folder built on the
--- core can ask for the store to wait for it, in its .toc: GuildKeeper_GM says `## X-GuildKeeper-Store: GuildKeeperDB`,
--- because its guild's lines (GuildKeeper_GM/Data/GuildLines.lua) change the defaults the migrations read:
+-- and this folder is GuildKeeper again). It is not read at this folder's ADDON_LOADED: it loads at PLAYER_LOGIN,
+-- once every folder's files and saved variables have loaded, on every install. Until 2026-12-21 the guild lead's
+-- GuildKeeper_GM could ask, in its .toc, for the store to load when its own folder had loaded, and the core stayed
+-- off when that folder failed to load; GuildKeeper_GM is a data-only stub now (Data/Lead.lua), its files run before
+-- PLAYER_LOGIN like every folder's, so the one path serves his characters as it already served every officer's.
 --
---   a folder naming the store finishes loading  -> the store is loaded, now (his characters)
---   PLAYER_LOGIN with no such folder loaded     -> the store is loaded, then (an officer's install)
---
--- Everything that reads the store (Schema.Load, OnInit, the members) runs at that moment, never before.
+-- Everything that reads the store (Schema.Load, the lead setting, OnInit, the members) runs at that moment, never before.
 
---- The store a folder names in its .toc (`## X-GuildKeeper-Store`), or nil.
-local function StoreOf(folder)
-	local store = GK.Lib.Addon.Metadata(folder, "X-GuildKeeper-Store")
-	if type(store) == "string" and store:match("^[%a_][%w_]*$") then return store end
-	return nil
-end
-
---- The client's identifier for the current character (GUID where present, else name), for per-character
---- C_AddOns queries. Read through rawget so Init.lua touches no game global directly.
-local function CurrentCharacter()
-	for _, globalName in ipairs({ "UnitGUID", "UnitName" }) do
-		local fn = rawget(_G, globalName)
-		if type(fn) == "function" then
-			local ok, value = pcall(fn, "player")
-			if ok and type(value) == "string" and value ~= "" then return value end
-		end
-	end
-	return nil
-end
-
---- A folder that names a store, is switched on, and did not load (a missing dependency, an out-of-date
---- interface): its name and the client's reason, or nil. Asked only at PLAYER_LOGIN with no store chosen.
---- Starting without it then would run the migrations without his guild's lines, so the core stays off
---- instead and says why. A folder switched OFF is a choice (trying GuildKeeper alone on a character): the
---- store then starts at PLAYER_LOGIN. Every client call is guarded; a client without them answers nil.
-local function HostThatFailed()
-	local api = rawget(_G, "C_AddOns")
-	if type(api) ~= "table" or type(api.GetNumAddOns) ~= "function" or type(api.GetAddOnInfo) ~= "function" then
-		return nil
-	end
-	local okCount, count = pcall(api.GetNumAddOns)
-	if not okCount or type(count) ~= "number" then return nil end
-	local character = CurrentCharacter()
-	for i = 1, count do
-		local ok, folder, _, _, loadable, reason = pcall(api.GetAddOnInfo, i)
-		if ok and type(folder) == "string" and StoreOf(folder) then
-			local loaded = type(api.IsAddOnLoaded) == "function" and select(2, pcall(api.IsAddOnLoaded, folder))
-			local disabled = false
-			if loaded ~= true and type(api.GetAddOnEnableState) == "function" then
-				local okState, state = pcall(api.GetAddOnEnableState, folder, character)
-				if okState and state == 0 then disabled = true end
-			end
-			if loaded ~= true and not disabled then
-				if type(api.IsAddOnLoadable) == "function" then
-					local okLoad, canLoad, loadReason = pcall(api.IsAddOnLoadable, folder, character)
-					if okLoad then loadable, reason = canLoad, loadReason end
-				end
-				if not loadable and type(reason) == "string" and reason ~= ""
-					and reason ~= "DISABLED" and reason ~= "DEMAND_LOADED" then
-					return folder, reason
-				end
-			end
-		end
-	end
-	return nil
-end
 
 --- The pre-rename table, if there is one worth taking and nothing already here.
 ---
@@ -148,13 +91,11 @@ local coreLoaded = false   -- this folder's own ADDON_LOADED has passed (and the
 local started = false      -- a store was chosen and loaded (or refused): once per session
 
 
---- Loads `store` and starts the modules: the body every GuildKeeper ran at its own ADDON_LOADED.
---- `host` is the folder that named the store (nil when the store starts at PLAYER_LOGIN).
-local function Start(store, host)
+--- Loads `store` and starts the modules: the body every GuildKeeper ran at its own ADDON_LOADED, run at PLAYER_LOGIN.
+local function Start(store)
 	if started then return end
 	started = true
 	GK.store = store
-	GK.host = host
 	-- Every install is GuildKeeper (the fat core, 2026-11-28): the words and the chat prefix say so.
 	GK.SetBrand("GuildKeeper")
 
@@ -177,6 +118,10 @@ local function Start(store, host)
 	-- reset into a line the player can question.
 	local saved = rawget(_G, store)
 	local fromNothing = (inherited == nil) and (type(saved) ~= "table" or next(saved) == nil)
+
+	-- The guild's earlier wordings, carried from GuildKeeper_GM into the saved data (Data/Lead.lua), go back on the
+	-- schema first: the migrations below and the whisper addons read them there.
+	if GK.Lead then GK.Lead.Expose(inherited or saved) end
 
 	local db = GK.Schema.Load(inherited or saved)
 
@@ -205,6 +150,10 @@ local function Start(store, host)
 		GK.startedEmpty = fromNothing
 	end
 
+	-- The guild lead setting (Data/Lead.lua): what the retired GuildKeeper_GM handed over is carried in, and lead's
+	-- modules wake now when the setting is on, so they start with every other module's OnInit.
+	if GK.Lead then GK.Lead.Start(db) end
+
 	GK.RunPhase("OnInit", db)
 
 	-- The suite's members start now, on their own ADDON_LOADED or, for a member whose files
@@ -214,11 +163,6 @@ end
 
 GK.Lifecycle.ADDON_LOADED = function(name)
 	if name ~= ADDON then
-		-- A folder built on the core that names a store (GuildKeeper): its files have run, so the store loads now.
-		if coreLoaded and not started and not GK.inert then
-			local store = StoreOf(name)
-			if store then Start(store, name) end
-		end
 		-- A part in its own folder (Recruiter, Roster: 3.0.0) declared its modules with GK.NewModule after
 		-- the core's OnInit had run; they start now, on their own folder's load, before its members do.
 		if GK.db and not GK.inert then GK.CatchUp() end
@@ -245,7 +189,7 @@ GK.Lifecycle.ADDON_LOADED = function(name)
 	end
 
 	coreLoaded = true
-	-- The store loads when a folder that names one has loaded, or at PLAYER_LOGIN (above).
+	-- The store loads at PLAYER_LOGIN (below).
 end
 
 --- THE LOGIN RECORD (2.9.0, suite plan 1.2.9): when this login happened and which stamped files ran.
@@ -283,17 +227,9 @@ GK.Lifecycle.PLAYER_ENTERING_WORLD = function(isInitialLogin, isReloadingUi)
 end
 
 GK.Lifecycle.PLAYER_LOGIN = function()
-	-- No folder named the store: it starts now (an officer's install), unless a folder that names it is switched
-	-- on and failed to load, when the core stays off rather than start on data that is not his.
+	-- The store starts now, on every install: every folder's files and saved variables have loaded.
 	if coreLoaded and not started and not GK.inert then
-		local failed, reason = HostThatFailed()
-		if failed then
-			GK.inert = true
-			GK.Warn(L["HOST_DID_NOT_LOAD"], failed, reason, failed)
-			if GK.Members then GK.Members.Ready() end
-		else
-			Start(GK.SAVED or "GuildKeeperDB", nil)
-		end
+		Start(GK.SAVED or "GuildKeeperDB")
 	end
 	if GK.inert or not GK.db then return end
 

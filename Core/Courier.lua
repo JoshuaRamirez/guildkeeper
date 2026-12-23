@@ -1152,7 +1152,7 @@ function Courier.New(o)
 		if removed then return key .. " (removed)" end
 		if spec and spec.describe then
 			local ok, text = pcall(spec.describe, key, v)
-			if ok and type(text) == "string" and text ~= "" then return text:sub(1, 120) end
+			if ok and type(text) == "string" and text ~= "" then return GK.Text.Cut(text, 120) end
 		end
 		return key
 	end
@@ -1519,6 +1519,7 @@ function Courier.New(o)
 	c.Snapshot = Snapshot
 
 	function c.Scan(id)
+		if not o.guildKey() then return 0 end   -- not in this courier's guild now: its records are not compared
 		if id == nil then
 			local total = 0
 			for _, spec in ipairs(o.catalog.Topics()) do
@@ -1605,6 +1606,7 @@ function Courier.New(o)
 	--- withdraws mine (a removal). Then my acknowledgements of the pushes I took (ScanAcks). Returns how many were
 	--- stamped.
 	function c.ScanSettings()
+		if not o.guildKey() then return 0 end
 		local spec = Spec("settings")
 		if not spec then return 0 end
 		local st = Topic("settings", true)
@@ -1811,24 +1813,43 @@ function Courier.New(o)
 		return rank ~= nil and mine ~= nil and rank >= mine
 	end
 
+	--- Writes several settings, `write(path)` each. One refused is tried again once others are in: two that limit each
+	--- other (a lowest and a highest level) are each checked against the other's present value, so 50-60 over 1-40 is
+	--- refused or taken by which happens to come first. Ends when a pass writes nothing more. Returns how many were
+	--- written, and whether one raised.
+	local function WriteTogether(paths, write)
+		local written, raised = 0, false
+		local again = paths
+		repeat
+			local refused, before = {}, written
+			for _, path in ipairs(again) do
+				local ok, took = pcall(write, path)
+				if not ok then raised = true
+				elseif took == false then refused[#refused + 1] = path
+				else written = written + 1 end
+			end
+			again = refused
+		until #again == 0 or written == before
+		return written, raised
+	end
+
 	--- Undoes a withdrawn push: each setting it set that still holds the pushed value goes back to this taker's own
 	--- value, or the default.
 	local function Revert(f)
 		local own = state.own and state.own[f.id] or {}
-		local back = 0
+		local paths = {}
 		local okNow, now = pcall(f.collect)
 		now = okNow and type(now) == "table" and now or {}
 		for path, e in pairs(own) do
 			if type(e) == "table" and not PinnedPath(f, path) and (e.t == nil or Same(now[path], e.t)) then
-				local ok, took = false, nil
-				if e.d then
-					if type(f.restore) == "function" then ok, took = pcall(f.restore, path) end
-				else
-					ok, took = pcall(f.apply, path, Copy(e.v))
-				end
-				if ok and took ~= false then back = back + 1 end
+				paths[#paths + 1] = path
 			end
 		end
+		local back = WriteTogether(paths, function(path)
+			local e = own[path]
+			if not e.d then return f.apply(path, Copy(e.v)) end
+			return type(f.restore) == "function" and f.restore(path)
+		end)
 		local from = state.appliedFrom and state.appliedFrom[f.id]
 		state.applied[f.id] = nil
 		if state.appliedFrom then state.appliedFrom[f.id] = nil end
@@ -1868,14 +1889,13 @@ function Courier.New(o)
 				local part = TakenPart(f, win)
 				KeepOwn(f, part)
 				state.applied[f.id] = win.h
-				local raised = false
-				for path, value in pairs(part) do
-					if PinnedPath(f, path) then
-						stats.pinsKept = stats.pinsKept + 1
-					elseif not pcall(f.apply, path, Copy(value), win.o) then   -- who pushed it: the sync log names them
-						raised = true
-					end
+				local paths = {}
+				for path in pairs(part) do
+					if PinnedPath(f, path) then stats.pinsKept = stats.pinsKept + 1 else paths[#paths + 1] = path end
 				end
+				local _, raised = WriteTogether(paths, function(path)
+					return f.apply(path, Copy(part[path]), win.o)   -- who pushed it: the sync log names them
+				end)
 				if raised then
 					-- an apply that raised did not take it: not marked, so a later judging tries again, but only
 					-- SETTINGS_TRIES times a session (a setup's apply writes the roster settings before it can raise,
@@ -1901,7 +1921,7 @@ function Courier.New(o)
 
 	function c.ResolveSettings()
 		-- not again from inside itself (an apply's bus change): the pass under way judges every feature anyway
-		if c.resolving then return 0 end
+		if c.resolving or not o.guildKey() then return 0 end
 		c.resolving = true
 		local ok, applied = pcall(Resolve)
 		c.resolving = nil
@@ -1955,7 +1975,7 @@ function Courier.New(o)
 	--- what is here only is stamped. `later`: the caller scans it in slices itself (Sync.SetData, 3.2.1).
 	function c.Reapply(id, later)
 		local spec = Spec(id)
-		if not (Topic(id) and spec) then return 0 end
+		if not (o.guildKey() and Topic(id) and spec) then return 0 end
 		local n = WriteWaiting(id, spec, true)
 		c.able[id] = true
 		if not later then c.Scan(id) end

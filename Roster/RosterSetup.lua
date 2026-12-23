@@ -136,7 +136,7 @@ end
 function Setup:OnInit()
 	if contributed then return end
 	contributed = true
-	-- The combined role, as before, where both kicking and promoting are switched on (GuildKeeper_GM, or the
+	-- The combined role, as before, where both kicking and promoting are switched on (the guild lead setting, or the
 	-- Kicker and Promoter plugins together).
 	if GK.IsActive("kick") and (GK.IsActive("promote") or GK.IsActive("demote")) then
 		GK.Share.AddRole({

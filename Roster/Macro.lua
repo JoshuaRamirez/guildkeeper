@@ -256,6 +256,8 @@ function Macro.Start(action, entries)
 		local verdict = entry.verdict
 		record.plannedCause = verdict and (verdict.byHand and "hand"
 			or (verdict.rule and verdict.rule.name)) or nil
+		-- the one second try is this run's: the record is saved, and a refusal months ago used to take it away for good
+		record.retried = nil
 		pending[i] = record
 	end
 	DropExcepted(action, pending)
@@ -286,11 +288,12 @@ function Macro.LoadNext(action)
 
 	local body, packed, left = Macro.Build(action, run.pending)
 	if not packed or #packed == 0 then
-		-- One name longer than a whole macro body. Possible only for an
-		-- absurd realm suffix, and it would otherwise loop forever loading an
+		-- One member whose lines are longer than a whole macro body: a long
+		-- name moved many ranks. It would otherwise loop forever loading an
 		-- empty macro, so it is dropped with an explanation rather than
 		-- retried.
-		table.remove(run.pending, 1)
+		local dropped = table.remove(run.pending, 1)
+		GK.Print(format(L["ROSTER_MACRO_TOO_LONG"], tostring(dropped.name)))
 		return Macro.LoadNext(action)
 	end
 

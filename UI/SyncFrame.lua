@@ -378,7 +378,7 @@ local function Build()
 
 	-- an addon that registers after the page was built gets its rows at once; other changes redraw a shown page
 	GK.Bus.Subscribe("sync", function() UI.Refresh() end)
-	GK.Bus.Subscribe("changed", function() if frame:IsShown() then UI.Refresh() end end)
+	GK.Bus.Subscribe("changed", function() if frame:IsVisible() then UI.Refresh() end end)   -- IsShown stays true in a closed panel
 	frame:SetScript("OnShow", UI.Refresh)
 end
 

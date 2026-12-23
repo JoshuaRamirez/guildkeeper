@@ -277,9 +277,9 @@ function Slash:OnEnable()
 	SlashCmdList["GUILDKEEPER"] = Dispatch
 end
 
---- /gold and /goldledger (GoldLedger's own commands, 2.5.14), for the gold ledger GuildKeeper_GM brings: `fn` runs
---- on either, nil takes them back. The core writes the two names (its .toc's ## X-SlashAliases), so the folder built
---- on it writes no global of its own.
+--- /gold and /goldledger (GoldLedger's own commands, 2.5.14), for the guild lead's gold ledger (capability
+--- "lead", UI/KeeperCommands.lua): `fn` runs on either, nil takes them back, so an install without the setting has
+--- neither (## X-SlashAliases in the .toc declares the names).
 function Slash.BindGold(fn)
 	if type(fn) == "function" then
 		SLASH_GUILDKEEPER_GOLD1 = "/gold"

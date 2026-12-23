@@ -509,6 +509,14 @@ local MAX_TIMEOUTS = 2
 -- middle of it must not throw the work away.
 Scheduler.RESUME_SECONDS = 2 * 60 * 60
 
+--- Whether this recruiter's sweep walks the group `key` now.
+local function IsSearched(key)
+	for _, group in ipairs(Searched()) do
+		if group.key == key then return true end
+	end
+	return false
+end
+
 local function SliceId(group)
 	return format("%s|%s|%s", group.key, group.raceToken or "", group.zoneName or "")
 end
@@ -557,11 +565,7 @@ CancelDrain = function()
 	if not drain then return false, false end
 	if Scheduler.SplitsFullLevels() then return false, false end
 	state.drain = nil
-	local live = false
-	for _, group in ipairs(Searched()) do
-		if group.key == drain.key then live = true break end
-	end
-	if not live then return true, false end
+	if not IsSearched(drain.key) then return true, false end
 	local g = GK.Learning.GroupState(drain.key)
 	if g then g.saturated = true end
 	local sweep = SweepStats()
@@ -590,6 +594,13 @@ function Scheduler.Settle(group, truncated, info)
 	local sweep = SweepStats()
 	sweep.startedAt = sweep.startedAt or GK.API.GetTime()
 	state.lastAnswerAt = time()
+
+	-- An answer for a group that is no longer searched (the bands changed, or the group went to another recruiter,
+	-- while it was on its way) is no visit: counted as one, it could end the sweep with a group never asked.
+	if not IsSearched(group.key) then
+		if not info.timedOut then sweep.queries = sweep.queries + 1 end
+		return "visited", false
+	end
 
 	-- A query that never answered: once more, then give it up for this sweep.
 	if info.timedOut then

@@ -292,8 +292,14 @@ function Controller.Act(candidate)
 	-- (offline, or the name changed), and the lead is dropped with a line in
 	-- chat saying why. Inside, and the next press contacts them as usual.
 	if GK.Actions.Plan(candidate).lookup then
-		local ok, reason = GK.Who.Lookup(candidate, function(level)
+		local ok, reason = GK.Who.Lookup(candidate, function(level, info)
 			if not GK.Queue.Contains(candidate.key) then return end
+			-- no answer is not "not found": the lead gets one more press before it is dropped
+			if info and info.timedOut and not candidate.lookupTimedOut then
+				candidate.lookupTimedOut = true
+				Controller.Notify()
+				return
+			end
 			if level then candidate.level = level end
 			local allowed = GK.Groups.LevelAllowed(level)
 			if allowed == false then

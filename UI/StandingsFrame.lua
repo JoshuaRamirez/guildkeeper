@@ -574,11 +574,7 @@ end
 -- ---------------------------------------------------------------------------
 
 local function FitButtonWidth(button, minWidth, pad)
-	local fs = button.GetFontString and button:GetFontString()
-	local sw = fs and fs.GetStringWidth and fs:GetStringWidth() or 0
-	local width = math.max(minWidth, math.ceil(sw + (pad or 18)))
-	button:SetWidth(width)
-	return width
+	return GK.Widgets.FitButton(button, minWidth, pad or 18)
 end
 
 local function SetPillActive(button, active)

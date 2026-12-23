@@ -87,6 +87,7 @@ local RefreshStrip
 local CachedModel
 local waitCheck             -- "Wait for the join" on the invite bar (2.7.0)
 local nextInviteKey = nil   -- the row the next /ginvite is for (2.7.0)
+local inviteBarClosed = false   -- closed by hand: an answer does not open it again
 local waitTickSeq = 0
 local OpenWaitingBar, AdvanceInvite
 local sortState = { key = nil, desc = false, ageSeq = 0, ageTicking = false }
@@ -481,6 +482,25 @@ local function StateFields(model, c, mark)
 	return RefreshModelClock(model, c)
 end
 
+--- The badge in front of a row: the invite's state, then No, then where the person came from.
+local function Badge(c, inviteState)
+	if inviteState and MARK_BADGE[inviteState] then return L[MARK_BADGE[inviteState]] end
+	-- No (2.8.2): he marked them, or their reply was a no; Info is the flyer.
+	if c.saidNo == true then return L["QUEUE_MARK_NO"] end
+	if c.isQuestion then return "[QUESTION]" end
+	return SOURCE_BADGE[c.source] or "[WHO]"
+end
+
+--- Whether the row may be whispered. Never a second cold recruitment template to someone who already whispered back;
+--- the inline Reply box is for custom conversation. The whisper gate (2.5.7): Msg and Info grey out until the last
+--- whisper is confirmed sent, and come back with the gate's notify.
+local function MayWhisper(c, isInboundReply)
+	if GK.Actions.WhisperBusy() or isInboundReply or (c.invite and c.invite.state) or c.saidNo == true then return false end
+	if c.source == "welcome" then return true end
+	local preview = GK.Actions.Preview(c)
+	return (preview and preview.willWhisper) and true or false
+end
+
 --- One display row for one candidate.
 local function RowModel(c)
 	local note = NoteFor(c)
@@ -488,17 +508,7 @@ local function RowModel(c)
 	-- row counts its time, and the row the next /ginvite is for is marked.
 	local mark = c.invite
 	local inviteState = mark and mark.state or nil
-	-- No (2.8.2): he marked them, or their reply was a no; Info is the flyer.
-	local saidNo = c.saidNo == true
-	local status = nil
-	if inviteState == "waiting" then
-		status = format(L["QUEUE_STATUS_WAITING"], Clock(time() - (mark.at or time())))
-	end
-	-- The whisper gate (2.5.7): Msg and Info grey out until the last whisper
-	-- is confirmed sent, and come back with the gate's notify.
-	local gated = GK.Actions.WhisperBusy()
 	local isInboundReply = (c.source == "reply" or c.isQuestion == true)
-	local preview = (c.source ~= "welcome" and not isInboundReply) and GK.Actions.Preview(c) or nil
 	local infoOk, infoBlockedAt = InfoState(c)
 	-- Removed from, or lately left, the guild (2026-12-04, Data/Departures.lua). A welcome is someone in
 	-- the guild again, so only marked, never held back.
@@ -512,19 +522,13 @@ local function RowModel(c)
 		className  = c.className or c.classToken,
 		source     = c.source or "who",
 		isQuestion = c.isQuestion or nil,
-		badge      = (inviteState and MARK_BADGE[inviteState] and L[MARK_BADGE[inviteState]])
-			or (saidNo and L["QUEUE_MARK_NO"])
-			or (c.isQuestion and "[QUESTION]" or (SOURCE_BADGE[c.source] or "[WHO]")),
-		saidNo     = saidNo or nil,
+		badge      = Badge(c, inviteState),
+		saidNo     = c.saidNo == true or nil,
 		inviteState = inviteState,
-		status     = status,
 		isNext     = (nextInviteKey ~= nil and c.key == nextInviteKey and not inviteState) or nil,
 		inbound    = (c.inbound or isInboundReply) and true or false,
 		note       = note,
-		-- Never send a second cold recruitment template to someone who already
-		-- whispered back; use the inline Reply box for custom conversation.
-		canWhisper = (not gated) and (not isInboundReply) and (not inviteState) and (not saidNo)
-			and ((preview and preview.willWhisper) or c.source == "welcome") or false,
+		canWhisper = MayWhisper(c, isInboundReply),
 		-- Inv on every row but a welcome, whose person is already in the guild
 		-- (2.5.17). The guild lead, 2026-11-20: "i still want my inv button
 		-- back". Inv puts /ginvite in the copy bar on Forever, so it is his
@@ -602,6 +606,51 @@ local function FindCandidate(key, name, realm)
 	return nil
 end
 
+--- Takes a row that is finished with off the queue and the questions, closes the Reply Bar if it was theirs, and
+--- redraws.
+local function RowDone(candidate)
+	GK.Queue.Remove(candidate.key)
+	RemoveQuestion(candidate.key)
+	if replyTargetKey == candidate.key then CloseReplyBar() end
+	GK.Controller.Notify()
+end
+
+--- Records a first contact made from a row: the contact history, the counts and what the search learns from.
+local function RecordFirstContact(candidate, templateId)
+	GK.Ledger.RecordContact(candidate, templateId)
+	GK.Stats.RecordSent(templateId, candidate.source)
+	if candidate.group then
+		local weekday, hour = GK.RealmTimeBucket()
+		GK.Learning.RecordContact(candidate.group, weekday, hour)
+	end
+end
+
+--- Adds `n` (1 when not given) to one of the session's totals.
+local function CountTotal(name, n)
+	local totals = GK.Controller.Totals()
+	totals[name] = (totals[name] or 0) + (n or 1)
+end
+
+--- Whether the row's person is in the guild already, by their contact record or the roster.
+local function AlreadyMember(candidate, keyId, entry)
+	if GK.Ledger.InGuild(entry) then return true end
+	if not GK.Observer.IsGuildMember then return false end
+	if GK.Observer.IsGuildMember(keyId) then return true end
+	local nameKey = GK.Ledger.PlayerKey(nil, candidate.name, candidate.realm)
+	return (nameKey and nameKey ~= keyId and GK.Observer.IsGuildMember(nameKey)) and true or false
+end
+
+--- On Forever the invite is the player's own /ginvite: puts it in the copy bar and says how to paste it.
+local function InviteByCopy(candidate, key, fullName)
+	local named = type(fullName) == "string" and fullName ~= "" and fullName ~= "?"
+	if named then GK.Actions.NoteInviteAttempt() end
+	if not named or not QueueFrame.PromptInvite(candidate.key or key) then
+		return false, format(L["INVITE_FAILED"], candidate.name or "?")
+	end
+	local copyKey, pasteKey = GK.CopyPasteKeys()
+	return true, format(L["INVITE_COPY_READY"], candidate.name or "?", copyKey, pasteKey)
+end
+
 --- Sends the recruiting whisper (or welcome) to a specific queued row.
 --- MUST be called from a hardware event.
 --- reach-audit: the row's Msg button is gone (2.8.1); kept for the tests of
@@ -652,20 +701,9 @@ function QueueFrame.WhisperRow(key)
 	local sent = GK.Actions.Whisper(candidate, template)
 	if not sent then return false, "whisper-failed" end
 
-	GK.Ledger.RecordContact(candidate, template.id)
-	GK.Stats.RecordSent(template.id, candidate.source)
-	if candidate.group then
-		local weekday, hour = GK.RealmTimeBucket()
-		GK.Learning.RecordContact(candidate.group, weekday, hour)
-	end
-
-	local totals = GK.Controller.Totals()
-	totals.whispers = (totals.whispers or 0) + 1
-
-	GK.Queue.Remove(candidate.key)
-	RemoveQuestion(candidate.key)
-	if replyTargetKey == candidate.key then CloseReplyBar() end
-	GK.Controller.Notify()
+	RecordFirstContact(candidate, template.id)
+	CountTotal("whispers")
+	RowDone(candidate)
 	return true
 end
 
@@ -688,10 +726,7 @@ function QueueFrame.InviteRow(key)
 
 	if candidate.source == "guildfinder" and candidate.clubFinderGUID and candidate.playerGUID then
 		local ok, reason = GK.GuildFinder.Accept(candidate)
-		if ok then
-			local totals = GK.Controller.Totals()
-			totals.invites = (totals.invites or 0) + 1
-		end
+		if ok then CountTotal("invites") end
 		return ok, reason
 	end
 
@@ -701,16 +736,9 @@ function QueueFrame.InviteRow(key)
 
 	local keyId = candidate.key
 		or GK.Ledger.ResolveKey(candidate.guid, candidate.name, candidate.realm)
-	local nameKey = GK.Ledger.PlayerKey(nil, candidate.name, candidate.realm)
 	local entry = keyId and GK.Ledger.Get(keyId)
-	local member = GK.Observer.IsGuildMember
-		and (GK.Observer.IsGuildMember(keyId)
-			or (nameKey and nameKey ~= keyId and GK.Observer.IsGuildMember(nameKey)))
-	if (entry and entry.joined) or member then
-		GK.Queue.Remove(candidate.key)
-		RemoveQuestion(candidate.key)
-		if replyTargetKey == candidate.key then CloseReplyBar() end
-		GK.Controller.Notify()
+	if AlreadyMember(candidate, keyId, entry) then
+		RowDone(candidate)
 		return false, format(L["INVITE_ALREADY"], candidate.name or "?")
 	end
 
@@ -718,17 +746,7 @@ function QueueFrame.InviteRow(key)
 	if candidate.invite then GK.InviteFlow.Rearm(candidate) end
 
 	local fullName = GK.TargetName(candidate.name, candidate.realm) or candidate.fullName or candidate.name
-	if GK.IsForever and GK.IsForever() then
-		if type(fullName) ~= "string" or fullName == "" or fullName == "?" then
-			return false, format(L["INVITE_FAILED"], candidate.name or "?")
-		end
-		GK.Actions.NoteInviteAttempt()
-		if not QueueFrame.PromptInvite(candidate.key or key) then
-			return false, format(L["INVITE_FAILED"], candidate.name or "?")
-		end
-		local copyKey, pasteKey = GK.CopyPasteKeys()
-		return true, format(L["INVITE_COPY_READY"], candidate.name or "?", copyKey, pasteKey)
-	end
+	if GK.IsForever and GK.IsForever() then return InviteByCopy(candidate, key, fullName) end
 
 	local invited = GK.Actions.Invite({
 		name = candidate.name,
@@ -740,25 +758,14 @@ function QueueFrame.InviteRow(key)
 	end
 
 	if candidate.source ~= "reply" and not candidate.isQuestion and not entry then
-		GK.Ledger.RecordContact(candidate, nil)
-		GK.Stats.RecordSent(nil, candidate.source)
-		if candidate.group then
-			local weekday, hour = GK.RealmTimeBucket()
-			GK.Learning.RecordContact(candidate.group, weekday, hour)
-		end
+		RecordFirstContact(candidate, nil)
 	end
 
 	if keyId then
 		GK.Ledger.RecordOutcome(keyId, "invited")
 	end
-
-	local totals = GK.Controller.Totals()
-	totals.invites = (totals.invites or 0) + 1
-
-	GK.Queue.Remove(candidate.key)
-	RemoveQuestion(candidate.key)
-	if replyTargetKey == candidate.key then CloseReplyBar() end
-	GK.Controller.Notify()
+	CountTotal("invites")
+	RowDone(candidate)
 	return true
 end
 
@@ -779,9 +786,8 @@ function QueueFrame.ReplyTo(key, text)
 	-- at a person's pace, which never comes near the server's limit; the gate
 	-- is for presses that can come faster than the server confirms.
 	GK.Controller.NoteActivity()
-	GK.API.SendChatMessage(text, "WHISPER", nil, target)
-	local totals = GK.Controller.Totals()
-	totals.whispers = (totals.whispers or 0) + 1
+	local sent = GK.Actions.WhisperTyped(text, target)
+	CountTotal("whispers", sent)
 	local resolvedKey = candidate.key or key
 	-- The row stays, whatever he sends (2.7.1): the guild lead, 2026-11-21,
 	-- "i dont want the row to dissapear when i msg them with reply or in the
@@ -974,17 +980,10 @@ local function BarExtraHeight()
 end
 
 local function FitButtonWidth(button, minWidth, pad)
-	local fs = button.GetFontString and button:GetFontString()
-	local sw = fs and fs.GetStringWidth and fs:GetStringWidth() or 0
-	button:SetWidth(math.max(minWidth, math.ceil(sw + (pad or 12))))
+	return GK.Widgets.FitButton(button, minWidth, pad or 12)
 end
 
-local function MeasureFontString(fs)
-	if not fs then return 0 end
-	local w = fs.GetUnboundedStringWidth and fs:GetUnboundedStringWidth() or 0
-	if w > 0 then return w end
-	return fs.GetStringWidth and fs:GetStringWidth() or 0
-end
+local MeasureFontString = GK.Widgets.TextWidth
 
 local function Utf8DropLastChar(s)
 	local n = #s
@@ -1190,6 +1189,8 @@ end
 OpenReplyBar = function(key)
 	local candidate = FindCandidate(key)
 	if not candidate or not replyBar then return false end
+	-- Reply again for the person being answered (Tab with one reply waiting, the row's button): what is typed stays
+	local same = barMode == "reply" and replyBar:IsShown() and replyTargetKey == (candidate.key or key)
 	promptSeq = promptSeq + 1
 	barMode = "reply"
 	inviteCommandValue = nil
@@ -1199,7 +1200,7 @@ OpenReplyBar = function(key)
 	ConfigureBarWidgets("reply")
 	replyBar:Show()
 	QueueFrame.Refresh()
-	replyBox:SetText("")
+	if not same then replyBox:SetText("") end
 	if replyBox.SetFocus then replyBox:SetFocus() end
 	return true
 end
@@ -1337,6 +1338,7 @@ function QueueFrame.PromptInvite(key, quiet)
 	promptSeq = promptSeq + 1
 	local seq = promptSeq
 	barMode = "invite"
+	inviteBarClosed = false
 	replyTargetKey = candidate.key or key
 	inviteCommandValue = GK.InviteCommandText(fullName)
 	EnsureCandidateTabVisible(candidate)
@@ -1424,6 +1426,7 @@ OpenWaitingBar = function(key)
 	if not replyBar then return false end
 	promptSeq = promptSeq + 1
 	barMode = "waiting"
+	inviteBarClosed = false
 	inviteCommandValue = nil
 	replyTargetKey = key
 	if replyBox then
@@ -1449,6 +1452,7 @@ end
 AdvanceInvite = function(doneKey)
 	if not QueueFrame.IsShown() then return false end
 	if barMode == "reply" then return false end   -- he is typing a reply: leave it
+	if inviteBarClosed then return false end      -- he closed the bar: only his next invite opens it
 	local nk = QueueFrame.NextInvite() or QueueFrame.NextInviteKey(doneKey)
 	nextInviteKey = nil
 	if nk and QueueFrame.PromptInvite(nk, true) then return true end
@@ -1485,6 +1489,12 @@ function QueueFrame.InviteNextNow()
 	if not nk then return false end
 	nextInviteKey = nil
 	return QueueFrame.PromptInvite(nk)
+end
+
+--- Cancel and Escape: the bar closes, and an answer to an invite still out does not bring it back.
+local function DismissBar()
+	if barMode == "waiting" or barMode == "invite" then inviteBarClosed = true end
+	CloseReplyBar()
 end
 
 CloseReplyBar = function()
@@ -2390,9 +2400,7 @@ local function Build()
 	replyCancel:SetPoint("BOTTOMRIGHT", replyBar, "BOTTOMRIGHT", 0, 2)
 	replyCancel:SetText(L["RULES_CANCEL"])
 	FitButtonWidth(replyCancel, 56, 14)
-	replyCancel:SetScript("OnClick", function()
-		CloseReplyBar()
-	end)
+	replyCancel:SetScript("OnClick", DismissBar)
 
 	-- "Wait for the join" (2.7.0): the same setting as the options panel's,
 	-- on the bar it changes. His rule: a mode gets a visible control.
@@ -2485,9 +2493,7 @@ local function Build()
 		end
 		SubmitActiveReply()
 	end)
-	replyBox:SetScript("OnEscapePressed", function()
-		CloseReplyBar()
-	end)
+	replyBox:SetScript("OnEscapePressed", DismissBar)
 
 	resizeGrip = CreateFrame("Button", nil, frame)
 	resizeGrip:SetSize(16, 16)
@@ -2682,7 +2688,8 @@ function QueueFrame:OnEnable()
 			row.replyAt = tonumber(entry and (entry.lastReplyAt or entry.repliedAt)) or time()
 		end
 		if wasActiveReply then
-			AdvanceOrCloseReplyBar(beforeList, beforePos, refusedKey)
+			-- words already typed are for this person: the bar never moves them to somebody else
+			if (replyBox:GetText() or "") == "" then AdvanceOrCloseReplyBar(beforeList, beforePos, refusedKey) end
 		elseif replyTargetKey == refusedKey then
 			CloseReplyBar()
 		end

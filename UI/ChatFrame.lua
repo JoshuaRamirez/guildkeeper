@@ -84,10 +84,12 @@ function UI.StatusText()
 		chat and L["CHAT_ON"] or L["CHAT_OFF"], combat and L["CHAT_ON"] or L["CHAT_OFF"])
 end
 
+local CLEAR_ARMED_FOR = 10
+
 --- "Clear now" asks once: the first press arms it and says so, a second press within ten seconds clears.
 function UI.ClearPressed(now)
 	now = now or time()
-	if page and page.clearArmed and now - page.clearArmed <= 10 then
+	if page and page.clearArmed and now - page.clearArmed <= CLEAR_ARMED_FOR then
 		page.clearArmed = nil
 		local n = CR.Clear(CR.db)
 		page.clear:SetText(L["CHAT_CLEAR"])
@@ -99,6 +101,12 @@ function UI.ClearPressed(now)
 	if page then
 		page.clearArmed = now
 		page.clear:SetText(L["CHAT_CLEAR_CONFIRM"])
+		-- the button stops asking when a press would no longer clear
+		GK.After(CLEAR_ARMED_FOR + 1, function()
+			if page.clearArmed ~= now then return end
+			page.clearArmed = nil
+			page.clear:SetText(L["CHAT_CLEAR"])
+		end)
 	end
 	return nil
 end
@@ -169,7 +177,8 @@ local function Build()
 		box:SetNumeric(true)
 		box:SetScript("OnShow", function(self) self:SetText(tostring(get())) end)
 		box:SetScript("OnEnterPressed", function(self)
-			set(tonumber(self:GetText()))
+			local typed = tonumber(self:GetText())   -- an emptied box changes nothing: a default would delete lines
+			if typed then set(typed) end
 			self:SetText(tostring(get()))
 			self:ClearFocus()
 			UI.Refresh()

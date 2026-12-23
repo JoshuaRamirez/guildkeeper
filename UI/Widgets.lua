@@ -12,6 +12,53 @@ local Widgets = {}
 GK.Widgets = Widgets
 
 -- ---------------------------------------------------------------------------
+-- How wide words are, and a button as wide as its words
+-- ---------------------------------------------------------------------------
+
+--- The width of a font string's words, uncut: what they need, where the client can say it, else what they take up now.
+--- 0 with no font string.
+---@param fs WoWFontString|nil
+---@return number
+function Widgets.TextWidth(fs)
+	if not fs then return 0 end
+	local w = fs.GetUnboundedStringWidth and fs:GetUnboundedStringWidth() or 0
+	if w > 0 then return w end
+	return fs.GetStringWidth and fs:GetStringWidth() or 0
+end
+
+--- Makes a button as wide as its words and `pad`, never under `minWidth`. Returns the width.
+function Widgets.FitButton(button, minWidth, pad)
+	local fs = button.GetFontString and button:GetFontString()
+	local width = math.max(minWidth, math.ceil(Widgets.TextWidth(fs) + pad))
+	button:SetWidth(width)
+	return width
+end
+
+--- The fill and border of a bar on the screen (the recruiting bar and the Roster bar): gold when something is ready
+--- for a press, slate when nothing is.
+function Widgets.PaintBar(bar, ready)
+	if ready then
+		bar:SetBackdropColor(0.20, 0.15, 0.03, 0.94)
+		bar:SetBackdropBorderColor(1.0, 0.82, 0.0, 1.0)
+	else
+		bar:SetBackdropColor(0.08, 0.08, 0.11, 0.90)
+		bar:SetBackdropBorderColor(0.55, 0.55, 0.60, 0.95)
+	end
+end
+
+--- Gives a row of a scrolled list of boxes the line `index`. A box with the cursor in it is never redrawn, so one that
+--- now belongs to another line loses the cursor first: its old words would be written over that line at the next key.
+function Widgets.HoldLine(row, index)
+	if row.index ~= index and row.editor:HasFocus() then row.editor:ClearFocus() end
+	row.index = index
+end
+
+--- Takes the cursor out of every box, before lines are removed or moved.
+function Widgets.LeaveBoxes(rows)
+	for _, row in ipairs(rows) do row.editor:ClearFocus() end
+end
+
+-- ---------------------------------------------------------------------------
 -- A box that holds one whisper (2.5.9)
 -- ---------------------------------------------------------------------------
 

@@ -65,7 +65,7 @@ function Contribution:OnInit()
 			GK.Print(format("  [%d]%s %d/%d  %s", template.id,
 				template.enabled == false and " (off)" or "",
 				stat and stat.joins or 0, stat and stat.sent or 0,
-				(template.text or ""):sub(1, 60)))
+				GK.Text.Cut(template.text or "", 60)))
 		end
 	end)
 
@@ -81,7 +81,7 @@ function Contribution:OnInit()
 		local rows = GK.Stats.Templates()
 		for i = 1, math.min(5, #rows) do
 			local row = rows[i]
-			GK.Print(format("  %d/%d  %s", row.joins, row.sent, (row.text or ""):sub(1, 50)))
+			GK.Print(format("  %d/%d  %s", row.joins, row.sent, GK.Text.Cut(row.text or "", 50)))
 		end
 	end)
 
@@ -202,7 +202,9 @@ function Contribution:OnInit()
 			local oneKey = GK.Ledger.PlayerKey(nil, oneWord, normRealm)
 			if (twoKey and GK.Ledger.Get(twoKey))
 				or GK.Census.Find(twoWord)
-				or (w2:match("^[A-Z]") and GK.IsValidCharacterName(twoWord)
+				or (twoKey and GK.Ledger.GetNote(twoKey))
+				-- a capital in any alphabet: a letter past ASCII that has a small form
+				or ((w2:match("^[A-Z]") or (w2:byte(1) >= 128 and w2:lower() ~= w2)) and GK.IsValidCharacterName(twoWord)
 					and not (oneKey and GK.Ledger.Get(oneKey))) then
 				return twoWord, tail or ""
 			end
@@ -385,6 +387,7 @@ function Contribution:OnInit()
 		GK.Print(format("  invite errors: %s",
 			total > 0 and table.concat(errors, " ") or "none seen"))
 		GK.Print(format("  unreadable system messages: %d", GK.Observer.UnreadableSystemMessages()))
+		GK.Print(format("  unreadable whispers: %d", GK.Observer.UnreadableWhispers()))
 
 		local progress = GK.Scheduler.Progress()
 		GK.Print(format("  sweep %d, %d/%d groups seen, %d saturated",

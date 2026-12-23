@@ -173,7 +173,9 @@ local function NewPanel(pageIndex)	local PAGE = PAGES[pageIndex]
 	--- ONE selection across the page. Only one list is visible at a time now, so
 	--- there is only ever one highlighted row, and the editor below it is
 	--- unambiguously about that row.
-	local selected = { section = nil, id = nil, index = nil }
+	--- `text` is a greeting's words as last read or written: a greeting has no id, and its place in the pool changes
+	--- when a settings push replaces the pool (Locate).
+	local selected = { section = nil, id = nil, index = nil, text = nil }
 
 	local function IsPitchPool() return PAGE.key == "pitch" end
 
@@ -200,16 +202,40 @@ local function NewPanel(pageIndex)	local PAGE = PAGES[pageIndex]
 		return out
 	end
 
+	local function SelectedChannel()
+		return selected.section and PAGE.sections[selected.section].channel or nil
+	end
+
+	--- Keeps the words of the greeting just selected or written.
+	local function Remember()
+		local channel = SelectedChannel()
+		selected.text = channel and selected.index and GK.Templates.Welcome(channel)[selected.index] or nil
+	end
+
+	--- Finds the selected greeting again by its words when its place holds another one (a pool pushed by an officer
+	--- while a line is being typed): the next keystroke would overwrite whatever line stands there now. A line that is
+	--- gone is no longer selected, and nothing is written.
+	local function Locate()
+		local channel = SelectedChannel()
+		if not channel or not selected.index then return end
+		local pool = GK.Templates.Welcome(channel)
+		if pool[selected.index] == selected.text then return end
+		selected.index = nil
+		for i = 1, #pool do
+			if pool[i] == selected.text then
+				selected.index = i
+				return
+			end
+		end
+	end
+
 	local function SelectedEntry()
 		if not selected.section then return nil end
 		if IsPitchPool() then
 			return selected.id and GK.Templates.Get(selected.id) or nil
 		end
+		Locate()
 		return selected.index and Entries(selected.section)[selected.index] or nil
-	end
-
-	local function SelectedChannel()
-		return selected.section and PAGE.sections[selected.section].channel or nil
 	end
 
 	--- Writes the editor's text straight to the template it belongs to.
@@ -244,6 +270,7 @@ local function NewPanel(pageIndex)	local PAGE = PAGES[pageIndex]
 			ok, reason = GK.Templates.SetText(selected.id, text)
 		else
 			ok, reason = GK.Templates.SetWelcome(SelectedChannel(), selected.index, text)
+			Remember()
 		end
 		committing = false
 
@@ -558,12 +585,12 @@ local function NewPanel(pageIndex)	local PAGE = PAGES[pageIndex]
 			for _, entry in ipairs(GK.Stats.Templates()) do stats[entry.id] = entry end
 		end
 
+		local template = SelectedEntry()   -- before the rows: it settles which one is highlighted
 		local fit = RowsThatFit()
 		for s = 1, #sections do
 			RefreshSection(s, sections[s], pitch, stats, fit)
 		end
 
-		local template = SelectedEntry()
 		if template and not editor:HasFocus() then
 			editorCap.Set(template.text or "")
 			editor:SetCursorPosition(0)
@@ -585,6 +612,7 @@ local function NewPanel(pageIndex)	local PAGE = PAGES[pageIndex]
 		selected.section = row and row.section or nil
 		selected.id = row and row.templateId or nil
 		selected.index = row and row.index or nil
+		Remember()
 		editor:ClearFocus()
 		Refresh()
 	end
@@ -601,6 +629,7 @@ local function NewPanel(pageIndex)	local PAGE = PAGES[pageIndex]
 			selected.section = active
 			selected.id = first.id
 			selected.index = first.index
+			Remember()
 		end
 	end
 
@@ -620,6 +649,7 @@ local function NewPanel(pageIndex)	local PAGE = PAGES[pageIndex]
 			}
 			GK.Templates.AddWelcome(channel, L[STARTER[channel] or "TPL_NEW_WELCOME"])
 			selected.index = #GK.Templates.Welcome(channel)
+			Remember()
 		end
 	end
 
@@ -1004,9 +1034,7 @@ local function NewPanel(pageIndex)	local PAGE = PAGES[pageIndex]
 		frame = GK.CanvasPage(name, WIDTH, height + 50, L[PAGE.label])
 
 		local function FitButtonWidth(button, minWidth, pad)
-			local fs = button.GetFontString and button:GetFontString()
-			local sw = fs and fs.GetStringWidth and fs:GetStringWidth() or 0
-			button:SetWidth(math.max(minWidth, math.ceil(sw + (pad or 16))))
+			return GK.Widgets.FitButton(button, minWidth, pad or 16)
 		end
 
 		-- The bottom furniture first, because the list anchors to it.
@@ -1152,7 +1180,7 @@ local function NewPanel(pageIndex)	local PAGE = PAGES[pageIndex]
 				-- that hid them would not add up.
 				GK.Templates.Remove(selected.id)
 			else
-				if not selected.index then return end
+				if not SelectedEntry() then return end
 				GK.Templates.RemoveWelcome(channel, selected.index)
 			end
 
@@ -1391,7 +1419,7 @@ local function NewInfoPanel()
 			else
 				lines[1] = ""   -- the last box empties rather than goes
 			end
-			row.editor:ClearFocus()
+			GK.Widgets.LeaveBoxes(rows)
 			Save(lines)
 			Refresh()
 		end)
@@ -1413,7 +1441,7 @@ local function NewInfoPanel()
 			local index = offset + i
 			if i <= fit and lines[index] then
 				local row = Row(i)
-				row.index = index
+				GK.Widgets.HoldLine(row, index)
 				row.label:SetText(format(L["TPL_INFO_WHISPER"], index))
 				if not row.editor:HasFocus() then
 					row.cap.Set(lines[index])
@@ -1436,9 +1464,7 @@ local function NewInfoPanel()
 	frame = GK.CanvasPage("GuildKeeperTemplatesInfo", WIDTH, INFO_HEIGHT, L["TPL_POOL_INFO"])
 
 	local function FitButtonWidth(button, minWidth, pad)
-		local fs = button.GetFontString and button:GetFontString()
-		local sw = fs and fs.GetStringWidth and fs:GetStringWidth() or 0
-		button:SetWidth(math.max(minWidth, math.ceil(sw + (pad or 16))))
+		return GK.Widgets.FitButton(button, minWidth, pad or 16)
 	end
 
 	local intro = GK.Style.Text(frame, "BODY")

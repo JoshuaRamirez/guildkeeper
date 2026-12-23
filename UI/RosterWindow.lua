@@ -71,19 +71,46 @@ local function IsFiniteNumber(v)
 	return type(v) == "number" and v == v and math.abs(v) ~= math.huge and math.abs(v) <= 10000
 end
 
+-- Windows first built during a fight: { path, point, relPoint, x, y } by window, put in their saved place when it ends.
+local waiting = {}
+local waitsForPeace = false
+
+local function PlaceWaiting()
+	local list = waiting
+	waiting = {}
+	for target, a in pairs(list) do RosterWindow.RestorePosition(target, a[1], a[2], a[3], a[4], a[5]) end
+end
+
+--- In combat: a window with no place yet is drawn at its default (one without an anchor is not drawn at all), and goes
+--- to its saved place once the fight is over.
+local function PlaceLater(target, ...)
+	local _, point, relPoint, x, y = ...
+	local protected = target.IsProtected and target:IsProtected()
+	if not protected and not target:GetPoint(1) then target:SetPoint(point, UIParent, relPoint, x, y) end
+	waiting[target] = { ... }
+	if waitsForPeace then return end
+	waitsForPeace = true
+	GK.On("PLAYER_REGEN_ENABLED", PlaceWaiting)
+end
+
 --- Saves `target`'s anchor point as a validated scalar string in `settingPath`.
 function RosterWindow.SavePosition(target, settingPath)
 	if not (target and target.GetPoint and type(settingPath) == "string") then return false end
 	local point, _, relPoint, x, y = target:GetPoint(1)
 	if not (ANCHOR_POINTS[point] and ANCHOR_POINTS[relPoint]) then return false end
 	if not (IsFiniteNumber(x) and IsFiniteNumber(y)) then return false end
+	waiting[target] = nil   -- moved by hand since: that place stands
 	local encoded = format("%s,%s,%d,%d", point, relPoint, math.floor(x + 0.5), math.floor(y + 0.5))
 	return GK.Config.Set(settingPath, encoded) == true
 end
 
 --- Restores `target`'s anchor point from `settingPath`, falling back to default on empty/invalid.
 function RosterWindow.RestorePosition(target, settingPath, defaultPoint, defaultRelPoint, defaultX, defaultY)
-	if not target or GK.API.InCombatLockdown() then return false end
+	if not target then return false end
+	if GK.API.InCombatLockdown() then
+		PlaceLater(target, settingPath, defaultPoint, defaultRelPoint, defaultX, defaultY)
+		return false
+	end
 	if target.SetClampedToScreen then target:SetClampedToScreen(true) end
 	local raw = GK.Config.Get(settingPath)
 	local p, rp, sx, sy
@@ -104,12 +131,7 @@ end
 -- Helpers
 -- ---------------------------------------------------------------------------
 
-local function MeasureText(fs)
-	if not fs then return 0 end
-	local w = fs.GetUnboundedStringWidth and fs:GetUnboundedStringWidth() or 0
-	if w > 0 then return w end
-	return fs.GetStringWidth and fs:GetStringWidth() or 0
-end
+local MeasureText = GK.Widgets.TextWidth
 
 local function SpecFor(tabKey)
 	for i = 1, #TABS do

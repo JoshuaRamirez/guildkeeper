@@ -72,7 +72,7 @@ local function SetOne(db, path, value, refused)
 		return
 	end
 	local ok = GK.Config.Set(path, value)
-	if not ok then refused[#refused + 1] = path end
+	if not ok then refused[#refused + 1] = { path = path, value = value } end
 end
 
 --- Takes a recruiter setup in. Returns the lines saying what changed.
@@ -87,6 +87,12 @@ function Setup.Apply(db, data)
 	end
 	for _, k in ipairs(LEDGER_KEYS) do
 		if type(data.ledger) == "table" then SetOne(db, "ledger." .. k, data.ledger[k], refused); settings = settings + 1 end
+	end
+	-- a pair (lowest and highest) can be refused only because its other half was still the old one: once more
+	local again = refused
+	refused = {}
+	for _, r in ipairs(again) do
+		if not GK.Config.Set(r.path, r.value) then refused[#refused + 1] = r.path end
 	end
 	local pitches = 0
 	for _, pool in ipairs(POOLS) do

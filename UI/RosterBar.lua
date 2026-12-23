@@ -51,8 +51,6 @@ local autoHidden = false
 
 local WIDTH_MIN, WIDTH_MAX, HEIGHT = 220, 560, 32
 local CHROME_X = 44           -- 5 left + 3 gap + 26 R + 5 right + 5 spare
-local CONFIRM_SECONDS = 8
-RosterBar.CONFIRM_SECONDS = CONFIRM_SECONDS
 --- Docked at the left edge below the recruiting bar (LEFT 20,120), with room for its totals line, so the two never
 --- overlap (9 Dec 2026: both sat in the middle of an officer's screen).
 RosterBar.DEFAULT_ANCHOR = { "LEFT", "LEFT", 20, 60 }
@@ -74,12 +72,7 @@ local ORDER = {
 }
 RosterBar.ORDER = ORDER
 
-local function MeasureText(fs)
-	if not fs then return 0 end
-	local w = fs.GetUnboundedStringWidth and fs:GetUnboundedStringWidth() or 0
-	if w > 0 then return w end
-	return fs.GetStringWidth and fs:GetStringWidth() or 0
-end
+local MeasureText = GK.Widgets.TextWidth
 
 -- ---------------------------------------------------------------------------
 -- What the next click does
@@ -215,6 +208,7 @@ end
 local CACHE_SECONDS = 60
 RosterBar.ROSTER_GAP = 10   -- seconds: a roster update works the next click out again at most this often (0.15.2)
 local cachedAt = nil
+local ticking = false -- the press gap's countdown has its next second booked
 local stale = false   -- the roster changed since the next click was worked out
 local cacheUntil = nil   -- the soonest end of a timed exception, when sooner than the cache's own minute
 
@@ -228,6 +222,11 @@ end
 --- the next roster update at least ROSTER_GAP seconds after the last working-out, not at every one (round 2).
 function RosterBar.MarkStale()
 	stale = true
+end
+
+--- Whether the button holds somebody to press for now (not one still waiting for the roster).
+function RosterBar.Ready()
+	return current ~= nil and not current.locked
 end
 
 --- Works out the next click and draws the bar. Not in combat: then the bar keeps what it shows, and the redraw is
@@ -260,7 +259,14 @@ function RosterBar.Refresh()
 		gapWait = current.list.GapLeft(GK.API.GetTime())
 		if gapWait > 0 then
 			SetAction(format(L["MEMBERS_NEXT_IN"], gapWait), "", false)
-			GK.After(1, RosterBar.Refresh)
+			-- one countdown, however many redraws the gap sees: each redraw used to start another
+			if not ticking then
+				ticking = true
+				GK.After(1, function()
+					ticking = false
+					RosterBar.Refresh()
+				end)
+			end
 		else
 			SetAction(current.label, current.list.MacroFor(current.name), true)
 		end
@@ -269,15 +275,7 @@ function RosterBar.Refresh()
 	end
 
 	-- the border says at a glance whether anything is ready
-	if not RosterBar.skinnedBackdrop then
-		if current and not current.locked then
-			bar:SetBackdropColor(0.20, 0.15, 0.03, 0.94)
-			bar:SetBackdropBorderColor(1.0, 0.82, 0.0, 1.0)
-		else
-			bar:SetBackdropColor(0.08, 0.08, 0.11, 0.90)
-			bar:SetBackdropBorderColor(0.55, 0.55, 0.60, 0.95)
-		end
-	end
+	if not RosterBar.skinnedBackdrop then GK.Widgets.PaintBar(bar, RosterBar.Ready()) end
 
 	local extra = 0
 	local line = RosterBar.RunLine()
@@ -315,8 +313,6 @@ end
 -- The press
 -- ---------------------------------------------------------------------------
 
-local function RequestRoster() GK.API.GuildRoster() end
-
 --- After the secure click ran its macro: the person is pressed on the page's list, the button locks, and the roster
 --- is asked for, so the change can be seen. Exposed for the suite (the secure macro itself is the client's).
 function RosterBar.AfterPress()
@@ -335,15 +331,9 @@ function RosterBar.AfterPress()
 	cachedAt = nil
 	RosterBar.Refresh()
 	GK.Print(L["DEMOTE_SENT"], sent)
-	local at = list.pending and list.pending.at
-	GK.After(1, RequestRoster)
-	GK.After(CONFIRM_SECONDS, function()
-		if list.pending and list.pending.name == did.name and list.pending.at == at then
-			list.MarkUnconfirmed(did.name)
-			GK.Print(L["MEMBERS_UNCONFIRMED"], did.name)
-			cachedAt = nil
-			RosterBar.Refresh()
-		end
+	list.Follow(function()
+		cachedAt = nil
+		RosterBar.Refresh()
 	end)
 	if GK.Diagnostics and GK.Diagnostics.Note then GK.Diagnostics.Note("rosterbar.press", GK.ClockMs() - started) end
 	return true
@@ -448,8 +438,7 @@ local function Build()
 	end)
 	bar:SetClampedToScreen(true)
 	bar:SetBackdrop(BACKDROP_SPEC)
-	bar:SetBackdropColor(0.08, 0.08, 0.11, 0.90)
-	bar:SetBackdropBorderColor(0.55, 0.55, 0.60, 0.95)
+	GK.Widgets.PaintBar(bar, false)
 	local a = RosterBar.DEFAULT_ANCHOR
 	if not (GK.RosterWindow and GK.RosterWindow.RestorePosition(bar, "ui.rosterButtonPos", a[1], a[2], a[3], a[4])) then
 		if not (bar.GetPoint and bar:GetPoint(1)) then bar:SetPoint(a[1], UIParent, a[2], a[3], a[4]) end
@@ -486,7 +475,8 @@ local function Build()
 	end)
 	action:SetScript("OnEnter", function(self)
 		GameTooltip:SetOwner(self, "ANCHOR_TOP")
-		GameTooltip:AddLine(current and current.label or L["ROSTERBAR_CLEAR"], 1, 1, 1)
+		-- the button's own words: while a press is waited on it said "Roster clear" here
+		GameTooltip:AddLine(self:GetText() or L["ROSTERBAR_CLEAR"], 1, 1, 1)
 		GameTooltip:AddLine(L["ROSTERBAR_ACTION_TIP"], 0.7, 0.7, 0.7, true)
 		GameTooltip:Show()
 	end)
@@ -495,15 +485,18 @@ local function Build()
 	GK.RegisterAttributeDriver(action, "type", "[combat] nil; macro")
 	-- a press on a page's button (or this one) empties this button's command in the same click: the two secure
 	-- buttons work the same lists and must never both hold the same command
+	-- the same when the picks change on a page: whoever was unticked there must leave this button at once
+	local function Reconsider()
+		cachedAt = nil
+		if not GK.API.InCombatLockdown() then
+			action:SetAttribute("macrotext", "")
+			action:Disable()
+		end
+		RosterBar.Refresh()   -- does nothing while the bar is switched off
+	end
 	for _, spec in ipairs(ORDER) do
-		spec.list().Listen(function()
-			cachedAt = nil
-			if not GK.API.InCombatLockdown() then
-				action:SetAttribute("macrotext", "")
-				action:Disable()
-			end
-			if bar and bar:IsShown() then RosterBar.Refresh() end
-		end)
+		spec.list().Listen(Reconsider)
+		spec.list().Watch(Reconsider)
 	end
 
 	status = bar:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")

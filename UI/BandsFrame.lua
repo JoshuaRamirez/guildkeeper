@@ -56,6 +56,7 @@ local frame, settingsPane, bandWidgets
 local rows, emptyText, lowBox, highBox, gapText, modeText, useBands, slider
 local selText, selButtons, fromBox, toBox, everyBox, undoButton, fromHere
 local minLevelBox, maxLevelBox, maxLevelHint, unguildedBox, across, splitLevels, useBandsSettings
+local chatWatch, chatPhrases
 local activeTab = 1
 
 -- The selection (2.5.8): band keys ("low-high", Groups.BandKey) that are
@@ -275,6 +276,13 @@ local function SyncSettingsControls()
 	if splitLevels then
 		splitLevels:SetChecked(GK.Config.Get("scan.splitFullLevels") ~= false)
 	end
+	if chatWatch then
+		chatWatch:SetChecked(GK.Config.Get("chatWatchEnabled") and true or false)
+		if not chatPhrases:HasFocus() then
+			chatPhrases:SetText(GK.ChatWatch.KeywordText())
+			chatPhrases:SetCursorPosition(0)
+		end
+	end
 	local manual = not GK.Groups.IsAdaptive()
 	if useBandsSettings then useBandsSettings:SetChecked(manual) end
 	if useBands then useBands:SetChecked(manual) end
@@ -398,9 +406,7 @@ local function TrackBand(widget)
 end
 
 local function FitButtonWidth(button, minWidth, pad)
-	local fs = button.GetFontString and button:GetFontString()
-	local sw = fs and fs.GetStringWidth and fs:GetStringWidth() or 0
-	button:SetWidth(math.max(minWidth, math.ceil(sw + (pad or 16))))
+	return GK.Widgets.FitButton(button, minWidth, pad or 16)
 end
 
 local function NumericBox(width, parent)
@@ -481,6 +487,40 @@ end
 -- ---------------------------------------------------------------------------
 -- Tab 1: Settings
 -- ---------------------------------------------------------------------------
+
+--- The public chat watch (22 Dec 2026): on by default, and until now its switch and its phrases could be reached
+--- only by typed commands, where a mode belongs on the page it affects. `header` is the section's heading.
+local function BuildChatWatch(header)
+	chatWatch = MakeCheck(settingsPane, "GuildKeeperBandsChatWatch", L["OPT_CHAT_WATCH"], function(self)
+		local ok, reason = GK.Config.Set("chatWatchEnabled", self:GetChecked() and true or false)
+		if not ok and reason then GK.Warn(reason) end
+		Refresh()
+	end, L["OPT_CHAT_WATCH"], L["OPT_CHAT_WATCH_TIP"])
+	chatWatch:SetPoint("TOPLEFT", header, "BOTTOMLEFT", -4, -6)
+
+	local label = GK.Style.Text(settingsPane, "LABEL", L["OPT_CHAT_PHRASES"])
+	label:SetPoint("TOPLEFT", chatWatch, "BOTTOMLEFT", 28, -8)
+
+	chatPhrases = GK.CreateFrame("EditBox", nil, settingsPane, "InputBoxTemplate")
+	chatPhrases:SetHeight(20)
+	chatPhrases:SetPoint("LEFT", label, "RIGHT", 14, 0)
+	chatPhrases:SetPoint("RIGHT", settingsPane, "RIGHT", -12, 0)
+	chatPhrases:SetAutoFocus(false)
+	chatPhrases:SetJustifyH("LEFT")
+	AttachTip(chatPhrases, L["OPT_CHAT_PHRASES"], L["OPT_CHAT_PHRASES_TIP"])
+	local function Show() chatPhrases:SetText(GK.ChatWatch.KeywordText()) end
+	chatPhrases:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+	chatPhrases:SetScript("OnEscapePressed", function(self)
+		Show()
+		self:ClearFocus()
+	end)
+	-- saved only when something was typed, so opening the box changes nothing
+	chatPhrases:SetScript("OnEditFocusLost", function(self)
+		if self:GetText() ~= GK.ChatWatch.KeywordText() then GK.ChatWatch.SetKeywordText(self:GetText()) end
+		Show()
+		self:SetCursorPosition(0)
+	end)
+end
 
 local function BuildSettingsTab(topOffset)
 	settingsPane = CreateFrame("Frame", nil, frame)
@@ -570,6 +610,8 @@ local function BuildSettingsTab(topOffset)
 	explain:SetJustifyV("TOP")
 	explain:SetWordWrap(true)
 	explain:SetText(L["BAND_SETTINGS_EXPLAIN"])
+
+	BuildChatWatch(MakeHeader(L["BAND_HEADER_CHAT"], explain, -24, -10))
 end
 
 -- ---------------------------------------------------------------------------
@@ -914,6 +956,8 @@ function UI.Widgets()
 		across = across,
 		splitLevels = splitLevels,
 		useBandsSettings = useBandsSettings,
+		chatWatch = chatWatch,
+		chatPhrases = chatPhrases,
 		useBands = useBands,
 		modeText = modeText,
 		fromHere = fromHere,

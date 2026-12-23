@@ -101,7 +101,8 @@ local function Read(text, i, depth)
 		local semi = text:find(";", i + 1, true)
 		if not semi then return nil end
 		local n = tonumber(text:sub(i + 1, semi - 1))
-		if not n then return nil end
+		-- never written (Write), so never read: "nan" from another player's GuildKeeper would raise as a table key
+		if not n or n ~= n or n == math.huge or n == -math.huge then return nil end
 		return n, semi + 1
 	elseif c == "T" then
 		return true, i + 1

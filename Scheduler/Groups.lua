@@ -219,6 +219,10 @@ function Groups.ReachableKeys()
 	for _, class in ipairs(GK.GetClassList() or {}) do
 		for _, band in ipairs(Groups.ManualBands(true)) do
 			keys[Groups.Key(class.token, band.low, band.high)] = true
+			-- the band as it is searched, cut to the search window (LevelBands)
+			local low = math.max(band.low, GK.Config.Get("scan.minLevel"))
+			local high = math.min(band.high, Groups.MaxLevel())
+			if low <= high then keys[Groups.Key(class.token, low, high)] = true end
 		end
 	end
 

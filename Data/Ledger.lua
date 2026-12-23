@@ -377,14 +377,7 @@ local function ClipReply(text)
 	if GK.API and GK.API.IsSecret and GK.API.IsSecret(text) then return nil end
 	text = text:gsub("^%s+", ""):gsub("%s+$", "")
 	if text == "" then return nil end
-	if #text <= REPLY_TEXT_MAX then return text end
-	local cut = REPLY_TEXT_MAX
-	while cut > 0 do
-		local nextByte = text:byte(cut + 1)
-		if not nextByte or nextByte < 0x80 or nextByte >= 0xC0 then break end
-		cut = cut - 1
-	end
-	return text:sub(1, cut)
+	return GK.Text.Cut(text, REPLY_TEXT_MAX)
 end
 
 Ledger.ClipReply = ClipReply
@@ -543,6 +536,46 @@ end
 
 Ledger.Demote = Demote
 
+--- When this person last left the guild, if nothing shows them back in it since: by their own record, or by the
+--- guild's event log (Data/Departures.lua), which also knows who left while this computer was off. Nil otherwise.
+local function DepartedAt(entry)
+	if entry.left then return entry.leftAt or math.huge end
+	local D = GK.Departures
+	local key = D and D.Key(entry.name)
+	if not key then return nil end
+	local since, last = math.max(entry.joinedAt or 0, entry.backAt or 0), nil
+	for _, store in ipairs({ D.Quits() or false, D.Kicks() or false }) do
+		local rec = store and store[key]
+		local at = type(rec) == "table" and tonumber(rec.at) or nil
+		if at and at > since and at > (last or 0) then last = at end
+	end
+	return last
+end
+
+--- Whether their record says they are in the guild now: `joined` stays when somebody leaves, since the counts need
+--- it, so it does not say so by itself. The roster is the caller's to ask as well.
+function Ledger.InGuild(entry)
+	return entry and entry.joined and DepartedAt(entry) == nil or false
+end
+
+--- Whether nothing of theirs waits for an answer: they are in the guild, have an invite out, said no, declined, or
+--- are in another guild. The invite of a membership that has ended is not one that is out.
+function Ledger.Settled(entry)
+	if entry.refused or entry.declined or entry.guilded or Ledger.InGuild(entry) then return true end
+	return entry.invited and (entry.invitedAt or 0) >= (DepartedAt(entry) or 0) or false
+end
+
+--- Whether forgetting this person would let Recruiting ask somebody who has answered already: they joined, declined,
+--- are in a guild, or wait for a reply. (A reply closed before 2.6.1 has no `replyClosedAt`; it is closed all the same.)
+function Ledger.DoorClosed(entry)
+	return entry.joined or entry.declined or entry.guilded or Ledger.ReplyWaits(entry) or false
+end
+
+--- Whether a reply of theirs still waits for the player.
+function Ledger.ReplyWaits(entry)
+	return entry.replyState ~= nil and entry.replyState ~= "closed" and not entry.replyClosedAt
+end
+
 --- Removes one entry, keeping the count, the full count and the lookups right. Returns 1, or 0 when it is not there.
 --- The trim's (Data/Trim.lua): the caller decides who may go.
 function Ledger.Remove(bucket, key)
@@ -582,8 +615,10 @@ end
 --- So the count of FULL entries is tracked rather than recomputed, the sort
 --- happens only when that count exceeds the threshold, and it then demotes
 --- down to a margin below it so the next several hundred presses do no work at
---- all.
+--- all. Deletion has a margin for the same reason, a small one: at the cap, every new contact sorted the whole
+--- history and wrote its warning in chat.
 local MARGIN = 0.9
+local DELETE_MARGIN = 0.99
 
 function Ledger.EnforceCap(bucket)
 	local detailLimit = GK.Config.Get("ledger.detailEntries")
@@ -594,6 +629,10 @@ function Ledger.EnforceCap(bucket)
 	local needsDemote = bucket.fullCount > detailLimit
 	local needsDelete = bucket.count > hardLimit
 	if not needsDemote and not needsDelete then return end
+	-- People who may be asked again anyway are forgotten first: losing one who declined, or one whispered last week,
+	-- is what gets somebody whispered twice.
+	local freeBefore = GK.Config.Get("ledger.recontactEnabled")
+		and time() - GK.Config.Get("ledger.recontactDays") * 86400 or -math.huge
 
 	local ordered = {}
 	for key, entry in pairs(bucket.entries) do
@@ -619,7 +658,15 @@ function Ledger.EnforceCap(bucket)
 	end
 
 	if needsDelete then
-		local deleteCount = bucket.count - hardLimit
+		for i = 1, #ordered do
+			local row = ordered[i]
+			row.held = (row.at >= freeBefore or Ledger.DoorClosed(bucket.entries[row.key])) and 1 or 0
+		end
+		table.sort(ordered, function(a, b)
+			if a.held ~= b.held then return a.held < b.held end
+			return a.at < b.at
+		end)
+		local deleteCount = bucket.count - math.ceil(hardLimit * DELETE_MARGIN)
 		local deleted = 0
 		local idx = indices[bucket]
 		for i = 1, #ordered do
@@ -823,7 +870,7 @@ function Ledger.Summary(guildKey)
 		-- field, produced a wrong figure in the guide before it was noticed
 		-- here.
 		if entry.joined then
-			summary.inGuild = summary.inGuild + 1
+			if Ledger.InGuild(entry) then summary.inGuild = summary.inGuild + 1 end
 			if entry.joinedAt then summary.joined = summary.joined + 1 end
 		end
 

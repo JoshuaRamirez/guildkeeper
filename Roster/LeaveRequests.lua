@@ -5,14 +5,14 @@ select(2, ...).Loaded[#select(2, ...).Loaded + 1] = "Roster/LeaveRequests.lua" -
 -- The guild lead, 2026-12-08, after two letters ("To boot or not to boot": a week's vacation, maybe no internet,
 -- "Please do not boot us"; and "Aldric Stone is my brother ... in the hospital, please don't kick him <3"): "did this
 -- work in my addon are they added to an exclusion ... can u make sure everyone is on the exception list". Nothing
--- acted on such a letter: GuildKeeper GM recorded its sender and subject only (Tracking/GoldLedger.lua, LETTERS).
+-- acted on such a letter: the gold ledger recorded its sender and subject only (Tracking/GoldLedger.lua, LETTERS).
 --
 -- WHAT COUNTS. Leave.Detect is pure: it reads a letter (subject and body) or a whisper and says whether it asks not to
 -- be kicked. It needs an ASK ("don't kick", "do not boot us", "not to be removed", "keep my spot") together with an
 -- ABSENCE (vacation, holiday, away, hospital, surgery, deployed, work trip, out of town, no internet, won't be online,
 -- back on <date>), or a strong absence with a stated time ("out of town for a week") and no ask. An ask alone is
 -- not enough, because that is how a joke reads ("Don't kick me! I brought hot dogs"). Guild chat is never read here:
--- only letters (GuildKeeper GM) and whispers to this character.
+-- only letters (the gold ledger, Guild lead mode) and whispers to this character.
 --
 -- WHO IT COVERS. The sender, and every guild member the text names by full name ("Aldric Stone is my brother",
 -- "Mira Vale and Tobin Ash"). When the text names others and asks for them ("don't kick him") and not for
@@ -28,7 +28,7 @@ select(2, ...).Loaded[#select(2, ...).Loaded + 1] = "Roster/LeaveRequests.lua" -
 -- SAID ONCE. One line in chat per request that added or extended anything. A letter is checked once (the ledger
 -- marks it); a whisper said again adds nothing new (the end it asks for is already there), so it says nothing.
 --
--- Behind roster.leaveRequests (on by default), and only where kicking is switched on (Kicker, GuildKeeper GM).
+-- Behind roster.leaveRequests (on by default), and only where kicking is switched on (Kicker, Guild lead mode).
 
 local _, GK = ...
 local L = GK.L
@@ -407,10 +407,8 @@ local function Fit(prefix, words)
 	local text = prefix .. words
 	if #text <= max then return text end
 	local room = max - #prefix - 3
-	local cut = words:sub(1, math.max(0, room))
+	local cut = GK.Text.Cut(words, math.max(0, room))
 	cut = cut:match("^(.*%S)%s+%S*$") or cut
-	-- never half a character
-	cut = cut:gsub("[\192-\255][\128-\191]*$", "")
 	return prefix .. cut .. "..."
 end
 Leave.Fit = Fit
@@ -585,7 +583,7 @@ local function Me()
 	return GK.API.UnitName and GK.API.UnitName("player") or nil
 end
 
---- A letter as GuildKeeper GM's ledger keeps it ({ from, subject, body, seen }): checked and applied. Returns the
+--- A letter as the gold ledger keeps it ({ from, subject, body, seen }): checked and applied. Returns the
 --- request (nil when it is none) and the records added. Nothing at all when the setting is off.
 function Leave.FromLetter(letter)
 	if not Leave.Enabled() or type(letter) ~= "table" then return nil, {} end
@@ -598,6 +596,8 @@ end
 --- CHAT_MSG_WHISPER: a whisper to this character. Returns the request and the records added, as FromLetter.
 function Leave.OnWhisper(text, sender)
 	if not Leave.Enabled() or type(text) ~= "string" or type(sender) ~= "string" then return nil, {} end
+	-- a whisper the client hides (Patch 12.0) still says it is a string, and reading it raises
+	if GK.API.IsSecret(text) or GK.API.IsSecret(sender) then return nil, {} end
 	local req = Leave.Detect({ text = text, sender = sender, at = GK.Now(), members = Leave.MemberNames,
 		self = Me(), via = "whisper" })
 	if not req then return nil, {} end

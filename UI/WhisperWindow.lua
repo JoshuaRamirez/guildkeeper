@@ -70,6 +70,7 @@ local scrollAnchorId = nil -- bottom-most drawn whisper while scrolled up, so in
 local heard = {}           -- this session's whispers, per person (lower-case short name): { t, dir, text }
 local HEARD_PER_PERSON, HEARD_PEOPLE = 50, 300
 local heardCount = 0
+local drafts = {}          -- what was typed to someone and not sent, by lower-case name
 
 local THEIRS = { 1.0, 0.5, 1.0 }
 local MINE   = { 0.6, 0.8, 1.0 }
@@ -114,12 +115,13 @@ local function FromBoLWhispers(who, add)
 		local key = ShortKey(n)
 		if key and not seenKey[key] then
 			seenKey[key] = true
-			for _, store in ipairs({ db.convs, db.pitches }) do
+			for _, from in ipairs({ "convs", "pitches" }) do
+				local store = db[from]
 				local c = type(store) == "table" and store[key]
 				if type(c) == "table" and type(c.lines) == "table" then
 					for i = 1, #c.lines do
 						local t, dir, text = tostring(c.lines[i]):match("^(%d+)\t([io])\t(.*)$")
-						if t then add(tonumber(t), dir == "o" and "out" or "in", text) end
+						if t then add(tonumber(t), dir == "o" and "out" or "in", text, from) end
 					end
 				end
 			end
@@ -134,7 +136,7 @@ local function FromRecorder(who, limit, add)
 	for _, n in ipairs(NamesFor(who)) do
 		local ok, list = pcall(api.Conversation, n, nil, limit)
 		if ok and type(list) == "table" then
-			for i = 1, #list do add(list[i].t, list[i].dir, list[i].text) end
+			for i = 1, #list do add(list[i].t, list[i].dir, list[i].text, "recorder") end
 		end
 	end
 end
@@ -155,24 +157,28 @@ function WhisperWindow.History(who, limit)
 	-- `loose`: this session's lines and the queue's words, which a store (BoL Whispers, ChatRecorder) has too when
 	-- it is running: dropped when a store has the same words the same way, else shown, the session's first.
 	local loose = {}
-	local function add(t, dir, text, isLoose)
+	local function add(t, dir, text, source)
 		t = tonumber(t)
 		if not t or type(text) ~= "string" or text == "" or GK.API.IsSecret(text) then return end
 		dir = dir == "out" and "out" or "in"
 		local id = tostring(t) .. "\0" .. dir .. "\0" .. text
 		if seen[id] then return end
-		if isLoose then loose[#loose + 1] = { t = t, dir = dir, text = text, queue = isLoose == "queue" } return end
-		-- The same words both ways within a minute are one whisper heard by two sources.
+		if source == "session" or source == "queue" then
+			loose[#loose + 1] = { t = t, dir = dir, text = text, queue = source == "queue" }
+			return
+		end
+		-- The same words the same way within a minute are one whisper when two sources heard them; from one source
+		-- they are two ("ok", and "ok" again).
 		local near = said[dir .. "\0" .. text]
-		if near and math.abs(near - t) <= 60 then return end
-		seen[id], said[dir .. "\0" .. text] = true, t
-		all[#all + 1] = { t = t, dir = dir, text = text }
+		if near and near.source ~= source and math.abs(near.t - t) <= 60 then return end
+		seen[id], said[dir .. "\0" .. text] = true, { t = t, source = source }
+		all[#all + 1] = { t = t, dir = dir, text = text, order = #all }
 	end
 	FromBoLWhispers(who, add)
 	FromRecorder(who, limit, add)
 	for _, n in ipairs(NamesFor(who)) do
 		local key = ShortKey(n)
-		for _, m in ipairs(key and heard[key] or {}) do add(m.t, m.dir, m.text, true) end
+		for _, m in ipairs(key and heard[key] or {}) do add(m.t, m.dir, m.text, "session") end
 	end
 	FromQueue(who, add)
 	local stored = {}
@@ -180,9 +186,13 @@ function WhisperWindow.History(who, limit)
 	for _, m in ipairs(loose) do
 		-- The queue's words, whose time may be a guess, go when anything above has them.
 		local k = m.dir .. "\0" .. m.text
-		if not stored[k] and not (m.queue and said[k]) then add(m.t, m.dir, m.text) end
+		if not stored[k] and not (m.queue and said[k]) then add(m.t, m.dir, m.text, "loose") end
 	end
-	table.sort(all, function(a, b) return a.t < b.t end)
+	-- Whispers of one second stay in the order they were heard (a long one goes out as two).
+	table.sort(all, function(a, b)
+		if a.t ~= b.t then return a.t < b.t end
+		return a.order < b.order
+	end)
 	limit = tonumber(limit)
 	if limit and #all > limit then
 		local newest = {}
@@ -542,7 +552,7 @@ local function Send()
 	if not ok then
 		local to = GK.TargetName(target.name, target.realm) or target.fullName or target.name
 		if not to then return false end
-		GK.API.SendChatMessage(text, "WHISPER", nil, to)
+		GK.Actions.WhisperTyped(text, to)
 	end
 	input:SetText("")
 	return true
@@ -550,13 +560,25 @@ end
 WhisperWindow.Send = Send
 
 --- Keeps one whisper of this session, in memory: at most HEARD_PER_PERSON a person, HEARD_PEOPLE people.
+--- Makes room for somebody new: the person heard longest ago goes. Without it, a session that had whispered 300
+--- people heard nobody after them.
+local function ForgetQuietest()
+	local quietest, at
+	for key, list in pairs(heard) do
+		local t = list[#list].t
+		if not at or t < at then quietest, at = key, t end
+	end
+	heard[quietest] = nil
+	heardCount = heardCount - 1
+end
+
 local function Hear(event, text, sender)
 	if type(text) ~= "string" or GK.API.IsSecret(text) or GK.API.IsSecret(sender) then return end
 	local key = ShortKey(sender)
 	if not key then return end
 	local list = heard[key]
 	if not list then
-		if heardCount >= HEARD_PEOPLE then return end
+		if heardCount >= HEARD_PEOPLE then ForgetQuietest() end
 		list = {}
 		heard[key] = list
 		heardCount = heardCount + 1
@@ -587,11 +609,19 @@ end
 -- Construction
 -- ---------------------------------------------------------------------------
 
+local POSITION = "ui.whisperPos"
+
+--- The end of a drag, by the frame or by its title: where it was left is where it opens next time.
+local function StopDrag()
+	frame:StopMovingOrSizing()
+	GK.RosterWindow.SavePosition(frame, POSITION)
+end
+
 local function Build()
 	if frame then return end
 	frame = GK.CreateFrame("Frame", "GuildKeeperWhisperWindow", UIParent, "BasicFrameTemplateWithInset")
 	frame:SetSize(WIDTH, HEIGHT)
-	frame:SetPoint("CENTER", UIParent, "CENTER", 300, 60)
+	GK.RosterWindow.RestorePosition(frame, POSITION, "CENTER", "CENTER", 300, 60)
 	frame:SetFrameStrata("DIALOG")
 	frame:SetToplevel(true)
 	frame:SetMovable(true)
@@ -599,7 +629,7 @@ local function Build()
 	frame:EnableMouse(true)
 	frame:RegisterForDrag("LeftButton")
 	frame:SetScript("OnDragStart", function(self) self:StartMoving() end)
-	frame:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
+	frame:SetScript("OnDragStop", StopDrag)
 	frame:Hide()
 
 	titleText = frame.TitleText
@@ -746,7 +776,7 @@ local function Build()
 	titleButton:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight")
 	titleButton:RegisterForDrag("LeftButton")
 	titleButton:SetScript("OnDragStart", function() frame:StartMoving() end)
-	titleButton:SetScript("OnDragStop", function() frame:StopMovingOrSizing() end)
+	titleButton:SetScript("OnDragStop", StopDrag)
 	titleButton:SetScript("OnClick", function()
 		if GK.API.IsShiftKeyDown() and target then GK.InsertNameInChat(target.name) end
 	end)
@@ -852,18 +882,26 @@ end
 -- Opening and closing
 -- ---------------------------------------------------------------------------
 
+--- Keeps what is typed and not sent for the person it is meant for, so it is there when they are opened again.
+local function KeepDraft()
+	if not target or not input then return end
+	local text = input:GetText() or ""
+	drafts[Lower(target.name)] = text:find("%S") and text or nil
+end
+
 --- Opens the window on one person (a queue candidate: key, name, realm).
 function WhisperWindow.Open(who)
 	if type(who) ~= "table" or type(who.name) ~= "string" or who.name == "" then return false end
 	Build()
 	local same = target and Lower(target.name) == Lower(who.name)
+	if not same then KeepDraft() end
 	target = { key = who.key, name = who.name, realm = who.realm, fullName = who.fullName, reply = who.reply }
 	if not same then
 		scroll = 0
 		scrollAnchorId = nil
 		selected = {}
 		selection.anchor = nil
-		if input then input:SetText("") end
+		if input then input:SetText(drafts[Lower(who.name)] or "") end
 	end
 	frame:Show()
 	-- In front (0.10.1): the queue is a top-level window in the same strata, and the client raised it on the very
@@ -878,6 +916,7 @@ end
 
 function WhisperWindow.Close()
 	if not frame then return false end
+	KeepDraft()
 	if input and input.ClearFocus then input:ClearFocus() end
 	frame:Hide()
 	target = nil

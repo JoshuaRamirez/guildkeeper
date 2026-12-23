@@ -304,7 +304,7 @@ local function Lookup(name, guid)
 	if not norm then return nil end
 	if index.exact[norm] then return "exact", index.exact[norm] end
 	local s1 = Surname(norm)
-	local same = s1 and #s1 >= 3 and index.surname[s1]
+	local same = s1 and index.surname[s1]   -- the index holds none under three letters
 	if same then return "maybe", same[1], same[2] end
 	for _, v in ipairs(Variants(norm)) do
 		local bucket = index.near[v]
@@ -419,15 +419,17 @@ end
 -- Sightings
 -- ---------------------------------------------------------------------------
 
-local function OnWhisper(_, sender, _, _, _, _, _, _, _, _, _, guid)
+--- A speaker is checked against the list. The client can hide the name or the guid (Patch 12.0): a hidden one is left
+--- out before it is compared, which would raise.
+local function Heard(context, sender, guid)
+	if GK.API.IsSecret(sender) then sender = nil end
+	if GK.API.IsSecret(guid) then guid = nil end
 	if not sender or sender == "" then return end
-	WatchList.Notice("whisper", sender, nil, guid)
+	WatchList.Notice(context, sender, nil, guid)
 end
 
-local function OnChannel(_, sender, _, _, _, _, _, _, _, _, _, guid)
-	if not sender or sender == "" then return end
-	WatchList.Notice("chat", sender, nil, guid)
-end
+local function OnWhisper(_, sender, _, _, _, _, _, _, _, _, _, guid) Heard("whisper", sender, guid) end
+local function OnChannel(_, sender, _, _, _, _, _, _, _, _, _, guid) Heard("chat", sender, guid) end
 
 -- THE ROSTER CHECK'S MEMORY (0.15.2). Every roster update compared every member against every listed name (the
 -- loose "maybe" match included), about 9 ms a time at 900 members, and the client sends roster updates all evening.

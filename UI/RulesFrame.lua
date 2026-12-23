@@ -92,7 +92,17 @@ local fields = {}   -- widgets by field name, for painting the draft back
 local ACTIONS = { "kick", "promote", "demote" }
 local UNITS = { "day", "week", "month", "year" }
 local CLOCKS = { "atRankFor", "inGuildFor", "inactiveFor", "activeWithin" }
+local CLOCK_LABELS = { atRankFor = "RULES_F_AT_RANK", inGuildFor = "RULES_F_IN_GUILD",
+	inactiveFor = "RULES_F_INACTIVE", activeWithin = "RULES_F_ACTIVE" }
 local MAX_RANK_BOXES = 10
+
+-- The conditions that say nothing until they hold a value, in the form's order, with the label each has there.
+local NEEDS_VALUE = {}
+for i, clock in ipairs(CLOCKS) do NEEDS_VALUE[i] = { field = clock, label = CLOCK_LABELS[clock] } end
+for _, need in ipairs({ { field = "rep", label = "RULES_F_REP" }, { field = "requireText", label = "RULES_F_NOTE" },
+	{ field = "ignoreText", label = "RULES_F_SKIPNOTE" }, { field = "addonsFor", label = "RULES_F_ADDONS" } }) do
+	NEEDS_VALUE[#NEEDS_VALUE + 1] = need
+end
 
 -- ---------------------------------------------------------------------------
 -- What the page shows -- pure, so the suite can read it
@@ -176,6 +186,53 @@ function UI.Rows(guildKey)
 	return out
 end
 
+--- Whether a number of days, weeks or months is filled in.
+local function Positive(span) return span ~= nil and type(span.value) == "number" and span.value > 0 end
+
+--- The draft's level range, or nil for all levels.
+local function DraftLevels()
+	if draft.levelsMode == "max" then
+		local cap = GK.MaxLevel()
+		return { min = cap, max = cap }
+	elseif draft.levelsMode == "range" and draft.levels then
+		return { min = draft.levels.min or 1, max = draft.levels.max or GK.MaxLevel() }
+	end
+end
+
+--- The draft's note conditions, written into `rule`. One box, officer notes, covers both.
+local function DraftNotes(rule, use)
+	local officer = draft.officer or nil
+	if use.requireText then
+		if draft.emptyOnly then
+			rule.requireText = { text = "-", emptyOnly = true, officer = officer }
+		elseif draft.requireText and draft.requireText ~= "" then
+			rule.requireText = { text = draft.requireText, officer = officer }
+		end
+	end
+	if use.ignoreText and draft.ignoreText and draft.ignoreText ~= "" then
+		rule.ignoreText = { text = draft.ignoreText, officer = officer }
+	end
+end
+
+--- The Discord, the website and the guild addons (2.6.0), written into `rule`.
+local function DraftOutside(rule, use)
+	if use.inDiscord then rule.inDiscord = true end
+	if use.claimed then rule.claimed = true end
+	if use.website then rule.website = { live = draft.websiteLive or false } end
+	if use.addonsFor and Positive(draft.addonsFor) then
+		rule.addonsFor = { value = draft.addonsFor.value, unit = "day", live = draft.addonsLive or false }
+	end
+end
+
+--- The unsaved rule's row in the ladder follows the form: name, ranks and description move as they are edited,
+--- before anything is saved.
+local function FollowPending(rule)
+	if not (pending and selectedId == DRAFT_ID) then return end
+	for key in pairs(pending) do if key ~= "id" then pending[key] = nil end end
+	for key, value in pairs(rule) do pending[key] = value end
+	pending.id = DRAFT_ID
+end
+
 --- A clean copy of the draft: only the criteria that are switched ON, and
 --- nothing empty.
 ---
@@ -188,59 +245,48 @@ end
 function UI.Draft()
 	local use = draft.use or {}
 	local rule = { action = draft.action, name = draft.name, toRank = draft.toRank,
-	               enabled = draft.enabled }
+	               enabled = draft.enabled, levels = DraftLevels() }
 	if draft.ranksMode == "selected" and draft.ranks and next(draft.ranks) then
 		rule.ranks = {}
 		for index in pairs(draft.ranks) do rule.ranks[index] = true end
 	end
 	for _, clock in ipairs(CLOCKS) do
 		local span = draft[clock]
-		if use[clock] and span and type(span.value) == "number" and span.value > 0 then
+		if use[clock] and Positive(span) then
 			rule[clock] = { value = span.value, unit = span.unit or "day" }
 		end
-	end
-	if draft.levelsMode == "max" then
-		local cap = GK.MaxLevel()
-		rule.levels = { min = cap, max = cap }
-	elseif draft.levelsMode == "range" and draft.levels then
-		rule.levels = { min = draft.levels.min or 1, max = draft.levels.max or GK.MaxLevel() }
 	end
 	if use.rep and draft.rep and draft.rep.standing then
 		rule.rep = { op = draft.rep.op or ">=", standing = draft.rep.standing }
 	end
-	if use.requireText then
-		if draft.emptyOnly then
-			rule.requireText = { text = "-", emptyOnly = true, officer = draft.officer or nil }
-		elseif draft.requireText and draft.requireText ~= "" then
-			rule.requireText = { text = draft.requireText, officer = draft.officer or nil }
-		end
-	end
-	if use.ignoreText and draft.ignoreText and draft.ignoreText ~= "" then
-		rule.ignoreText = { text = draft.ignoreText, officer = draft.officer or nil }
-	end
-	-- The Discord, the website and the guild addons (2.6.0).
-	if use.inDiscord then rule.inDiscord = true end
-	if use.claimed then rule.claimed = true end
-	if use.website then rule.website = { live = draft.websiteLive or false } end
-	if use.addonsFor and draft.addonsFor and type(draft.addonsFor.value) == "number" and draft.addonsFor.value > 0 then
-		rule.addonsFor = { value = draft.addonsFor.value, unit = "day", live = draft.addonsLive or false }
-	end
+	DraftNotes(rule, use)
+	DraftOutside(rule, use)
 	if rule.action == "kick" then rule.toRank = nil end
-	if pending and selectedId == DRAFT_ID then
-		-- The ladder row follows the form: name, ranks and description move
-		-- as they are edited, before anything is saved.
-		for key in pairs(pending) do if key ~= "id" then pending[key] = nil end end
-		for key, value in pairs(rule) do pending[key] = value end
-		pending.id = DRAFT_ID
-	end
+	FollowPending(rule)
 	return rule
 end
 
---- The line under the form for the draft: what is wrong with it, or what it
---- would do. Also whether it may be saved.
----
---- `selected` is the id being edited, so a conflict with itself is not
---- reported. Returns { ok = bool, text = ..., rule = the clean rule }.
+--- A condition that is ticked and empty, as the sentence that says so; nil when there is none. UI.Draft leaves such a
+--- condition out, and a rule without it reaches more people than the form reads: "only these ranks" with no rank
+--- ticked would be every rank. So the draft is refused until it is filled in or unticked.
+function UI.Unfilled()
+	local use = draft.use or {}
+	if draft.ranksMode == "selected" and not next(draft.ranks or {}) then
+		return format(L["RULES_NO_RANK"], L["RULES_SELECTED_RANKS"])
+	end
+	local filled = {
+		rep = draft.rep ~= nil and draft.rep.standing ~= nil,
+		requireText = draft.emptyOnly or (draft.requireText or "") ~= "",
+		ignoreText = (draft.ignoreText or "") ~= "",
+		addonsFor = Positive(draft.addonsFor),
+	}
+	for _, clock in ipairs(CLOCKS) do filled[clock] = Positive(draft[clock]) end
+	for _, need in ipairs(NEEDS_VALUE) do
+		if use[need.field] and not filled[need.field] then return format(L["RULES_NO_VALUE"], L[need.label]) end
+	end
+	return nil
+end
+
 --- The commonest reason among a trial's held members, as " (N: reason)", or nil when none are held.
 function UI.HeldWhy(held)
 	if type(held) ~= "table" or #held == 0 then return nil end
@@ -253,6 +299,11 @@ function UI.HeldWhy(held)
 	return format(L["RULES_STATUS_HELD_WHY"], bestN, best)
 end
 
+--- The line under the form for the draft: what is wrong with it, or what it
+--- would do. Also whether it may be saved.
+---
+--- `selected` is the id being edited, so a conflict with itself is not
+--- reported. Returns { ok = bool, text = ..., rule = the clean rule }.
 function UI.Status(rule, selected, guildKey)
 	if not rule or not rule.action then
 		return { ok = false, text = L["RULES_HINT"] }
@@ -394,7 +445,7 @@ function UI.LadderLine()
 	local claims
 	for _, rule in ipairs(GK.Rules.All() or {}) do
 		if rule.inDiscord or rule.claimed then
-			claims = GK.DiscordClaims and GK.DiscordClaims.Line() or nil
+			claims = GK.IsActive("lead") and GK.DiscordClaims.Line() or nil   -- the claims are the guild lead's
 			break
 		end
 	end
@@ -434,6 +485,14 @@ SetStatus = function(result)
 	status:SetTextColor(unpack(result.ok and COLOUR_GOOD or COLOUR_BAD))
 end
 
+--- UI.Status for the form as it stands, a ticked and empty condition first.
+local function DraftStatus()
+	local rule = UI.Draft()
+	local unfilled = UI.Unfilled()
+	if unfilled then return { ok = false, text = unfilled } end
+	return UI.Status(rule, selectedId)
+end
+
 local function SyncStatus()
 	if not selectedId then
 		-- Only on a page being looked at: built at login, the guild's ranks
@@ -444,7 +503,7 @@ local function SyncStatus()
 			.. (extra and ("\n" .. extra) or "") })
 		return
 	end
-	local result = UI.Status(UI.Draft(), selectedId)
+	local result = DraftStatus()
 	if dirty and result.ok then result.text = format(L["RULES_DIRTY"], result.text) end
 	SetStatus(result)
 end
@@ -464,6 +523,66 @@ local function DefaultName(action)
 	return format(L["RULES_DEFAULT_NAME"], label, store and store.nextId or 1)
 end
 
+-- One writer for each field that is more than a plain value; UI.Set calls it. A number typed switches its
+-- criterion on; a unit picked, or a box emptied, leaves the tick as it was: the box is the operator's.
+local WRITE = {}
+
+function WRITE.use(value)
+	draft.use[value.field] = value.on and true or false
+end
+
+function WRITE.action(value)
+	local wasAuto = draft.autoName and draft.name == DefaultName(draft.action)
+	draft.action = value
+	if wasAuto then draft.name = DefaultName(value) end
+end
+
+function WRITE.name(value)
+	draft.name = value
+	draft.autoName = (value == DefaultName(draft.action))
+end
+
+function WRITE.ranks(value)
+	draft.ranks = draft.ranks or {}
+	draft.ranks[value.index] = value.on and true or nil
+	if value.on then draft.ranksMode = "selected" end
+end
+
+function WRITE.levels(value)
+	draft.levels = draft.levels or {}
+	if value.min ~= nil then draft.levels.min = value.min or nil end
+	if value.max ~= nil then draft.levels.max = value.max or nil end
+	-- A number typed chooses the range; a box emptied chooses nothing.
+	if value.min or value.max then draft.levelsMode = "range" end
+end
+
+function WRITE.rep(value)
+	draft.rep = draft.rep or {}
+	if value.op then draft.rep.op = value.op end
+	if value.standing ~= nil then draft.rep.standing = value.standing or nil end
+	draft.use.rep = true
+end
+
+local function WriteClock(value, field)
+	draft[field] = draft[field] or { unit = "day" }
+	if value.value ~= nil then draft[field].value = value.value or nil end
+	if value.unit then draft[field].unit = value.unit end
+	if value.value then draft.use[field] = true end
+end
+for _, clock in ipairs(CLOCKS) do WRITE[clock] = WriteClock end
+
+function WRITE.addonsFor(value)
+	draft.addonsFor = draft.addonsFor or {}
+	if value.value ~= nil then draft.addonsFor.value = value.value or nil end
+	if value.value then draft.use.addonsFor = true end
+end
+
+local function WriteNote(value, field)
+	draft[field] = value
+	if value and value ~= "" then draft.use[field == "emptyOnly" and "requireText" or field] = true end
+end
+WRITE.requireText, WRITE.ignoreText, WRITE.emptyOnly = WriteNote, WriteNote, WriteNote
+
 --- The one write path into the draft. `field` names a rule field or a form
 --- choice; `value` is what the widget holds. For `ranks`, `value` is
 --- `{ index = index, on = bool }`; for a clock, `{ value = n }` or
@@ -471,50 +590,8 @@ end
 --- switches a criterion on or off without touching its values.
 function UI.Set(field, value)
 	draft.use = draft.use or {}
-	if field == "use" then
-		draft.use[value.field] = value.on and true or false
-	elseif field == "action" then
-		local wasAuto = draft.autoName and draft.name == DefaultName(draft.action)
-		draft.action = value
-		if wasAuto then draft.name = DefaultName(value) end
-	elseif field == "name" then
-		draft.name = value
-		draft.autoName = (value == DefaultName(draft.action))
-	elseif field == "ranks" then
-		draft.ranks = draft.ranks or {}
-		draft.ranks[value.index] = value.on and true or nil
-		if value.on then draft.ranksMode = "selected" end
-	elseif field == "levels" then
-		draft.levels = draft.levels or {}
-		if value.min ~= nil then draft.levels.min = value.min or nil end
-		if value.max ~= nil then draft.levels.max = value.max or nil end
-		-- A number typed chooses the range; a box emptied chooses nothing.
-		if value.min or value.max then draft.levelsMode = "range" end
-	elseif field == "rep" then
-		draft.rep = draft.rep or {}
-		if value.op then draft.rep.op = value.op end
-		if value.standing ~= nil then draft.rep.standing = value.standing or nil end
-		draft.use.rep = true
-	elseif field == "atRankFor" or field == "inGuildFor"
-		or field == "inactiveFor" or field == "activeWithin" then
-		draft[field] = draft[field] or { unit = "day" }
-		if value.value ~= nil then draft[field].value = value.value or nil end
-		if value.unit then draft[field].unit = value.unit end
-		-- A number typed switches the criterion on. A unit picked, or a box
-		-- emptied, leaves the box as it was: the box is the operator's.
-		if value.value then draft.use[field] = true end
-	elseif field == "addonsFor" then
-		draft.addonsFor = draft.addonsFor or {}
-		if value.value ~= nil then draft.addonsFor.value = value.value or nil end
-		if value.value then draft.use.addonsFor = true end
-	elseif field == "requireText" or field == "ignoreText" or field == "emptyOnly" then
-		draft[field] = value
-		if value and value ~= "" then
-			draft.use[field == "emptyOnly" and "requireText" or field] = true
-		end
-	else
-		draft[field] = value
-	end
+	local write = WRITE[field]
+	if write then write(value, field) else draft[field] = value end
 	dirty = true
 	PaintForm()
 	SyncStatus()
@@ -635,7 +712,7 @@ end
 function UI.Save()
 	if not selectedId then SyncStatus() return false end
 	local rule = UI.Draft()
-	local result = UI.Status(rule, selectedId)
+	local result = DraftStatus()
 	if not result.ok then SetStatus(result) return false end
 
 	local saved, why
@@ -1173,12 +1250,10 @@ local function BuildForm(anchor)
 
 	-- The four clocks, each a checkbox that says the criterion applies,
 	-- then its number and unit. Sentence-shaped: "☑ if at rank for [14] [days]".
-	local labels = { atRankFor = "RULES_F_AT_RANK", inGuildFor = "RULES_F_IN_GUILD",
-	                 inactiveFor = "RULES_F_INACTIVE", activeWithin = "RULES_F_ACTIVE" }
 	for i, clock in ipairs(CLOCKS) do
 		if i % 2 == 1 then r = Row() end
 		local x = (i % 2 == 1) and 0 or 310
-		local use = Check(formFrame, L[labels[clock]], function(on) UI.Set("use", { field = clock, on = on }) end)
+		local use = Check(formFrame, L[CLOCK_LABELS[clock]], function(on) UI.Set("use", { field = clock, on = on }) end)
 		use:SetPoint("TOPLEFT", formFrame, "TOPLEFT", x, r)
 		local box = NumberBox(formFrame, 46, function(n) UI.Set(clock, { value = n }) end)
 		box:SetPoint("TOPLEFT", formFrame, "TOPLEFT", x + CheckOffset(use, 160), r - 1)
@@ -1292,47 +1367,50 @@ local function BuildForm(anchor)
 	return formFrame
 end
 
---- Paints the draft into every widget. The reverse of UI.Set.
-PaintForm = function()
-	if not fields.action then return end
-	local use = draft.use or {}
-	fields.action:SetText(L["ACTION_" .. (draft.action or "promote"):upper()])
-	if fields.name:GetText() ~= (draft.name or "") then fields.name:SetText(draft.name or "") end
+--- Sets a box's text only when it differs, so painting never moves the cursor of the box being typed in.
+local function PaintBox(box, value)
+	local text = value and tostring(value) or ""
+	if box:GetText() ~= text then box:SetText(text) end
+end
+
+local function PaintRanks()
 	fields.ranksAll:SetChecked(draft.ranksMode ~= "selected")
 	fields.ranksSelected:SetChecked(draft.ranksMode == "selected")
 	for index = 1, MAX_RANK_BOXES do
 		fields.rankBoxes[index]:SetChecked(draft.ranks and draft.ranks[index] or false)
 		fields.rankBoxes[index]:SetEnabled(draft.ranksMode == "selected")
 	end
-	if draft.toRank then
-		fields.toRank:SetText(RankName(draft.toRank))
-	else
-		fields.toRank:SetText(L["RULES_PICK_RANK"])
-	end
-	if draft.action == "kick" then fields.toRank:Hide() else fields.toRank:Show() end
+	fields.toRank:SetText(draft.toRank and RankName(draft.toRank) or L["RULES_PICK_RANK"])
+	fields.toRank:SetShown(draft.action ~= "kick")
+end
+
+local function PaintClocks(use)
 	for _, clock in ipairs(CLOCKS) do
-		local span = draft[clock]
+		local span = draft[clock] or {}
 		fields[clock].use:SetChecked(use[clock] or false)
-		local text = span and span.value and tostring(span.value) or ""
-		if fields[clock].value:GetText() ~= text then fields[clock].value:SetText(text) end
-		fields[clock].unit:SetText(L["UNIT_" .. ((span and span.unit) or "day"):upper()])
+		PaintBox(fields[clock].value, span.value)
+		fields[clock].unit:SetText(L["UNIT_" .. (span.unit or "day"):upper()])
 	end
-	fields.levelsAll:SetChecked(draft.levelsMode ~= "max" and draft.levelsMode ~= "range")
-	fields.levelsMax:SetChecked(draft.levelsMode == "max")
-	fields.levelsRange:SetChecked(draft.levelsMode == "range")
-	local lo = draft.levels and draft.levels.min and tostring(draft.levels.min) or ""
-	local hi = draft.levels and draft.levels.max and tostring(draft.levels.max) or ""
-	if fields.levelMin:GetText() ~= lo then fields.levelMin:SetText(lo) end
-	if fields.levelMax:GetText() ~= hi then fields.levelMax:SetText(hi) end
+end
+
+local function PaintLevelsAndRep(use)
+	local mode, levels, rep = draft.levelsMode, draft.levels or {}, draft.rep or {}
+	fields.levelsAll:SetChecked(mode ~= "max" and mode ~= "range")
+	fields.levelsMax:SetChecked(mode == "max")
+	fields.levelsRange:SetChecked(mode == "range")
+	PaintBox(fields.levelMin, levels.min)
+	PaintBox(fields.levelMax, levels.max)
 	fields.repUse:SetChecked(use.rep or false)
-	fields.repOp:SetText(draft.rep and draft.rep.op or ">=")
-	fields.rep:SetText(draft.rep and draft.rep.standing
-		and (_G["FACTION_STANDING_LABEL" .. draft.rep.standing] or tostring(draft.rep.standing))
+	fields.repOp:SetText(rep.op or ">=")
+	fields.rep:SetText(rep.standing and (_G["FACTION_STANDING_LABEL" .. rep.standing] or tostring(rep.standing))
 		or L["RULES_ANY"])
+end
+
+local function PaintNotesAndLinks(use)
 	fields.requireUse:SetChecked(use.requireText or false)
 	fields.ignoreUse:SetChecked(use.ignoreText or false)
-	if fields.requireText:GetText() ~= (draft.requireText or "") then fields.requireText:SetText(draft.requireText or "") end
-	if fields.ignoreText:GetText() ~= (draft.ignoreText or "") then fields.ignoreText:SetText(draft.ignoreText or "") end
+	PaintBox(fields.requireText, draft.requireText)
+	PaintBox(fields.ignoreText, draft.ignoreText)
 	fields.officer:SetChecked(draft.officer or false)
 	fields.emptyOnly:SetChecked(draft.emptyOnly or false)
 	fields.inDiscord:SetChecked(use.inDiscord or false)
@@ -1340,9 +1418,12 @@ PaintForm = function()
 	fields.website:SetChecked(use.website or false)
 	fields.websiteLive:SetChecked(draft.websiteLive or false)
 	fields.addons:SetChecked(use.addonsFor or false)
-	local days = draft.addonsFor and draft.addonsFor.value and tostring(draft.addonsFor.value) or ""
-	if fields.addonsDays:GetText() ~= days then fields.addonsDays:SetText(days) end
+	PaintBox(fields.addonsDays, draft.addonsFor and draft.addonsFor.value)
 	fields.addonsLive:SetChecked(draft.addonsLive or false)
+end
+
+--- The "More conditions" fold: its body, the form's height, and its button's arrow and count.
+local function PaintFold()
 	if moreBody then
 		moreBody:SetShown(moreOpen == true)
 	end
@@ -1357,6 +1438,19 @@ PaintForm = function()
 			or (arrow .. L["RULES_MORE"]))
 		FitButtonWidth(fields.moreButton, 180, 16)
 	end
+end
+
+--- Paints the draft into every widget. The reverse of UI.Set.
+PaintForm = function()
+	if not fields.action then return end
+	local use = draft.use or {}
+	fields.action:SetText(L["ACTION_" .. (draft.action or "promote"):upper()])
+	PaintBox(fields.name, draft.name)
+	PaintRanks()
+	PaintClocks(use)
+	PaintLevelsAndRep(use)
+	PaintNotesAndLinks(use)
+	PaintFold()
 end
 
 -- ---------------------------------------------------------------------------

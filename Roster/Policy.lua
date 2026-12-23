@@ -176,7 +176,8 @@ end
 
 --- The kick-exceptions file's line for a member, or nil (2.9.3).
 ---
---- Data/KickExceptions.lua is a hand-written list of people never to remove.
+--- The retired GuildKeeper_GM's Data/KickExceptions.lua is a hand-written list of people never to remove. It is read
+--- here only until its rows are in the in-game store (Data/Lead.lua ImportExceptions), which is then the one copy.
 --- Read on every call, so a test (or a /reload after an edit) sees the file as
 --- it is. Matched without case and without the "-Realm" ending: the roster
 --- shows a same-realm member bare and a connected-realm one with a suffix,
@@ -595,31 +596,22 @@ local function PastTarget(rule, rank)
 	return rule.action == DEMOTE and rank >= to
 end
 
---- Whether one rule matches one member.
----
---- Returns true, or false plus a localized reason naming the criterion that
---- refused. The reason is what makes a rule set debuggable: "no rule applies"
---- is unusable across a dozen rules, and "offline 12 days, needs 30" is not.
----
---- A THIRD RETURN, true when the refusal is "cannot tell" rather than "does
---- not": a floored date, app-only presence, an unread reputation. The loop
---- treats both the same -- nothing acts -- but the operator does not, and the
---- standing (held versus quiet) is decided from this flag.
-function Policy.Matches(rule, record, context)
-	local Days = GK.Rules.Days
+-- One check per kind of condition, in the order Policy.Matches asks them. Each returns Policy.Matches' own three
+-- values: true when the rule does not ask or the member passes, else false, the reason, and whether it is "cannot tell".
 
-	-- Source ranks. A nil set means every rank.
-	if (rule.ranks and not rule.ranks[record.rankIndex or -1]) or PastTarget(rule, record.rankIndex or 0) then
-		return false, L["RULE_WRONG_RANK"]
-	end
-
+local function LevelFits(rule, record)
 	if rule.levels then
 		local level = record.level or 0
 		if level < rule.levels.min or level > rule.levels.max then
 			return false, format(L["RULE_LEVEL_OUT"], rule.levels.min, rule.levels.max)
 		end
 	end
+	return true
+end
 
+local function PresenceFits(rule, record, context)
+	if not (rule.inactiveFor or rule.activeWithin) then return true end
+	local Days = GK.Rules.Days
 	-- ONLINE VIA THE COMPANION APP IS NOT ACTIVITY, AND IT IS NOT INACTIVITY
 	-- EITHER. The client reports an app-connected member as online and
 	-- GetGuildRosterLastOnline then reports nothing, so there is no figure for
@@ -651,7 +643,11 @@ function Policy.Matches(rule, record, context)
 				math.floor(idle), math.floor(within))
 		end
 	end
+	return true
+end
 
+local function TimeServedFits(rule, record, context)
+	local Days = GK.Rules.Days
 	if rule.inGuildFor then
 		local needed = Days(rule.inGuildFor)
 		local tenure, floored = GK.Census.TenureDays(record, context.now)
@@ -677,10 +673,10 @@ function Policy.Matches(rule, record, context)
 				math.floor(held or 0), math.floor(needed))
 		end
 	end
+	return true
+end
 
-	local outside, outsideWhy, outsideUnsure = Policy.Outside(rule, record)
-	if not outside then return false, outsideWhy, outsideUnsure end
-
+local function RepFits(rule, record)
 	if rule.rep then
 		local standing = record.repStanding
 		if not standing then return false, L["RULE_NO_REP"], true end
@@ -690,16 +686,19 @@ function Policy.Matches(rule, record, context)
 			or (op == "=" and standing == want)
 		if not ok then return false, format(L["RULE_REP"], op, want) end
 	end
+	return true
+end
 
+local function NotesFit(rule, record)
 	if rule.requireText and rule.requireText.text ~= "" then
-        local haystack = NoteText(record, rule.requireText)
-        if rule.requireText.emptyOnly then
-            if haystack:gsub("%s", "") ~= "" then
-                return false, L["RULE_NOTE_NOT_EMPTY"]
-            end
-        elseif not haystack:find(rule.requireText.text:lower(), 1, true) then
-            return false, format(L["RULE_NOTE_MISSING"], rule.requireText.text)
-        end
+		local haystack = NoteText(record, rule.requireText)
+		if rule.requireText.emptyOnly then
+			if haystack:gsub("%s", "") ~= "" then
+				return false, L["RULE_NOTE_NOT_EMPTY"]
+			end
+		elseif not haystack:find(rule.requireText.text:lower(), 1, true) then
+			return false, format(L["RULE_NOTE_MISSING"], rule.requireText.text)
+		end
 	end
 
 	if rule.ignoreText and rule.ignoreText.text ~= "" then
@@ -708,7 +707,30 @@ function Policy.Matches(rule, record, context)
 			return false, format(L["RULE_NOTE_EXCLUDES"], rule.ignoreText.text)
 		end
 	end
+	return true
+end
 
+local CHECKS = { LevelFits, PresenceFits, TimeServedFits, Policy.Outside, RepFits, NotesFit }
+
+--- Whether one rule matches one member.
+---
+--- Returns true, or false plus a localized reason naming the criterion that
+--- refused. The reason is what makes a rule set debuggable: "no rule applies"
+--- is unusable across a dozen rules, and "offline 12 days, needs 30" is not.
+---
+--- A THIRD RETURN, true when the refusal is "cannot tell" rather than "does
+--- not": a floored date, app-only presence, an unread reputation. The loop
+--- treats both the same -- nothing acts -- but the operator does not, and the
+--- standing (held versus quiet) is decided from this flag.
+function Policy.Matches(rule, record, context)
+	-- Source ranks. A nil set means every rank.
+	if (rule.ranks and not rule.ranks[record.rankIndex or -1]) or PastTarget(rule, record.rankIndex or 0) then
+		return false, L["RULE_WRONG_RANK"]
+	end
+	for i = 1, #CHECKS do
+		local ok, why, unsure = CHECKS[i](rule, record, context)
+		if not ok then return false, why, unsure end
+	end
 	return true
 end
 

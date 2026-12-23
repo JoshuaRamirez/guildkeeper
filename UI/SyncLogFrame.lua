@@ -51,7 +51,7 @@ function UI.Filters()
 	if not widgets then return "", "", "" end
 	local function Read(box)
 		local text = box and box.GetText and box:GetText() or ""
-		return (text:lower():gsub("^%s+", ""):gsub("%s+$", ""))
+		return (GK.Text.Lower(text):gsub("^%s+", ""):gsub("%s+$", ""))
 	end
 	return Read(widgets.peer), Read(widgets.topic), Read(widgets.outcome)
 end
@@ -181,7 +181,8 @@ local function Build()
 	-- open: the log is made while the page is shown, and redrawn as the sync changes
 	frame:SetScript("OnShow", function() GK.SyncLog.SetViewing(true) UI.Refresh() end)
 	frame:SetScript("OnHide", function() GK.SyncLog.SetViewing(false) end)
-	GK.Bus.Subscribe("changed", function() if frame:IsShown() then UI.Refresh() end end)
+	-- not while the cursor is in the box: new text drops the selection he is about to copy
+	GK.Bus.Subscribe("changed", function() if frame:IsVisible() and not widgets.box:HasFocus() then UI.Refresh() end end)
 end
 
 function UI.Page()

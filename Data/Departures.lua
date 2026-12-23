@@ -20,7 +20,7 @@ select(2, ...).Loaded[#select(2, ...).Loaded + 1] = "Data/Departures.lua" -- sta
 --           The removal (its time) a kick exception covered when it was seen (below). Kept here only.
 --
 -- THE KICK EXCEPTIONS OUTRANK A REMOVAL (the guild lead's decision, 2026-12-05). Someone on the active kick-exceptions
--- list (GuildKeeper_GM/Data/KickExceptions.lua, a helper's setup, the in-game timed ones: Policy.KickException) is
+-- list (a helper's setup, the in-game ones: Policy.KickException) is
 -- never blocked by a removal: some lines there say "protect in case of reinvite", and the first read of the event log
 -- would otherwise file a permanent block for exactly the person he kicked and protected. The removal is still filed
 -- and synced (a guildmate without the exception still holds it); it simply does not block here. The removal an
@@ -89,24 +89,11 @@ end
 -- Names and records
 -- ---------------------------------------------------------------------------
 
-local function Trim(text)
-	if type(text) ~= "string" then return "" end
-	return (text:gsub("^%s+", ""):gsub("%s+$", ""))
-end
+local Trim = GK.Text.Trim
 
---- At most `n` bytes of `text`, never cutting a UTF-8 letter in two (a cut letter would make a name no reader matches).
-local function CutUtf8(text, n)
-	if #text <= n then return text end
-	local i = n + 1
-	-- back over continuation bytes to the start of the letter the cut falls in, and drop that letter whole
-	while i > 1 and text:byte(i) >= 128 and text:byte(i) < 192 do i = i - 1 end
-	return text:sub(1, i - 1)
-end
-
---- Text safe to keep and to send: no control characters, no "|", spaces collapsed, at most NAME_MAX bytes.
+--- A name cleaned to at most NAME_MAX bytes (a cut letter would make a name no reader matches).
 local function Clean(text)
-	text = Trim(text):gsub("[%c|]", " "):gsub("%s+", " ")
-	return Trim(CutUtf8(text, Departures.NAME_MAX))
+	return GK.Text.Clean(text, Departures.NAME_MAX)
 end
 
 --- The name as it is shown: cleaned, "-Realm" dropped (from the FIRST hyphen, as WatchList.Norm: a character name
@@ -117,30 +104,13 @@ local function Display(name)
 end
 Departures.Display = Display
 
--- Capitals the game's names use beyond ASCII: Latin-1 (U+00C0..U+00DE but the multiplication sign) and Cyrillic
--- (U+0410..U+042F, and U+0401). string.lower leaves them alone, so "Émile" and "émile" would be two people.
-local function LowerUtf8(text)
-	text = text:lower()
-	text = text:gsub("\195([\128-\158])", function(c)
-		if c == "\151" then return "\195" .. c end
-		return "\195" .. string.char(c:byte() + 32)
-	end)
-	text = text:gsub("\208([\144-\175])", function(c)
-		local b = c:byte()
-		if b < 160 then return "\208" .. string.char(b + 32) end
-		return "\209" .. string.char(b - 32)
-	end)
-	text = text:gsub("\208\129", "\209\145")
-	return text
-end
-
 --- The comparable form of a name: its Display form without case. nil for nothing. Every record is keyed by this,
 --- written or checked, so a record filed is never one repair or a peer refuses.
 function Departures.Key(name)
 	if type(name) ~= "string" then return nil end
 	local bare = Display(name)
 	if bare == "" then return nil end
-	return LowerUtf8(bare)
+	return GK.Text.Lower(bare)
 end
 
 local function IsTime(v)
@@ -411,9 +381,6 @@ function Departures.Clear(name, guildKey, now)
 	return true, what
 end
 
---- Whether a checked record from elsewhere replaces `mine` (the one kept under its key, or nil): "taken", "older",
---- "same", or "malformed" for a version from the future. The one rule for the saved store (Merge) and the sync's
---- memory store (Core/ExceptionSync.lua MemoryStore), so the suite's simulated guild behaves as the game does.
 --- Whether `rec` can be the removal behind a log reading whose version time is `versionAt` (the reading's day; the
 --- reader's own time lies somewhere in that day): true whenever Takes on the reader's side may see one event. The
 --- sync pushes a trusted copy over a reading only then; a different removal would be refused as older, every round
@@ -424,6 +391,9 @@ function Departures.SameReading(rec, versionAt)
 	return at >= v - Departures.SAME_EVENT and at < v + DAY + Departures.SAME_EVENT
 end
 
+--- Whether a checked record from elsewhere replaces `mine` (the one kept under its key, or nil): "taken", "older",
+--- "same", or "malformed" for a version from the future. The one rule for the saved store (Merge) and the sync's
+--- memory store (Core/ExceptionSync.lua MemoryStore), so the suite's simulated guild behaves as the game does.
 function Departures.Takes(rec, mine)
 	if rec.updatedAt > GK.Now() + Departures.FUTURE_SLACK then return "malformed" end
 	if type(mine) ~= "table" then return "taken" end

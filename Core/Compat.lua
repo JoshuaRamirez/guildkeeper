@@ -279,6 +279,7 @@ API.IsSecret = Lib.Chat.IsSecret
 -- ---------------------------------------------------------------------------
 
 Bindings[#Bindings + 1] = { "_RawUnitName", { "UnitName" } }
+Bindings[#Bindings + 1] = { "UnitIsPlayer", { "UnitIsPlayer" }, function() return true end }
 Bindings[#Bindings + 1] = { "UnitLevel", { "UnitLevel" }, function() return 0 end }
 Bindings[#Bindings + 1] = { "GetMaxPlayerLevel", { "GetMaxPlayerLevel" } }
 Bindings[#Bindings + 1] = { "GetClassInfo", { "GetClassInfo" } }
@@ -622,13 +623,23 @@ end
 --- timezone from their realm, and it is wrong *consistently* -- every bucket
 --- shifts by the same offset, so the learned shape survives even though the
 --- labels do not. Better than refusing to learn at all.
-function GK.RealmTimeBucket()
+---
+--- `at` (a Unix time, nil for now) asks about an earlier moment: counted back from now in whole hours, since the
+--- calendar only gives the present.
+function GK.RealmTimeBucket(at)
 	local t = GK.API.GetCalendarTime()
+	local weekday, hour, minute
 	if type(t) == "table" and t.weekday and t.hour then
-		return t.weekday, t.hour
+		weekday, hour, minute = t.weekday, t.hour, tonumber(t.minute) or 0
+	else
+		local d = date("*t")
+		weekday, hour, minute = d.wday, d.hour, d.min
 	end
-	local d = date("*t")
-	return d.wday, d.hour
+	local ago = at and time() - at or 0
+	if ago <= 0 then return weekday, hour end
+	local back = math.max(0, math.ceil((ago - minute * 60) / 3600))
+	local slot = ((weekday - 1) * 24 + hour - back) % 168
+	return math.floor(slot / 24) + 1, slot % 24
 end
 
 -- ---------------------------------------------------------------------------

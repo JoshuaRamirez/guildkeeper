@@ -52,7 +52,7 @@ local function rows()
 end
 API._rows = rows
 
-local function lower(s) return type(s) == "string" and s:lower() or "" end
+local function lower(s) return type(s) == "string" and GK.Text.Lower(s) or "" end
 
 local function copyWhisper(r)
 	return { t = r.t, dir = WHISPER_OUT[r.ev] and "out" or "in", who = r.who, text = r.text, ch = r.ev }

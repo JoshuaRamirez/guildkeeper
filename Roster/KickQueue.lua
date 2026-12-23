@@ -38,25 +38,10 @@ local stats = {
 	seedSkipped = 0,
 }
 
-local function Trim(text)
-	if type(text) ~= "string" then return "" end
-	return (text:gsub("^%s+", ""):gsub("%s+$", ""))
-end
-
-local function CutUtf8(text, maxBytes)
-	if #text <= maxBytes then return text end
-	local i = maxBytes + 1
-	while i > 1 and text:byte(i) >= 128 and text:byte(i) < 192 do
-		i = i - 1
-	end
-	return text:sub(1, i - 1)
-end
-
 --- Cleans an optional reason: control characters and pipe escapes stripped, spaces collapsed, UTF-8 safe cap.
 function KickQueue.CleanReason(reason)
 	if type(reason) ~= "string" then return nil end
-	local clean = Trim(reason:gsub("[%c|]", " "):gsub("%s+", " "))
-	clean = Trim(CutUtf8(clean, KickQueue.REASON_MAX))
+	local clean = GK.Text.Clean(reason, KickQueue.REASON_MAX)
 	if clean == "" then return nil end
 	return clean
 end
@@ -144,7 +129,7 @@ local function NotifyChanged()
 end
 
 local function ShortDisplay(name)
-	local clean = Trim(tostring(name or "")):gsub("[%c|]", " "):gsub("%s+", " ")
+	local clean = GK.Text.Trim(tostring(name or "")):gsub("[%c|]", " "):gsub("%s+", " ")
 	return GK.Demote and GK.Demote.ShortName(clean) or (clean:gsub("%-[^%-]*$", ""))
 end
 
@@ -173,14 +158,14 @@ function KickQueue.Add(name, reason, opts)
 	if type(old) == "table" then
 		if cleanReason ~= nil then old.reason = cleanReason end
 		old.updatedAt = math.max(tonumber(old.updatedAt) or tonumber(old.at) or 0, updatedAt)
-		if opts.by and opts.by ~= "" then old.by = Trim(opts.by) end
+		if opts.by and opts.by ~= "" then old.by = GK.Text.Trim(opts.by) end
 		if opts.source and opts.source ~= "" then old.source = opts.source end
 		stats.updated = stats.updated + 1
 		NotifyChanged()
 		return true, "updated", old
 	end
 
-	local by = Trim(tostring(opts.by or ""))
+	local by = GK.Text.Trim(tostring(opts.by or ""))
 	if by == "" then by = GK.API.UnitName("player") or "?" end
 	local entry = {
 		name = ShortDisplay(name),
@@ -411,7 +396,7 @@ function KickQueue.RecordKick(name, info)
 	local marks = Marks(guildKey, false)
 	local existing = marks and type(marks[key]) == "table" and marks[key] or nil
 	local now = tonumber(info.at) or GK.Now()
-	local by = Trim(tostring(info.by or ""))
+	local by = GK.Text.Trim(tostring(info.by or ""))
 	if by == "" then by = GK.API.UnitName("player") or "?" end
 	local reason = KickQueue.CleanReason(info.reason) or (existing and existing.reason) or nil
 	local display = (existing and existing.name) or ShortDisplay(name)
@@ -466,8 +451,8 @@ end
 -- ---------------------------------------------------------------------------
 
 local function SeedMatchesGuild(seedGuild, guildKey)
-	if type(seedGuild) ~= "string" or Trim(seedGuild) == "" then return true end
-	local want = Trim(seedGuild):lower()
+	if type(seedGuild) ~= "string" or GK.Text.Trim(seedGuild) == "" then return true end
+	local want = GK.Text.Trim(seedGuild):lower()
 	local have = tostring(guildKey or ""):lower()
 	return have == want or have:find(want .. "-", 1, true) == 1
 end
@@ -504,7 +489,7 @@ function KickQueue.MergeSeed(seed, guildKey, now)
 						end
 						PutTombstone(gkey, key, theirs)
 					elseif not GK.Policy.KickException(rawName) then
-						local by = Trim(tostring(incoming.by or "mechabot"))
+						local by = GK.Text.Trim(tostring(incoming.by or "mechabot"))
 						if by == "" then by = "mechabot" end
 						local oldSeq = type(mine) == "table" and mine.seq or NextSeq(marks)
 						marks[key] = {
@@ -567,32 +552,32 @@ end
 --- Splits `<Name>` and optional `<reason>` from chat input. Supports `"Name" reason`, `Name -- reason`,
 --- `Name : reason`, `Name because reason`, and roster-matched 1- or 2-word character names followed by a reason.
 function KickQueue.ParseAdd(text, guildKey)
-	local raw = Trim(text)
+	local raw = GK.Text.Trim(text)
 	if raw == "" then return nil, nil end
 
 	local quoted, afterQuote = raw:match('^"([^"]+)"%s*(.*)$')
-	if quoted and Trim(quoted) ~= "" then
-		local tail = Trim(afterQuote or "")
+	if quoted and GK.Text.Trim(quoted) ~= "" then
+		local tail = GK.Text.Trim(afterQuote or "")
 		tail = tail:gsub("^%-%-+%s*", ""):gsub("^:%s*", ""):gsub("^[Bb][Ee][Cc][Aa][Uu][Ss][Ee]%s+", "")
-		return Trim(quoted), KickQueue.CleanReason(tail)
+		return GK.Text.Trim(quoted), KickQueue.CleanReason(tail)
 	end
 
 	local dashAt = raw:find("%s+%-%-+%s+")
 	if dashAt then
-		local who = Trim(raw:sub(1, dashAt - 1))
+		local who = GK.Text.Trim(raw:sub(1, dashAt - 1))
 		local why = raw:sub(dashAt):match("^%s+%-%-+%s+(.+)$")
 		if who ~= "" then return who, KickQueue.CleanReason(why) end
 	end
 
 	local colonName, colonWhy = raw:match("^(.-)%s*:%s+(.+)$")
-	if colonName and Trim(colonName) ~= "" then
-		return Trim(colonName), KickQueue.CleanReason(colonWhy)
+	if colonName and GK.Text.Trim(colonName) ~= "" then
+		return GK.Text.Trim(colonName), KickQueue.CleanReason(colonWhy)
 	end
 
 	local lower = raw:lower()
 	local becauseAt = lower:find("%s+because%s+")
 	if becauseAt then
-		local who = Trim(raw:sub(1, becauseAt - 1))
+		local who = GK.Text.Trim(raw:sub(1, becauseAt - 1))
 		local why = raw:sub(becauseAt):match("^%s+%S+%s+(.+)$")
 		if who ~= "" then return who, KickQueue.CleanReason(why) end
 	end

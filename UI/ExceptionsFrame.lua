@@ -20,6 +20,7 @@ local ROW_H = 20
 local frame, widgets, view
 local chosenDays = 30
 local selected = nil
+local daysBefore = nil     -- the preset chosen before a listed person was put into the boxes
 
 -- "#" first (2026-12-09): the person's place in the guild by join date, blank for someone not in it.
 local COLUMNS = {
@@ -47,14 +48,9 @@ local ORIGIN_WORDS = { file = "EXEMPT_FROM_FILE", setup = "EXEMPT_FROM_SETUP" }
 local TABS = { "people", "rules" }
 local tab = "people"
 local rulesView
-local selectedRule = nil
 
 local function Fit(button, minWidth, pad)
-	local fs = button.GetFontString and button:GetFontString()
-	local w = fs and (fs.GetUnboundedStringWidth and fs:GetUnboundedStringWidth() or fs:GetStringWidth()) or 0
-	local width = math.max(minWidth or 40, math.ceil(w + (pad or 20)))
-	button:SetWidth(width)
-	return width
+	return GK.Widgets.FitButton(button, minWidth or 40, pad or 20)
 end
 
 local function Button(parent, text, width)
@@ -177,6 +173,33 @@ local function Days()
 	return chosenDays
 end
 
+--- Puts a listed person into the boxes with the time they have left, as the Rules tab does: Extend then never cuts a
+--- permanent or a longer exception down to the preset that happened to be chosen.
+function UI.LoadPerson(name)
+	UI.UnloadPerson()
+	local rec = GK.Exceptions.Find(name)
+	selected = name
+	widgets.name:SetText(name)
+	if not rec then return false end
+	daysBefore = chosenDays
+	local ends = rec.expiresAt or 0
+	if ends > 0 then
+		widgets.days:SetText(tostring(math.max(1, math.ceil((ends - GK.Now()) / GK.Exceptions.DAY))))
+	else
+		chosenDays = 0
+	end
+	ShowChoice()
+	return true
+end
+
+--- Gives the time back to the preset chosen before: that person's time is not the next one's.
+function UI.UnloadPerson()
+	if daysBefore == nil then return end
+	chosenDays, daysBefore = daysBefore, nil
+	widgets.days:SetText("")
+	ShowChoice()
+end
+
 --- Add or Extend from the boxes. Returns what Exceptions.Put returned.
 function UI.Add()
 	local name = (widgets.name:GetText() or ""):gsub("^%s+", ""):gsub("%s+$", "")
@@ -197,6 +220,7 @@ function UI.Add()
 	local note = GK.Exceptions.LocalOnlyNote()
 	if note then text = text .. " " .. note end
 	GK.Print(text)
+	UI.UnloadPerson()
 	widgets.reason:SetText("")
 	widgets.days:SetText("")
 	UI.Refresh()
@@ -218,6 +242,7 @@ function UI.Remove()
 	local note = GK.Exceptions.LocalOnlyNote()
 	if note then text = text .. " " .. note end
 	GK.Print(text)
+	UI.UnloadPerson()
 	widgets.name:SetText("")
 	selected = nil
 	UI.Refresh()
@@ -227,7 +252,7 @@ end
 
 --- Chooses a duration preset (days; 0 = Permanent).
 function UI.Choose(days)
-	chosenDays = days
+	chosenDays, daysBefore = days, nil
 	if widgets then widgets.days:SetText("") end
 	ShowChoice()
 end
@@ -270,8 +295,9 @@ local function Build(parent)
 	local nameW = math.ceil(nameLabel.GetStringWidth and nameLabel:GetStringWidth() or 60)
 	local name = Box("GuildKeeperExceptionsName", frame, 200, "EXEMPT_NAME_HINT")
 	name:SetPoint("LEFT", nameLabel, "LEFT", nameW + 10, 0)
-	name:SetScript("OnTextChanged", function(self)
+	name:SetScript("OnTextChanged", function(self, byUser)
 		self.hint:SetShown((self:GetText() or "") == "")
+		if byUser then UI.UnloadPerson() end   -- somebody else is meant now
 		if widgets.add then UI.Refresh() end
 	end)
 	local reasonLabel = GK.Style.Text(frame, "LABEL", L["EXEMPT_REASON_LABEL"])
@@ -348,8 +374,7 @@ local function Build(parent)
 			return lines
 		end,
 		onClick = function(rec)
-			selected = rec.name
-			widgets.name:SetText(rec.name)
+			UI.LoadPerson(rec.name)
 		end,
 		build = function(row) row:SetWidth(WIDTH - 48) end,
 	})
@@ -415,6 +440,26 @@ local function RuleStatus(text)
 	if widgets and widgets.ruleStatus then widgets.ruleStatus:SetText(text or "") end
 end
 
+-- The rule the boxes were filled from: { key, days, touched }. The Days box shows whole days left, so saving it back
+-- unread moved the end: a rule already over came back for a day, and any other gained up to a day on every save.
+local loaded = nil
+
+local function Remember(rule)
+	loaded = { key = GK.ExceptionRules.Key(rule.name), days = widgets.ruleEnds:GetText() or "", touched = false }
+end
+
+--- The end `old` keeps when its Days box was not touched since it was loaded, or nil when the boxes decide.
+local function KeptEnd(old, days)
+	if not (loaded and old and (old.ends or 0) > 0) then return nil end
+	if loaded.touched or loaded.key ~= GK.ExceptionRules.Key(old.name) or loaded.days ~= days then return nil end
+	return old.ends
+end
+
+--- Whether a rule or a draft has an end that has passed.
+local function Over(rule)
+	return (rule.ends or 0) > 0 and rule.ends <= GK.Now()
+end
+
 --- The rule the boxes describe: `{ name, when, reason, on, ends }` (ends as a time), or nil and why.
 function UI.RuleDraft(now)
 	if not widgets then return nil, "" end
@@ -433,10 +478,12 @@ function UI.RuleDraft(now)
 	local old = rules.Get(name)
 	local on = parsed.on
 	if old then on = old.on ~= false end
+	-- an "ends 10d" written in the conditions was typed, so it counts over an untouched box
+	local kept = (parsed.ends or 0) == 0 and KeptEnd(old, endsText) or nil
 	return {
 		name = name, when = parsed.when, reason = reason,
 		on = on,
-		ends = ends > 0 and (now or GK.Now()) + ends * GK.Exceptions.DAY or 0,
+		ends = kept or (ends > 0 and (now or GK.Now()) + ends * GK.Exceptions.DAY or 0),
 	}
 end
 
@@ -453,6 +500,10 @@ function UI.PreviewRule()
 		return nil
 	end
 	local p = GK.ExceptionRules.Preview(draft)
+	if Over(draft) then
+		RuleStatus(L["EXRULE_OVER"])
+		return p
+	end
 	RuleStatus(format(L["EXRULE_PREVIEW"], p.spares, p.kept))
 	return p
 end
@@ -503,7 +554,8 @@ function UI.SaveRule()
 		return false
 	end
 	local text = Said(format(L["EXRULE_SAVED"], rule.name, GK.ExceptionRules.Preview(rule).spares))
-	selectedRule = rule.name
+	if Over(rule) then text = L["EXRULE_OVER"] end
+	Remember(rule)
 	UI.RefreshRules()
 	RuleStatus(text)
 	return true, what, rule
@@ -543,8 +595,8 @@ end
 
 --- Empties the boxes for a new rule.
 function UI.ClearRule()
-	selectedRule = nil
 	for _, key in ipairs({ "ruleName", "ruleReason", "ruleWhen", "ruleEnds" }) do widgets[key]:SetText("") end
+	loaded = nil
 	UI.RefreshRules()
 end
 
@@ -552,17 +604,15 @@ end
 function UI.LoadRule(name)
 	local rule = GK.ExceptionRules.Get(name)
 	if not rule then return false end
-	selectedRule = rule.name
 	widgets.ruleName:SetText(rule.name)
 	widgets.ruleReason:SetText(rule.reason or "")
 	widgets.ruleWhen:SetText(GK.ExceptionRules.Render(rule.when, true))
-	local left = (rule.ends or 0) > 0 and math.max(1, math.ceil((rule.ends - GK.Now()) / GK.Exceptions.DAY)) or nil
+	local left = (rule.ends or 0) > GK.Now() and math.ceil((rule.ends - GK.Now()) / GK.Exceptions.DAY) or nil
 	widgets.ruleEnds:SetText(left and tostring(left) or "")
+	Remember(rule)
 	UI.RefreshRules()
 	return true
 end
-
-function UI.SelectedRule() return selectedRule end
 
 function BuildRules(root)
 	local pane = GK.CreateFrame("Frame", nil, root)
@@ -615,6 +665,12 @@ function BuildRules(root)
 	local endsW = math.ceil(endsLabel.GetStringWidth and endsLabel:GetStringWidth() or 40)
 	local ends = Box("GuildKeeperExceptionRuleEnds", pane, 70, "EXRULE_ENDS_HINT")
 	ends:SetMaxLetters(5)
+	ends:SetScript("OnTextChanged", function(self, typed)
+		self.hint:SetShown((self:GetText() or "") == "")
+		if not typed then return end
+		if loaded then loaded.touched = true end
+		if widgets.ruleSave then UI.PreviewRule() end
+	end)
 	ends:SetPoint("LEFT", endsLabel, "LEFT", endsW + 10, 0)
 	widgets.ruleName, widgets.ruleReason, widgets.ruleWhen, widgets.ruleEnds = name, reason, when, ends
 

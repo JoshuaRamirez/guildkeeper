@@ -205,6 +205,9 @@ Config.RULES = {
 	["motd.order"]   = { type = "string", oneOf = { "sequential", "random" } },
 	["motd.lines"]   = { type = "string", motdLines = 24, maxBytes = 24 * 255 + 23 },
 	["motd.discord"] = { type = "string", maxBytes = 120 },
+	-- The guild lead setting (2026-12-21, Data/Lead.lua): applied when the store next loads (a /reload).
+	["lead.on"] = { type = "boolean" },
+	["lead.discordInvite"] = { type = "string", maxBytes = 120 },
 
 	["ui.minimapButton"] = { type = "boolean" },
 	-- How each member list is sorted (2.5.18), "column:asc|desc"; empty on
@@ -233,6 +236,7 @@ Config.RULES = {
 	["ui.rosterButtonPos"] = { type = "string", maxBytes = 64 },
 	-- The recruiting bar's place (3.1.0-build.6), as the Roster window's: "POINT,RELPOINT,X,Y", "" for the default.
 	["ui.tickerPos"]       = { type = "string", maxBytes = 64 },
+	["ui.whisperPos"]      = { type = "string", maxBytes = 64 },
 }
 
 --- Checks one value against its own rule. Returns true, or false plus a
@@ -243,7 +247,8 @@ function Config.CheckRule(path, value)
 		return false, format(L["CFG_UNKNOWN"], path)
 	end
 
-	if type(value) ~= rule.type then
+	-- "nan" typed for a number reads as one that is neither under a limit nor over it
+	if type(value) ~= rule.type or value ~= value then
 		return false, format(L["CFG_WRONG_TYPE"], rule.type, type(value))
 	end
 
@@ -274,9 +279,9 @@ function Config.CheckRule(path, value)
 	end
 
 	-- One message of the day to a line (2.5.12), counted by the Motd module's
-	-- own rule, so the boxes and this check agree. The message of the day is GuildKeeper's (3.0.0): without
-	-- it there is no Motd module, nothing writes these lines, and there is nothing to count them by.
-	if rule.motdLines and type(value) == "string" and GK.Motd then
+	-- own rule, so the boxes and this check agree. The message of the day is the guild lead's (capability "lead"):
+	-- without it nothing sets these lines.
+	if rule.motdLines and type(value) == "string" and GK.IsActive("lead") then
 		local lines = GK.Motd.Lines(value)
 		if #lines > rule.motdLines then
 			return false, format(L["CFG_TOO_MANY_MOTDS"], rule.motdLines)
@@ -382,7 +387,7 @@ Config.INVARIANTS = {
 		-- still leave each message of the day fitting (2.5.12).
 		paths = { "motd.discord", "motd.lines" },
 		check = function(db)
-			if not GK.Motd then return true end   -- GuildKeeper's module (3.0.0); BoL alone keeps the defaults
+			if not GK.IsActive("lead") then return true end   -- the guild lead's page; without it the lines are not used
 			local lines = GK.Motd.Lines(db.motd.lines)
 			return GK.Motd.FirstTooLong(lines, db.motd.discord) == nil
 		end,

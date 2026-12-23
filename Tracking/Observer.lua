@@ -783,7 +783,23 @@ local function ClockNow()
 	return type(clock) == "function" and clock() or nil
 end
 
+--- Whispers the client hid (OnSystemMessage below says when): nothing in them can be read or compared, so they are
+--- counted and left to the game's own chat.
+local unreadableWhispers = 0
+
+--- Files a no: `outcome` "refused" (in words) or "declined" (the invite dialog). One person's no counts once in the
+--- statistics, however many ways they say it.
+local function RecordNo(key, entry, outcome, now)
+	local before = entry.declined
+	GK.Ledger.RecordOutcome(key, outcome, now)
+	if not before then GK.Stats.RecordDecline(entry.templateId, entry.source) end
+end
+
 local function OnWhisper(text, sender)
+	if GK.API.IsSecret(text) or GK.API.IsSecret(sender) then
+		unreadableWhispers = unreadableWhispers + 1
+		return
+	end
 	if not sender or sender == "" then return end
 	local started = ClockNow()
 
@@ -806,7 +822,8 @@ local function OnWhisper(text, sender)
 	-- the addon watched the roster change, so anybody who joined while it was
 	-- reloading is missing from it; the live roster covers those but is nil for
 	-- the first seconds of a session, before the first roster arrives.
-	if entry.joined or Observer.IsGuildMember(key) then
+	-- Somebody who has left since is a recruit again: they may be asking to come back.
+	if GK.Ledger.InGuild(entry) or Observer.IsGuildMember(key) then
 		-- And whatever was still waiting from before they joined is not.
 		GK.Ledger.CloseReply(key)
 		return
@@ -860,8 +877,7 @@ local function OnWhisper(text, sender)
 	-- changes is what happens next.
 	if Observer.IsRefusal(text) then
 		Count("refused", started)
-		GK.Ledger.RecordOutcome(key, "refused")
-		GK.Stats.RecordDecline(entry.templateId, entry.source)
+		RecordNo(key, entry, "refused")
 		-- 2.8.2: the row stays, with No on, so the flyer is one press away
 		-- (the guild lead: "since you said no here is my flyer"); the queue
 		-- window makes a [NO] row for someone it had no row for. The big
@@ -971,17 +987,6 @@ local function ClearConfirmedCandidate(key, cand)
 	end
 end
 
---- Server confirmation that a guild invite was sent (`ERR_GUILD_INVITE_S`) or
---- refused because a guild invite is already pending (`ERR_ALREADY_INVITED_TO_GUILD_S`).
----
---- On Forever 1.60.1, `C_GuildInfo.Invite` is strictly Blizzard-UI-only
---- (`#protected` + `DisallowFromMacro`, Guides/AddonDevelopment.md §1i), so the
---- officer copies `/ginvite <Name>` from QueueFrame and sends it in Blizzard's
---- untainted chat edit box. `ERR_GUILD_INVITE_S` is the authoritative server
---- proof that the invite went out: it records the `"invited"` outcome, clears
---- the queued candidate, and closes QueueFrame's copy bar automatically.
---- Unrelated manual `/ginvite`s to friends never seen in Ledger or Queue are
---- ignored so GuildKeeper never inflates outreach or conversion counts.
 --- Whether this candidate is a row he sees in the queue window: a queued row
 --- or a [QUESTION] row (which the window keeps on its own), never a welcome.
 --- Since 2.7.1 a [QUESTION] row is one too: a row stays until he skips it or
@@ -1221,8 +1226,7 @@ local function OnSystemMessage(message)
 
 	if not key or not entry then return end
 
-	GK.Ledger.RecordOutcome(key, "declined")
-	GK.Stats.RecordDecline(entry.templateId, entry.source)
+	RecordNo(key, entry, "declined")
 end
 
 -- ---------------------------------------------------------------------------
@@ -1231,25 +1235,36 @@ end
 
 local roster = nil       -- nil means no baseline yet
 local memberKeys = nil   -- nil means no roster has been read at all
+local readWhole = false  -- a complete roster has been read this session
 
 -- The roster's names are read into the table kept from two updates ago, emptied first, and the two swap places
 -- (addon performance round 17): a table of 900 names built anew each update was 24 KB of garbage a roster update.
 -- `spare` is nil while a read is in flight, so an error part-way costs one new table and nothing else.
 local spare = {}
 
+--- The names on the roster now, and whether every row could be read. A row that is still on its way, or that the
+--- client hides (a boss fight), says nothing about the person in it.
 local function ReadRoster()
 	local members = spare or {}
 	spare = nil
 	for name in pairs(members) do members[name] = nil end
 	local api = GK.API
 	local read, isSecret = api.GetGuildRosterInfo, api.IsSecret
-	local total = api.GetNumGuildMembers()
-	for i = 1, (total or 0) do
+	local total = api.GetNumGuildMembers() or 0
+	local whole = total > 0
+	for i = 1, total do
 		local name = read(i)
 		-- A secret name (Patch 12.0) is dropped before it is tested: it is a row not yet read, never a join.
-		if name and not isSecret(name) and name ~= "" then members[name] = true end
+		if name and not isSecret(name) and name ~= "" then members[name] = true else whole = false end
 	end
-	return members
+	return members, whole
+end
+
+--- Whether somebody new to this session's roster was a member already: the first reads were incomplete, and the
+--- census has known them for longer than a moment. Without this, half a roster at login makes joiners of the rest.
+local function WasMember(name)
+	local record = GK.Census.Get(name)
+	return record ~= nil and not record.left and (record.firstSeen or 0) < GK.Now() - 60
 end
 
 --- Someone who has joined the guild leaves the queue (2.7.0): their row, a
@@ -1330,7 +1345,8 @@ function Observer.IsGuildMember(key)
 end
 
 local function OnRosterUpdate()
-	local current = ReadRoster()
+	local current, whole = ReadRoster()
+	local wholeBefore = readWhole
 
 	-- The first roster of a session is a baseline, not a change. Treating it
 	-- as one would credit GuildKeeper with converting the entire guild on every
@@ -1344,6 +1360,7 @@ local function OnRosterUpdate()
 	if roster == nil then
 		if next(current) == nil then spare = current return end
 		roster = current
+		readWhole = whole
 		memberKeys = IndexKeys(current)
 		-- The first moment both halves of "is this lead still open" can be
 		-- answered: the ledger has been loaded since ADDON_LOADED, and only
@@ -1359,6 +1376,10 @@ local function OnRosterUpdate()
 	-- been put back. Free once they have.
 	Observer.RestoreQueue()
 	Observer.RestoreReplies()
+
+	-- An incomplete read shows who is there, never who has gone: the names it lacks are carried over. It used to file
+	-- each of them as having left, and as arriving again at the next read.
+	if whole then readWhole = true else for name in pairs(roster) do current[name] = true end end
 
 	-- Nobody joined and nobody left (most updates: a member changing zone sends one): the diff below finds nothing
 	-- and the keys are the ones already held, so neither is worked out again (addon performance round 1; 900
@@ -1377,10 +1398,12 @@ local function OnRosterUpdate()
 			Observer.TakeJoinerOffQueue(GK.SplitFullName(name))
 			local key = KeyForRosterName(name)
 			local entry = key and GK.Ledger.Get(key)
+			-- somebody who had left is back
+			if entry and entry.joined then entry.left, entry.backAt = nil, now end
 			-- Only counts if we actually contacted them. Someone an officer
 			-- recruited by hand is a join, but not one of ours, and claiming
 			-- it would inflate every conversion rate in the addon.
-			if entry and not entry.joined then
+			if entry and not entry.joined and (wholeBefore or not WasMember(name)) then
 				GK.Ledger.RecordOutcome(key, "joined")
 				GK.Stats.RecordJoin(entry.templateId, entry.source)
 
@@ -1388,7 +1411,7 @@ local function OnRosterUpdate()
 					-- Attributed to the bucket the CONTACT happened in, not
 					-- the join: the question being learned is when it is worth
 					-- whispering people.
-					local weekday, hour = GK.RealmTimeBucket()
+					local weekday, hour = GK.RealmTimeBucket(entry.lastContact)
 					GK.Learning.RecordJoin(entry.group, weekday, hour)
 				end
 
@@ -1440,8 +1463,9 @@ local function OnRosterUpdate()
 			local key = KeyForRosterName(name)
 			local entry = key and GK.Ledger.Get(key)
 			if entry and entry.joined and not entry.left then
+				local first = entry.leftAt == nil   -- one join, one departure, however often they come and go
 				GK.Ledger.RecordOutcome(key, "left", now)
-				if GK.Config.Get("tracking.retentionEnabled") then
+				if first and GK.Config.Get("tracking.retentionEnabled") then
 					GK.Stats.RecordDeparture(entry.joinedAt, now, entry.templateId, entry.source)
 				end
 			end
@@ -1459,6 +1483,10 @@ end
 --- simply returning.
 function Observer.UnreadableSystemMessages()
 	return unreadableSystem
+end
+
+function Observer.UnreadableWhispers()
+	return unreadableWhispers
 end
 
 Observer.OnRosterUpdate = OnRosterUpdate
@@ -1530,7 +1558,7 @@ function Observer.RecoverFromRecorder(bucket, open, now, window)
 		local closedAfter = type(entry) == "table" and entry.replyState == "closed"
 			and (entry.replyClosedAt == nil or entry.replyClosedAt >= at)
 		if at and type(entry) == "table" and not listed[key] and entry.replyState ~= "open" and not closedAfter
-			and not (entry.joined or entry.invited or entry.refused or entry.declined or entry.guilded)
+			and not GK.Ledger.Settled(entry)
 			and not OnRoster(key, entry) then
 			local words = type(last.text) == "string" and last.text or ""
 			if words ~= "" and not Observer.IsAutomatic(words) and not Observer.IsSmallTalk(words)
@@ -1584,8 +1612,7 @@ function Observer.RestoreReplies(now)
 			if Observer.IsAutomatic(words) or Observer.IsSmallTalk(words) then
 				GK.Ledger.CloseReply(key)
 			elseif Observer.IsRefusal(words) then
-				GK.Ledger.RecordOutcome(key, "refused", now)
-				GK.Stats.RecordDecline(entry.templateId, entry.source)
+				RecordNo(key, entry, "refused", now)
 				GK.Ledger.CloseReply(key)
 			elseif Observer.IsAcceptance(words) then
 				entry.replyKind = "accepted"
@@ -1593,7 +1620,7 @@ function Observer.RestoreReplies(now)
 		end
 		if type(entry) == "table" and entry.replyState == "open" then
 			local at = entry.lastReplyAt or entry.repliedAt
-			if entry.joined or entry.invited or entry.refused or entry.declined or entry.guilded
+			if GK.Ledger.Settled(entry)
 				or OnRoster(key, entry)
 				or type(at) ~= "number" or now - at > window then
 				GK.Ledger.CloseReply(key)

@@ -231,6 +231,11 @@ end
 Panel.Slider = Slider
 
 local function BuildInterface(category)
+	-- The guild lead setting (2026-12-21, Data/Lead.lua): account-wide, read when the store loads, so it applies at the
+	-- next /reload (its tooltip and the line printed on a change say so). A visible switch, never only a command.
+	AddHeader(category, L["OPT_HEADER_LEAD"])
+	Check(category, "lead.on", "OPT_LEAD")
+	AddHeader(category, L["OPT_SECTION_INTERFACE"])
 	Check(category, "ui.minimapButton", "OPT_MINIMAP")
 	-- The search bar's two extras live on it, so they are greyed out under it while it is hidden.
 	local ticker = Check(category, "ui.ticker", "OPT_TICKER")
@@ -277,8 +282,10 @@ local function BuildLedger(category)
 		-- 20000, so the control opened showing a value it could not represent
 		-- and the first drag would have quietly cut the ledger by more than
 		-- half -- silently making people re-contactable who are not.
+		-- And it starts at the number kept in full (ledger.detailEntries): below that the store refuses every value.
+		local low = math.max(1000, math.ceil((GK.Config.Get("ledger.detailEntries") or 0) / 1000) * 1000)
 		Settings.CreateSlider(category, cap,
-			WithReadout(Settings.CreateSliderOptions(1000, 100000, 1000),
+			WithReadout(Settings.CreateSliderOptions(math.min(low, 99000), 100000, 1000),
 				function(value) return format(L["OPT_PEOPLE"], value) end),
 			L["OPT_LEDGER_CAP_TIP"])
 	end
@@ -314,9 +321,11 @@ end
 
 local function CoreFolder() return GK.FOLDER or "GuildKeeper" end
 
---- Capabilities another capability brings with it (messages, roster): shared, so GuildKeeper's.
+--- Capabilities another capability brings with it (messages, roster): shared, so GuildKeeper's. Not counted: what the
+--- guild lead setting brings (lead brings every feature, and each keeps the entry of the plugin that switches it on).
 local function Shared(capability)
-	for _, brings in pairs(GK.CAPABILITIES or {}) do
+	for name, brings in pairs(GK.CAPABILITIES or {}) do
+		if name == "lead" then brings = {} end
 		for _, other in ipairs(brings) do
 			if other == capability then return true end
 		end
@@ -344,8 +353,7 @@ end
 local function Private(folder) return tonumber(Metadata(folder, "X-GuildKeeper-Private")) == 1 end
 
 --- The folder whose entry a contribution is listed under: its `addon` when it names one; for a `capability`, the
---- most particular plugin that switched it on (the one that switched on the fewest capabilities: Recruiter over
---- GuildKeeper_GM, which switches on five; ties by name); GuildKeeper for a shared capability, for one nobody else
+--- most particular plugin that switched it on (the one that switched on the fewest capabilities; ties by name); GuildKeeper for a shared capability, for one nobody else
 --- switched on, and for a contribution that names neither.
 function Panel.OwnerOf(record)
 	local core = CoreFolder()
@@ -436,14 +444,15 @@ end
 
 local OVERVIEW_WIDTH, OVERVIEW_HEIGHT = 620, 560
 local LOGO_SIZE = 96
+local SCROLL_BAR = 22   -- the room beside the About page's paragraphs for their scroll bar
 local LOGO_TEXTURE = "Interface\\AddOns\\GuildKeeper\\Media\\BoLLogo"
 -- The guild's Discord invite is NOT written in the core: the core ships to everyone, and the packager refuses a public
--- zip holding a Discord invite (the guild lead's own, Tests/cs/Checks/Package.cs). The guild lead's GuildKeeper_GM sets
--- GK.DISCORD_INVITE; without it the About page has the crest and the credits and no invite box.
---- The invite this install was given, or nil.
+-- zip holding a Discord invite (the guild lead's own, Tests/cs/Checks/Package.cs). It is a saved setting,
+-- lead.discordInvite, carried once from the retired GuildKeeper_GM (Data/Lead.lua); without one the About page has the
+-- crest and the credits and no invite box.
+--- The invite this install holds, or nil.
 local function Invite()
-	local v = rawget(GK, "DISCORD_INVITE")
-	return type(v) == "string" and v ~= "" and v or nil
+	return GK.Lead and GK.Lead.Invite() or nil
 end
 Panel.Invite = Invite
 local overviewPage, overviewWidgets
@@ -522,9 +531,11 @@ local function PageWidth(page)
 	return math.max(300, (type(pw) == "number" and pw > 0 and pw or OVERVIEW_WIDTH) - 28)
 end
 
---- Lays the paragraphs out under `anchor`, reusing the page's blocks.
+--- Lays the paragraphs out under `anchor`, reusing the page's blocks. Returns the height they take.
 local function FillBlocks(page, w, entries, anchor, width)
 	local Style = GK.Style
+	local height = 0
+	local function Tall(fs) return tonumber(fs.GetStringHeight and fs:GetStringHeight()) or 0 end
 	for i, e in ipairs(entries) do
 		local block = w.blocks[i]
 		if not block then
@@ -539,7 +550,7 @@ local function FillBlocks(page, w, entries, anchor, width)
 		end
 		block.title:ClearAllPoints()
 		block.title:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -8)
-		block.title:SetPoint("RIGHT", page, "RIGHT", -14, 0)
+		block.title:SetWidth(width)
 		block.title:SetText(e.title)
 		block.body:SetWidth(width)
 		block.commands:SetWidth(width)
@@ -550,11 +561,13 @@ local function FillBlocks(page, w, entries, anchor, width)
 		block.commands:SetPoint("TOPLEFT", block.body, "BOTTOMLEFT", 0, -2)
 		block.commands:SetText(#e.commands > 0 and CommandLine(e.commands) or "")
 		for _, fs in pairs(block) do fs:Show() end
+		height = height + 8 + Tall(block.title) + 3 + Tall(block.body) + 2 + Tall(block.commands)
 		anchor = block.commands
 	end
 	for i = #entries + 1, #w.blocks do
 		for _, fs in pairs(w.blocks[i]) do fs:Hide() end
 	end
+	return height
 end
 
 --- Draws the About page's text again: built once, filled on every show (what loaded is read when it is drawn).
@@ -586,7 +599,11 @@ local function FillOverview()
 		w.start:SetPoint("TOPLEFT", w.logo, "BOTTOMLEFT", 0, -12)
 	end
 	w.start:SetText(format(L["OVERVIEW_START"], SlashCommand()))
-	FillBlocks(overviewPage, w, Panel.OverviewEntries(CoreFolder()), w.start, width)
+	-- the paragraphs scroll: in guild lead mode every feature without its own plugin is described on this page
+	width = width - SCROLL_BAR
+	w.body:SetWidth(width)
+	w.body:SetHeight(math.max(1, FillBlocks(w.body, w, Panel.OverviewEntries(CoreFolder()), w.top, width) + 4))
+	if w.scroll.UpdateScrollChildRect then w.scroll:UpdateScrollChildRect() end
 end
 
 --- Selects the whole invite in its box, focused, so one Cmd+C or Ctrl+C copies it. The game gives an addon no way
@@ -681,7 +698,17 @@ function Panel.OverviewPage()
 
 	local start = Style.Text(overviewPage, "BODY")
 	start:SetWordWrap(true)   -- placed by FillOverview: under the invite, or under the crest without one
-	overviewWidgets = { page = overviewPage, logo = logo, crest = crest, crafted = crafted, summary = summary,
+	local scroll = GK.CreateFrame("ScrollFrame", nil, overviewPage, "UIPanelScrollFrameTemplate")
+	scroll.scrollBarHideable = true   -- the template hides its bar while everything fits
+	scroll:SetPoint("TOPLEFT", start, "BOTTOMLEFT", 0, -2)
+	scroll:SetPoint("BOTTOMRIGHT", overviewPage, "BOTTOMRIGHT", -36, 12)
+	local body = CreateFrame("Frame", nil, scroll)
+	body:SetSize(OVERVIEW_WIDTH - 28 - SCROLL_BAR, 10)
+	scroll:SetScrollChild(body)
+	local bodyTop = CreateFrame("Frame", nil, body)
+	bodyTop:SetSize(1, 1)
+	bodyTop:SetPoint("TOPLEFT", body, "TOPLEFT", 0, 0)
+	overviewWidgets = { page = overviewPage, scroll = scroll, body = body, top = bodyTop, logo = logo, crest = crest, crafted = crafted, summary = summary,
 		notLoaded = notLoaded, discordLabel = discordLabel, discord = discord, copy = copy, copyHint = copyHint,
 		start = start, blocks = {} }
 	overviewPage:SetScript("OnShow", FillOverview)

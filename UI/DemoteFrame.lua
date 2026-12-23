@@ -83,12 +83,7 @@ local DATE_W = 84
 
 --- A button as wide as its words.
 local function Fit(button, minWidth, pad)
-	local fs = button.GetFontString and button:GetFontString()
-	local sw = fs and fs.GetUnboundedStringWidth and fs:GetUnboundedStringWidth() or 0
-	if sw <= 0 then sw = fs and fs.GetStringWidth and fs:GetStringWidth() or 0 end
-	local width = math.max(minWidth or 54, math.ceil(sw + (pad or 20)))
-	button:SetWidth(width)
-	return width
+	return GK.Widgets.FitButton(button, minWidth or 54, pad or 20)
 end
 
 local function Button(parent, text, width, template)
@@ -149,6 +144,7 @@ local function NewPage(spec)
 	--- One click on the `index`th member as shown (any sort, any filter).
 	function UI.ClickShown(index, shift, toggle)
 		local landed = GK.RowSelect.Click(selection, shownNames, index, shift, toggle)
+		list.Picked()
 		if Update then Update() end
 		return landed
 	end
@@ -247,6 +243,16 @@ local function NewPage(spec)
 		end
 	end
 
+	--- Those of `names` this character may act on now, for the tick buttons: ticking someone above your rank put a
+	--- command on the button that the server refuses, and the count promised people the page would not tick.
+	local function Able(names)
+		local out, numRanks = {}, GK.Demote.NumRanks()
+		for _, name in ipairs(names) do
+			if byName[name] and list.Can(byName[name], me, numRanks) == true then out[#out + 1] = name end
+		end
+		return out
+	end
+
 	--- Works out the list again: filter, sort, the tick buttons' counts. Only
 	--- when the roster, a filter or the sort changed.
 	local function Recompute()
@@ -257,21 +263,22 @@ local function NewPage(spec)
 		for k = 1, #shown do shownNames[k] = shown[k].name end
 		view:SetData(shown)
 		if widgets.tickInactive then
-			local inactive = UI.inactiveNames or GK.Demote.InactiveNames()
+			local inactive = Able(UI.inactiveNames or GK.Demote.InactiveNames())
 			widgets.tickInactive.names = inactive
 			widgets.tickInactive:SetText(format(L["REMOVE_TICK_INACTIVE"], #inactive))
 			widgets.tickInactive:SetEnabled(#inactive > 0)
 			Fit(widgets.tickInactive, 120)
 		end
 		if widgets.tickMarked then
-			local marked = GK.Demote.MarkedNames(roster)
+			local marked = Able(GK.Demote.MarkedNames(roster))
 			widgets.tickMarked.names = marked
 			widgets.tickMarked:SetText(format(L["REMOVE_TICK_MARKED"], #marked))
 			widgets.tickMarked:SetEnabled(#marked > 0)
 			Fit(widgets.tickMarked, 120)
 		end
 		if widgets.tickDue then
-			local due, hasRules = GK.Demote.DueNames()
+			local names, hasRules = GK.Demote.DueNames()
+			local due = Able(names)
 			widgets.tickDue.names = due
 			widgets.tickDue.hasRules = hasRules
 			widgets.tickDue:SetText(hasRules and format(L["PROMOTE_TICK_DUE"], #due) or L["PROMOTE_NO_RULES"])
@@ -320,7 +327,8 @@ local function NewPage(spec)
 		byName = {}
 		for _, rec in ipairs(roster) do byName[rec.name] = rec end
 		local name = list.pending and list.pending.name
-		list.Prune(byName, me, GK.Demote.NumRanks())
+		-- only from a whole read: a roster still arriving would take every pick away
+		if complete and me then list.Prune(byName, me, GK.Demote.NumRanks()) end
 		dirty = true
 		local result, rec = list.Settle(byName, complete)
 		if result == "done" then
@@ -552,6 +560,11 @@ local function NewPage(spec)
 			c:SetChecked(item.on and true or false)
 			c:SetScript("OnClick", function()
 				pop.Pick(item.key)
+				-- the date boxes first: closing takes the cursor out of one, and that saves what it holds
+				if pop.range then
+					pop.range.from:SetText(filter.from)
+					pop.range.to:SetText(filter.to)
+				end
 				SaveFilter()
 				if not pop.multi then ClosePopup() else DrawPopup(pop) end
 				Changed()
@@ -597,8 +610,11 @@ local function NewPage(spec)
 			if box.SetTextInsets then box:SetTextInsets(2, 2, 0, 0) end
 			box:SetMaxLetters(10)
 			local function Commit(self)
-				filter[field] = GK.Demote.FilterDay(self:GetText())
-				self:SetText(filter[field])
+				local day = GK.Demote.FilterDay(self:GetText())
+				self:SetText(day)
+				-- leaving a box unchanged is not a new filter, which would send the list back to its top
+				if day == filter[field] then return end
+				filter[field] = day
 				if filter.from ~= "" or filter.to ~= "" then
 					filter.joined = "range"
 				elseif filter.joined == "range" then
@@ -610,7 +626,11 @@ local function NewPage(spec)
 			end
 			box:SetScript("OnEnterPressed", function(self) Commit(self); self:ClearFocus() end)
 			box:SetScript("OnEditFocusLost", Commit)
-			box:SetScript("OnEscapePressed", box.ClearFocus)
+			-- Escape leaves the filter as it was
+			box:SetScript("OnEscapePressed", function(self)
+				self:SetText(filter[field])
+				self:ClearFocus()
+			end)
 			box:SetScript("OnEnter", function(self)
 				GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 				GameTooltip:AddLine(L["FILTER_DATE_TIP"], 1, 1, 1, true)
@@ -1001,7 +1021,11 @@ local function NewPage(spec)
 		end
 		gap:SetScript("OnEnterPressed", Commit)
 		gap:SetScript("OnEditFocusLost", Commit)
-		gap:SetScript("OnEscapePressed", gap.ClearFocus)
+		-- Escape leaves the setting as it was: losing the keyboard is what saves the box, so it is put back first
+		gap:SetScript("OnEscapePressed", function(self)
+			self:SetText(tostring(GK.Config.Get("roster.pressGapSeconds") or 2))
+			self:ClearFocus()
+		end)
 		gap:SetScript("OnEnter", function(self)
 			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 			GameTooltip:AddLine(L["MEMBERS_GAP_TIP"], 1, 1, 1, true)
@@ -1028,21 +1052,7 @@ local function NewPage(spec)
 			-- command and a disabled button, whatever the roster is doing.
 			SetButton()
 			widgets.status:SetText(format(L["DEMOTE_SENT"], sent))
-			local at = list.pending and list.pending.at
-			GK.After(1, RequestRoster)
-			GK.After(4, function()
-				if list.pending and list.pending.name == head and list.pending.at == at then
-					widgets.status:SetText(format(L[spec.noChange], head))
-					RequestRoster()
-				end
-			end)
-			GK.After(UI.CONFIRM_SECONDS, function()
-				if list.pending and list.pending.name == head and list.pending.at == at then
-					list.MarkUnconfirmed(head)
-					GK.Print(L["MEMBERS_UNCONFIRMED"], head)
-					Update()
-				end
-			end)
+			list.Follow(Update, function() widgets.status:SetText(format(L[spec.noChange], head)) end)
 		end)
 		widgets.act = act
 		widgets.demote = act   -- the 2.5.14 name, kept for the demote page
@@ -1243,10 +1253,6 @@ local function NewPage(spec)
 		dirty = true
 		if Update then Update() end
 	end
-
-	-- How long a press waits for the roster to show it before the person is
-	-- marked unconfirmed and the button moves on.
-	UI.CONFIRM_SECONDS = 8
 
 	--- Whether the list is sorted longest-offline first.
 	function UI.SortedByOffline() return sortKey == "laston" and sortDesc end

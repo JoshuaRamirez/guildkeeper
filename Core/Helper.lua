@@ -50,6 +50,12 @@ local function State()
 	return db and type(db.helper) == "table" and db.helper or nil
 end
 
+--- Whether this character is in the guild the setup was for (yes while either is not known).
+local function Here(s)
+	local guild = GK.Ledger and GK.Ledger.GuildKey()
+	return not s.guild or not guild or s.guild == guild
+end
+
 --- Whether this GuildKeeper is a helper's.
 function Helper.Active()
 	local s = State()
@@ -97,6 +103,10 @@ end
 function Helper.Begin(kind, payload)
 	local s = Helper.On()
 	if not s then return end
+	if s.guild and payload.guild and s.guild ~= payload.guild then
+		for _, rec in ipairs(Helper.Log()) do rec.guild = rec.guild or s.guild end
+		s.roles, s.lists, s.exceptions, s.exceptionsUntil = {}, {}, {}, nil
+	end
 	s.roles[kind] = { from = payload.from, at = payload.at, importedAt = GK.Now() }
 	-- when the setup being taken in was MADE (3.1.0-build.6): its exceptions are as of then, not of the paste
 	s.setupMadeAt = tonumber(payload.at) or GK.Now()
@@ -161,7 +171,7 @@ Helper.Key = Key
 --- or no list for that page was given.
 function Helper.List(action)
 	local s = State()
-	if not (s and s.on == true) then return nil end
+	if not (s and s.on == true and Here(s)) then return nil end
 	return s.lists and s.lists[action] or nil
 end
 
@@ -171,7 +181,7 @@ function Helper.Only(action)
 	local s = State()
 	-- limited by the roster setup (all three pages), or by the kicker setup (Remove) or the promoter one
 	-- (Promote, Demote) that carries this page's list
-	local roles = s and s.on == true and s.roles
+	local roles = s and s.on == true and Here(s) and s.roles
 	local limited = roles and (roles.roster or (action == "kick" and roles.kicker)
 		or ((action == "promote" or action == "demote") and roles.promoter))
 	if not (s and limited) then return nil end
@@ -187,7 +197,7 @@ end
 function Helper.KickExceptions()
 	local out = {}
 	local s = State()
-	if not (s and s.on) then return out end
+	if not (s and s.on and Here(s)) then return out end
 	local untilAt = type(s.exceptionsUntil) == "table" and s.exceptionsUntil or {}
 	-- a setup taken in before 3.1.0-build.6 has no exceptionsAt: the newest setup it records that CARRIES exceptions
 	-- (the roster or kicker one; a recruiter or promoter setup has none) stands for it
@@ -216,11 +226,12 @@ end
 --- { realm, rank }. Nothing when this is not a helper's GuildKeeper.
 function Helper.Note(act, name, extra)
 	local s = State()
-	if not (s and s.on == true) or not Helper.ACTS[act] or type(name) ~= "string" or name == "" then return false end
+	if not (s and s.on == true and Here(s)) or not Helper.ACTS[act] or type(name) ~= "string" or name == "" then return false end
 	s.seq = (tonumber(s.seq) or 0) + 1
 	s.log = type(s.log) == "table" and s.log or {}
 	extra = type(extra) == "table" and extra or {}
-	s.log[#s.log + 1] = { seq = s.seq, act = act, name = name, realm = extra.realm, rank = extra.rank, at = GK.Now() }
+	s.log[#s.log + 1] = { seq = s.seq, act = act, name = name, realm = extra.realm, rank = extra.rank, at = GK.Now(),
+		guild = s.guild }
 	while #s.log > Helper.LOG_CAP do table.remove(s.log, 1) end
 	return true
 end
@@ -254,8 +265,8 @@ function Helper.ExportResults()
 	local guild = GK.Ledger.GuildKey()
 	if not guild then return nil, L["SHARE_NO_GUILD"] end
 	local log = {}
-	for i, rec in ipairs(Helper.Log()) do
-		log[i] = { seq = rec.seq, act = rec.act, name = rec.name, realm = rec.realm, rank = rec.rank, at = rec.at }
+	for _, rec in ipairs(Helper.Log()) do
+		if not rec.guild or rec.guild == guild then log[#log + 1] = { seq = rec.seq, act = rec.act, name = rec.name, realm = rec.realm, rank = rec.rank, at = rec.at } end
 	end
 	local install, base
 	if State() then install, base = Install(State()) end
@@ -290,6 +301,11 @@ local function FreshActs(mine, payload)
 		and ((tonumber(mine.seen) or 0) > 0 or next(mine.installs) ~= nil)
 	local seen = tonumber(mine.seen) or 0
 	local seenHere = install and (tonumber(mine.installs[install]) or base) or seen
+	-- one install's log is shared by every character on the account: what came in another's name is not new
+	for _, other in pairs(install and Taken() or {}) do
+		local had = type(other.installs) == "table" and tonumber(other.installs[install])
+		if had then seenHere, seen = math.max(seenHere, had), math.max(seen, tonumber(other.seen) or 0) end
+	end
 	local fresh, highest, highestHere = {}, seen, seenHere
 	for _, rec in ipairs(type(payload.log) == "table" and payload.log or {}) do
 		local seq = type(rec) == "table" and tonumber(rec.seq)
@@ -330,11 +346,14 @@ function Helper.TakeResults(payload)
 			-- into his ledger: a contact first (an invite or a reply implies one), then the outcome
 			local key = GK.Ledger.ResolveKey(nil, rec.name, rec.realm)
 			local entry = key and GK.Ledger.Get(key)
+			local last, pitch = entry and tonumber(entry.lastContact), entry and entry.templateId
 			if rec.act == "whispered" or not entry then
 				GK.Ledger.RecordContact({ name = rec.name, realm = rec.realm, source = "helper" }, nil, at)
 				key = GK.Ledger.ResolveKey(nil, rec.name, rec.realm)
 				entry = key and GK.Ledger.Get(key)
 			end
+			-- a contact of his own since then stands: an older whisper never moves the date back
+			if entry and last and last > at then entry.lastContact, entry.templateId = last, pitch end
 			if entry then entry.via = from end
 			if key and type(outcome) == "string" then GK.Ledger.RecordOutcome(key, outcome, at) end
 		end

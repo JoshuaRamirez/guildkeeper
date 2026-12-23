@@ -98,7 +98,7 @@ local function Templates(rows)
 	for i = 1, math.min(#list, 8) do
 		local row = list[i]
 		local text = (row.text or ""):gsub("%s+", " ")
-		if #text > 46 then text = text:sub(1, 43) .. "..." end
+		if #text > 46 then text = GK.Text.Cut(text, 43) .. "..." end
 
 		rows[#rows + 1] = { kind = ROW,
 			left = text,

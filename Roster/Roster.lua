@@ -416,7 +416,8 @@ local function SettleAll()
 	elseif RosterChanged() then Roster.InvalidateReadyCounts(true) end
 	for action in pairs(GK.Macro.SPEC) do
 		local run = GK.Macro.Run(action)
-		if run and run.loaded and AnyLanded(run.loaded, LANDED[action]) then
+		-- Not in combat: the next batch cannot be written then, and a batch settled without one ended the run there.
+		if run and run.loaded and not GK.API.InCombatLockdown() and AnyLanded(run.loaded, LANDED[action]) then
 			local settled, refused = GK.Macro.Settle(action, LANDED[action])
 
 			if settled > 0 or refused > 0 then
@@ -469,6 +470,7 @@ Roster.GradeCounts = function(guildKey) return GK.Census.GradeCounts(guildKey) e
 
 function Roster:OnEnable()
 	GK.On("GUILD_ROSTER_UPDATE", SettleAll)
+	GK.On("PLAYER_REGEN_ENABLED", SettleAll)   -- what landed during the fight
 	-- A join GuildKeeper caused is dated exactly by Recruiting's Observer itself (3.0.0): Roster set
 	-- Observer.onJoin to do it until then, which tied Roster to Recruiting being installed.
 end

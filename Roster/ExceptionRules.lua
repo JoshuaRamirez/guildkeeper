@@ -63,16 +63,7 @@ R.CONDITIONS = { "class", "level", "rank", "note", "onote", "online", "zone", "a
 -- Shape
 -- ---------------------------------------------------------------------------
 
-local function Trim(text)
-	if type(text) ~= "string" then return "" end
-	return (text:gsub("^%s+", ""):gsub("%s+$", ""))
-end
-
-local function Clean(text, max)
-	if GK.Exceptions and GK.Exceptions.Clean then return GK.Exceptions.Clean(text, max) end
-	text = Trim(text):gsub("[%c|]", " "):gsub("%s+", " ")
-	return Trim(text:sub(1, max))
-end
+local Trim, Clean = GK.Text.Trim, GK.Text.Clean
 
 local function IsTime(v)
 	return type(v) == "number" and v == v and v >= 0 and v < 4102444800 and v % 1 == 0
@@ -301,6 +292,13 @@ local function Contains(haystack, needle)
 	return type(haystack) == "string" and haystack:lower():find(needle:lower(), 1, true) ~= nil
 end
 
+--- Whether `text` starts (or, with `last`, ends) with a letter. Accented and Cyrillic letters are two bytes, the first
+--- of them 195 or more; a curly quote or a dash begins with 226 and is no letter.
+local function IsLetter(text, last)
+	local c = last and text:match("[%z\1-\127\194-\244][\128-\191]*$") or text
+	return c:match("^[%a\195-\223]") ~= nil
+end
+
 --- Whether `text` names `name` as a whole word (letters on neither side), without case.
 local function NamesWord(text, name)
 	if type(text) ~= "string" or text == "" then return false end
@@ -309,8 +307,7 @@ local function NamesWord(text, name)
 	while true do
 		local s, e = hay:find(needle, from, true)
 		if not s then return false end
-		local before, after = hay:sub(s - 1, s - 1), hay:sub(e + 1, e + 1)
-		if not before:match("%a") and not after:match("%a") then return true end
+		if not IsLetter(hay:sub(1, s - 1), true) and not IsLetter(hay:sub(e + 1)) then return true end
 		from = s + 1
 	end
 end
@@ -426,15 +423,6 @@ local function ClassToken(text)
 	return nil
 end
 R.ClassToken = ClassToken
-
---- A class token as the client names it ("Death Knight"), or the token in title case.
-function R.ClassName(token)
-	for _, c in ipairs(GK.GetClassList and GK.GetClassList() or {}) do
-		if c.token == token and type(c.localized) == "string" then return c.localized end
-	end
-	local words = { DEATHKNIGHT = "Death Knight", DEMONHUNTER = "Demon Hunter" }
-	return words[token] or (token:sub(1, 1) .. token:sub(2):lower())
-end
 
 local function Days(text)
 	local n, unit = tostring(text or ""):lower():match("^(%d+)([dwmy]?)$")

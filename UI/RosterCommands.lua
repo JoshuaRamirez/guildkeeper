@@ -208,126 +208,7 @@ function Contribution:OnInit()
 		end
 	end
 
-	Register("rules", L["CMD_HELP_RULES"], function(rest)
-		local verb, arg = rest:match("^(%S*)%s*(.*)$")
-		verb = (verb or ""):lower()
-
-		if verb == "defaults" then
-			local made, why = GK.Rules.Defaults()
-			if not made then GK.Warn(tostring(why)) return end
-			GK.Print(format(L["RULE_DEFAULTS_MADE"], #made))
-
-		elseif verb == "on" or verb == "off" then
-			local id = tonumber(arg)
-			local ok, why = GK.Rules.SetEnabled(id, verb == "on")
-			if not ok then GK.Warn(tostring(why)) return end
-			GK.Print(format(L["RULE_TOGGLED"], id, verb == "on" and L["RULE_ON"] or L["RULE_OFF"]))
-			return
-
-		elseif verb == "remove" then
-			local id = tonumber(arg)
-			local ok, why = GK.Rules.Remove(id)
-			if not ok then GK.Warn(tostring(why)) return end
-			GK.Print(format(L["RULE_REMOVED"], id))
-			return
-
-		elseif verb == "conflicts" then
-			-- Findable from the rule set alone, before anybody is evaluated, so a
-			-- contradiction can be seen while the rules are being written rather
-			-- than after they quietly misfire on somebody.
-			local clashes = GK.Rules.Conflicts()
-			if #clashes == 0 then GK.Print(L["RULE_NO_CONFLICTS"]) return end
-			GK.Print(format(L["RULE_CONFLICTS_FOUND"], #clashes))
-			for i = 1, #clashes do
-				GK.Print(format("  |cffff6060%s|r vs |cffff6060%s|r",
-					clashes[i].a.name, clashes[i].b.name))
-			end
-			return
-
-		elseif verb == "add" or verb == "import" then
-			-- One line of the grammar, parsed then validated as a rule, so the
-			-- operator hears one reason at a time in the order they would fix
-			-- them. `import` is the same verb under the name the export prints.
-			local rule, why = GK.RuleGrammar.Parse(arg, GK.RuleGrammar.RankLookup())
-			if not rule then GK.Warn(tostring(why)) return end
-			local added, refused = GK.Rules.Add(rule)
-			if not added then GK.Warn(tostring(refused)) return end
-			GK.Print(format(L["RULE_ADDED"], added.id, added.name, GK.Rules.Describe(added)))
-			WarnConflicts()
-			return
-
-		elseif verb == "set" then
-			local id, tail = arg:match("^(%d+)%s*(.*)$")
-			id = tonumber(id)
-			if not id or tail == "" then GK.Warn(L["RULE_SET_USAGE"]) return end
-			-- The edit starts from the rule's own note criteria (round 2, 2026-12-05), so "officer" alone widens them
-			-- and "emptynote" keeps the officer reading: Apply reads both off the table it is writing into, and an
-			-- empty one made "officer" a no-op the chat still called an update.
-			local changes = {}
-			local existing = GK.Rules.Get(id)
-			if existing then
-				for _, key in ipairs({ "requireText", "ignoreText" }) do
-					if type(existing[key]) == "table" then changes[key] = GK.Schema.Copy(existing[key]) end
-				end
-			end
-			local ok, why = GK.RuleGrammar.Apply(changes,
-				GK.RuleGrammar.Tokens(tail), 1, GK.RuleGrammar.RankLookup())
-			if not ok then GK.Warn(tostring(why)) return end
-			local updated, refused = GK.Rules.Update(id, changes)
-			if not updated then GK.Warn(tostring(refused)) return end
-			GK.Print(format(L["RULE_UPDATED"], updated.id, updated.name,
-				GK.Rules.Describe(updated)))
-			WarnConflicts()
-			return
-
-		elseif verb == "try" then
-			-- The dry run: what this line would do to the roster as it is now,
-			-- without saving anything. Accepts a full line or a rule number.
-			local rule, why
-			local id = tonumber(arg)
-			if id then
-				rule = GK.Rules.Get(id)
-				why = L["RULE_NOT_FOUND"]
-			else
-				rule, why = GK.RuleGrammar.Parse(arg, GK.RuleGrammar.RankLookup())
-			end
-			if not rule then GK.Warn(tostring(why)) return end
-			local trial, refused = GK.Policy.Trial(rule)
-			if not trial then GK.Warn(tostring(refused)) return end
-			GK.Print(format(L["RULE_TRIAL"], rule.name,
-				#trial.proposed, #trial.held, #trial.excluded, trial.missed))
-			for i = 1, math.min(#trial.proposed, 15) do
-				GK.Print("  " .. (trial.proposed[i].record.name or "?"))
-			end
-			for i = 1, math.min(#trial.held, 5) do
-				GK.Print(format("  |cff888888%s — %s|r",
-					trial.held[i].record.name or "?", trial.held[i].reason))
-			end
-			return
-
-		elseif verb == "export" then
-			-- Lines the `add` verb reads back. Rank indexes rather than names,
-			-- and the guild named first, because a rule set means nothing in
-			-- another guild and the operator importing it should see whose it was.
-			local list = GK.Rules.All()
-			if not list then GK.Warn(L["ROSTER_NO_GUILD"]) return end
-			if #list == 0 then GK.Print(L["RULE_LIST_EMPTY"]) return end
-			GK.Print(format(L["RULE_EXPORT_HEADER"], tostring(GK.API.GetGuildInfo("player")), #list))
-			for i = 1, #list do
-				GK.Print("/gkeeper rules add " .. GK.RuleGrammar.Render(list[i]))
-			end
-			return
-
-		elseif verb == "edit" then
-			local opened, why = GK.Settings.OpenTo("rules")
-			if not opened and why ~= "combat" then GK.Warn(L["RULE_NO_PAGE"]) end
-			return
-
-		elseif verb ~= "" then
-			GK.Warn(L["RULE_USAGE"])
-			return
-		end
-
+	local function ListRules()
 		local list = GK.Rules.All()
 		if not list then GK.Warn(L["ROSTER_NO_GUILD"]) return end
 		if #list == 0 then GK.Print(L["RULE_LIST_EMPTY"]) return end
@@ -340,6 +221,134 @@ function Contribution:OnInit()
 		end
 
 		WarnConflicts()
+	end
+
+	local function ToggleRule(arg, on)
+		local id = tonumber(arg)
+		local ok, why = GK.Rules.SetEnabled(id, on)
+		if not ok then GK.Warn(tostring(why)) return end
+		GK.Print(format(L["RULE_TOGGLED"], id, on and L["RULE_ON"] or L["RULE_OFF"]))
+	end
+
+	-- What each word after /gkeeper rules does with the rest of the line.
+	local RULE_VERBS = {}
+
+	RULE_VERBS[""] = ListRules
+	RULE_VERBS.on = function(arg) ToggleRule(arg, true) end
+	RULE_VERBS.off = function(arg) ToggleRule(arg, false) end
+
+	function RULE_VERBS.defaults()
+		local made, why = GK.Rules.Defaults()
+		if not made then GK.Warn(tostring(why)) return end
+		GK.Print(format(L["RULE_DEFAULTS_MADE"], #made))
+		ListRules()
+	end
+
+	function RULE_VERBS.remove(arg)
+		local id = tonumber(arg)
+		local ok, why = GK.Rules.Remove(id)
+		if not ok then GK.Warn(tostring(why)) return end
+		GK.Print(format(L["RULE_REMOVED"], id))
+	end
+
+	function RULE_VERBS.conflicts()
+		-- Findable from the rule set alone, before anybody is evaluated, so a
+		-- contradiction can be seen while the rules are being written rather
+		-- than after they quietly misfire on somebody.
+		local clashes = GK.Rules.Conflicts()
+		if #clashes == 0 then GK.Print(L["RULE_NO_CONFLICTS"]) return end
+		GK.Print(format(L["RULE_CONFLICTS_FOUND"], #clashes))
+		for i = 1, #clashes do
+			GK.Print(format("  |cffff6060%s|r vs |cffff6060%s|r",
+				clashes[i].a.name, clashes[i].b.name))
+		end
+	end
+
+	function RULE_VERBS.add(arg)
+		-- One line of the grammar, parsed then validated as a rule, so the
+		-- operator hears one reason at a time in the order they would fix
+		-- them. `import` is the same verb under the name the export prints.
+		local rule, why = GK.RuleGrammar.Parse(arg, GK.RuleGrammar.RankLookup())
+		if not rule then GK.Warn(tostring(why)) return end
+		local added, refused = GK.Rules.Add(rule)
+		if not added then GK.Warn(tostring(refused)) return end
+		GK.Print(format(L["RULE_ADDED"], added.id, added.name, GK.Rules.Describe(added)))
+		WarnConflicts()
+	end
+	RULE_VERBS.import = RULE_VERBS.add
+
+	function RULE_VERBS.set(arg)
+		local id, tail = arg:match("^(%d+)%s*(.*)$")
+		id = tonumber(id)
+		if not id or tail == "" then GK.Warn(L["RULE_SET_USAGE"]) return end
+		-- The edit starts from the rule's own note criteria (round 2, 2026-12-05), so "officer" alone widens them
+		-- and "emptynote" keeps the officer reading: Apply reads both off the table it is writing into, and an
+		-- empty one made "officer" a no-op the chat still called an update.
+		local changes = {}
+		local existing = GK.Rules.Get(id)
+		if existing then
+			for _, key in ipairs({ "requireText", "ignoreText" }) do
+				if type(existing[key]) == "table" then changes[key] = GK.Schema.Copy(existing[key]) end
+			end
+		end
+		local ok, why = GK.RuleGrammar.Apply(changes,
+			GK.RuleGrammar.Tokens(tail), 1, GK.RuleGrammar.RankLookup())
+		if not ok then GK.Warn(tostring(why)) return end
+		local updated, refused = GK.Rules.Update(id, changes)
+		if not updated then GK.Warn(tostring(refused)) return end
+		GK.Print(format(L["RULE_UPDATED"], updated.id, updated.name,
+			GK.Rules.Describe(updated)))
+		WarnConflicts()
+	end
+
+	function RULE_VERBS.try(arg)
+		-- The dry run: what this line would do to the roster as it is now,
+		-- without saving anything. Accepts a full line or a rule number.
+		local rule, why
+		local id = tonumber(arg)
+		if id then
+			rule = GK.Rules.Get(id)
+			why = L["RULE_NOT_FOUND"]
+		else
+			rule, why = GK.RuleGrammar.Parse(arg, GK.RuleGrammar.RankLookup())
+		end
+		if not rule then GK.Warn(tostring(why)) return end
+		local trial, refused = GK.Policy.Trial(rule)
+		if not trial then GK.Warn(tostring(refused)) return end
+		GK.Print(format(L["RULE_TRIAL"], rule.name,
+			#trial.proposed, #trial.held, #trial.excluded, trial.missed))
+		for i = 1, math.min(#trial.proposed, 15) do
+			GK.Print("  " .. (trial.proposed[i].record.name or "?"))
+		end
+		for i = 1, math.min(#trial.held, 5) do
+			GK.Print(format("  |cff888888%s — %s|r",
+				trial.held[i].record.name or "?", trial.held[i].reason))
+		end
+	end
+
+	function RULE_VERBS.export()
+		-- Lines the `add` verb reads back. Rank indexes rather than names,
+		-- and the guild named first, because a rule set means nothing in
+		-- another guild and the operator importing it should see whose it was.
+		local list = GK.Rules.All()
+		if not list then GK.Warn(L["ROSTER_NO_GUILD"]) return end
+		if #list == 0 then GK.Print(L["RULE_LIST_EMPTY"]) return end
+		GK.Print(format(L["RULE_EXPORT_HEADER"], tostring(GK.API.GetGuildInfo("player")), #list))
+		for i = 1, #list do
+			GK.Print("/gkeeper rules add " .. GK.RuleGrammar.Render(list[i]))
+		end
+	end
+
+	function RULE_VERBS.edit()
+		local opened, why = GK.Settings.OpenTo("rules")
+		if not opened and why ~= "combat" then GK.Warn(L["RULE_NO_PAGE"]) end
+	end
+
+	Register("rules", L["CMD_HELP_RULES"], function(rest)
+		local verb, arg = rest:match("^(%S*)%s*(.*)$")
+		local run = RULE_VERBS[(verb or ""):lower()]
+		if not run then GK.Warn(L["RULE_USAGE"]) return end
+		run(arg)
 	end)
 
 	--- One member's line in a standings list: name, rank, and the reason.
@@ -577,9 +586,21 @@ function Contribution:OnInit()
 	--- `unkeep`, and a pair of commands that differ by three letters is a pair an
 	--- operator gets wrong at speed, on the list that decides who is safe from a
 	--- kick.
+	--- "2026-12-31" -> that day's noon, or nil for a day that does not exist or has passed.
+	local function KeepUntil(y, m, d)
+		y, m, d = tonumber(y), tonumber(m), tonumber(d)
+		local at = time({ year = y, month = m, day = d, hour = 12 })
+		-- the clock turns 31 February into 3 March: only a date that comes back as typed is one
+		if not at or date("%Y-%m-%d", at) ~= format("%04d-%02d-%02d", y, m, d) or at <= GK.Now() then return nil end
+		return at
+	end
+
+	--- Anything after the name that cannot be read is refused: left out, the line would be the bare toggle, and
+	--- "keep Ann until Friday" would take Ann's protection away.
 	local function ParseKeep(rest)
 		rest = (rest or ""):gsub("^%s+", ""):gsub("%s+$", "")
-		if rest == "" then return nil end
+		local last = rest:match("%s(%S+)$")
+		if rest == "" or last == "for" or last == "until" or last == "because" then return nil end
 		local detail, given = {}, false
 		local tail = rest
 		local becauseAt = tail:find("%s+because%s+")
@@ -602,15 +623,17 @@ function Contribution:OnInit()
 		if span then
 			local parsed = GK.RuleGrammar.Span(span)
 			if not parsed then return nil, format(L["RULE_GRAMMAR_BAD_SPAN"], span) end
-			detail["until"] = time() + GK.Rules.Days(parsed) * 24 * 3600
+			detail["until"] = GK.Now() + GK.Rules.Days(parsed) * 24 * 3600
 			given = true
 		end
-		local y, m, d = mods:match("%s+until%s+(%d%d%d%d)%-(%d%d)%-(%d%d)")
+		local y, m, d = mods:match("%s+until%s+(%d%d%d%d)%-(%d%d)%-(%d%d)%f[%s%z]")
 		if y then
-			detail["until"] = time({ year = tonumber(y), month = tonumber(m),
-			                         day = tonumber(d), hour = 12 })
+			detail["until"] = KeepUntil(y, m, d)
+			if not detail["until"] then return nil end
 			given = true
 		end
+		local unread = mods:gsub("%s+for%s+%S+", "", 1):gsub("%s+until%s+%d%d%d%d%-%d%d%-%d%d%f[%s%z]", "", 1)
+		if unread:find("%S") then return nil end
 		return who, nil, detail, given
 	end
 

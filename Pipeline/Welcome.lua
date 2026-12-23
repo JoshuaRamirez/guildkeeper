@@ -26,7 +26,7 @@ select(2, ...).Loaded[#select(2, ...).Loaded + 1] = "Pipeline/Welcome.lua" -- st
 -- us is the one that looks automated. The whispers keep their own timing.
 --
 -- ITS OWN PLUGIN (2026-11-30). Greeting is the capability "welcoming", switched on by GuildKeeper_Welcomer (and
--- the guild lead's GuildKeeper_GM); it was part of recruiting until then. With GuildKeeper_Recruiter on too, the
+-- the guild lead setting, Data/Lead.lua); it was part of recruiting until then. With GuildKeeper_Recruiter on too, the
 -- Observer hands over the people GuildKeeper recruited. Everyone else the census sees join is greeted too (the
 -- bus's "joined", once per person ever), whoever invited them (2026-12-02). A greeting that waits for a press needs
 -- Recruiter's queue. Design:
@@ -44,12 +44,12 @@ local failed = false
 -- The guild-chat waits. Each is { people = {...}, heard = bool }: one per
 -- person, or one shared by everyone who joins during it when grouping is on
 -- (`open` is that shared one). `heard` is set when someone else in guild chat
--- greets them meanwhile. `lastSaid` is our own last line, so its echo is not
+-- greets them meanwhile. `saidLines` holds our own lines, so their echo is not
 -- taken for someone else's hello. `recent` is who was greeted in guild chat,
 -- and when, so one person is not greeted there twice (2.5.5).
 local waits = {}
 local open = nil
-local lastSaid = nil
+local saidLines = {}       -- text -> { n = times out, at = when }
 local recent = {}
 
 -- ---------------------------------------------------------------------------
@@ -229,7 +229,7 @@ local function AnnounceToGuild(batch)
 	if group and GK.Census then
 		local numbers = {}
 		for i = 1, #batch do
-			local n = GK.Census.JoinNumber(batch[i].fullName or batch[i].name)
+			local n = NumberOf(batch[i])   -- the guild's number, as a line for one person says it
 			if not n then numbers = nil break end
 			numbers[i] = GK.Templates.Ordinal(n)
 		end
@@ -251,7 +251,9 @@ local function AnnounceToGuild(batch)
 	if type(text) ~= "string" or text:match("^%s*$") then return false, false end
 
 	local line = GK.Templates.Resolve(text, subject)
-	lastSaid = line
+	local out = saidLines[line] or { n = 0 }
+	out.n, out.at = out.n + 1, GK.API.GetTime() or 0
+	saidLines[line] = out
 	return Say(line, "GUILD", nil, subject)
 end
 
@@ -278,9 +280,11 @@ end
 --- greeting becomes what it used to be, an item waiting for the next click.
 local function FallBackToQueue(batch)
 	Skip("refused", #batch)
-	if failed then return end
-	failed = true
-	GK.Warn(L["WELCOME_AUTO_BLOCKED"])
+	-- said once a session; every batch is queued, or the people of the second one would be greeted by nobody
+	if not failed then
+		failed = true
+		GK.Warn(L["WELCOME_AUTO_BLOCKED"])
+	end
 
 	for i = 1, #batch do
 		Lead(batch[i])
@@ -384,6 +388,17 @@ end
 
 local HeardForTurns   -- below, with the turns: a guild-chat line that greets someone another copy is welcoming
 
+--- True when a guild-chat line is one of ours coming back, each line once. Several can be out at the same moment
+--- (PostInOrder), and the first one's echo used to read as somebody else greeting the people still waiting.
+local ECHO_WITHIN = 30   -- seconds; a line whose echo never came is forgotten after this
+local function OwnEcho(text)
+	local out = saidLines[text]
+	if not out then return false end
+	out.n = out.n - 1
+	if out.n <= 0 then saidLines[text] = nil end
+	return (GK.API.GetTime() or 0) - out.at <= ECHO_WITHIN
+end
+
 --- A guild-chat line while we wait: someone else's greeting marks the wait it
 --- greets. Whether that stands us down is the Skip switch, read at the end.
 local function HeardInGuild(text)
@@ -393,7 +408,7 @@ local function HeardInGuild(text)
 		counts.hidden = counts.hidden + 1
 		return
 	end
-	if text == lastSaid then return end
+	if OwnEcho(text) then return end
 	for _, w in ipairs(waits) do
 		if Welcome.IsGreeting(text, w.people) then w.heard = true end
 	end
@@ -437,8 +452,8 @@ end
 -- ---------------------------------------------------------------------------
 -- Numbers in order (2.7.1)
 -- ---------------------------------------------------------------------------
--- Guild chat, 2026-11-21 17:11: "Welcome, Mister Nappy, the 1,368th person"
--- at :13, then "Welcome, Kalodyn Kalodyn, the 1,367th person" at :15. A
+-- Guild chat, 2026-11-21 17:11: "Welcome, <one>, the 1,368th person"
+-- at :13, then "Welcome, <another>, the 1,367th person" at :15. A
 -- member: "wait, did the number go down?". The guild lead: "hmm.. that's a
 -- bug." Each joiner waits a random 5 to 20 seconds on their own, and the
 -- number is the census's, given in the order the roster showed them; so the
@@ -1212,7 +1227,7 @@ end
 
 function Welcome:OnEnable()
 	pending, scheduled, failed = {}, false, false
-	waits, open, lastSaid, recent = {}, nil, nil, {}
+	waits, open, saidLines, recent = {}, nil, {}, {}
 	arriving, arrivingArmed, saidNoQueue = {}, false, false
 	sweeps, arrivals, greets, peers, taken = 0, {}, {}, {}, {}
 	turn, saidHello = 0, false

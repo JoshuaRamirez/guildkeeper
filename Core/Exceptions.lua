@@ -3,8 +3,8 @@ select(2, ...).Loaded[#select(2, ...).Loaded + 1] = "Core/Exceptions.lua" -- sta
 -- Layer: infrastructure. The timed kick exceptions kept in game (3.1.0-build.6).
 --
 -- The guild lead, 2026-11-30: "i want to be able to add people to the exception list for a certain amount of time
--- if they ask and such." Until now the only list was GuildKeeper_GM/Data/KickExceptions.lua, written by hand and
--- read at load. This is the in-game list beside it: per guild (GuildKeeperDB.guilds[<guild>].kickExceptions, made on
+-- if they ask and such." Until then the only list was a file written by hand and read at load (carried
+-- in here once from the retired GuildKeeper_GM since 2026-12-21, Data/Lead.lua). This is the in-game list: per guild (GuildKeeperDB.guilds[<guild>].kickExceptions, made on
 -- first use, as kickMarks is), each record for a set time or for good, shared with guildmates by
 -- Core/ExceptionSync.lua. Design: docs/design/2026-11-30-guildkeeper-dual-bars-timed-exceptions-p2p.md, section 3.
 --
@@ -40,17 +40,7 @@ Exceptions.NAME_MAX = 49 -- two parts of 12 two-byte letters and a space (Core/T
 -- Shape
 -- ---------------------------------------------------------------------------
 
-local function Trim(text)
-	if type(text) ~= "string" then return "" end
-	return (text:gsub("^%s+", ""):gsub("%s+$", ""))
-end
-
---- Text safe to keep and to send: no control characters, no "|" (the chat escape), at most `max` bytes.
-local function Clean(text, max)
-	text = Trim(text):gsub("[%c|]", " "):gsub("%s+", " ")
-	if #text > max then text = text:sub(1, max) end
-	return Trim(text)
-end
+local Trim, Clean = GK.Text.Trim, GK.Text.Clean
 Exceptions.Clean = Clean
 
 local function Key(name)

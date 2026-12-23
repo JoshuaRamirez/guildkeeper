@@ -259,7 +259,16 @@ function Claims.New(o)
 	end
 
 	local function SetMine(keys, rec)
+		rec.keys = keys
 		for _, k in ipairs(keys) do b.mine[k] = rec end
+	end
+
+	--- Gives a claim of mine up, under every key it was made with: the other side may know the person by fewer (no
+	--- guid), and a hold left under one of them was still told to latecomers as mine.
+	local function Release(m)
+		for _, k in ipairs(m.keys) do
+			if b.mine[k] == m then b.mine[k] = nil end
+		end
 	end
 
 	-- Four outgoing lines, sent in this order: contacts, claims said again, new contacts said again... (a bucket per
@@ -438,7 +447,7 @@ function Claims.New(o)
 						if m and m.kind == "c" then
 							b.stats.collided = b.stats.collided + 1   -- both whispered: it went out before either heard
 						else
-							if m then SetMine(keys, nil) end
+							if m then Release(m) end
 							Lose(person, by, "c")
 						end
 					else
@@ -448,7 +457,7 @@ function Claims.New(o)
 						elseif m and by >= me then
 							Reassert("h", person)            -- both hold them: the lower name keeps them
 						elseif not contacted then
-							if m then SetMine(keys, nil) end
+							if m then Release(m) end
 							local hold = { by = by, ["until"] = o.clock() + Claims.HOLD_SECONDS,
 								pk = PrimaryKey(person.name, person.realm, person.guid) }
 							for _, k in ipairs(keys) do b.holds[k] = hold end
@@ -494,7 +503,7 @@ function Claims.New(o)
 			local h = b.holds[k]
 			if h and h.by == by and h["until"] >= untilClock then return false end   -- known already
 		end
-		if m then SetMine(keys, nil) end
+		if m then Release(m) end
 		local hold = { by = by, ["until"] = untilClock, pk = PrimaryKey(person.name, person.realm, person.guid) }
 		for _, k in ipairs(keys) do b.holds[k] = hold end
 		Lose(person, by, "h")
@@ -728,14 +737,18 @@ local function DropQueued(person)
 	local Queue, Ledger = GK.Queue, GK.Ledger
 	if not (Queue and Queue.Get and Ledger) then return end
 	local dropped = false
-	for _, key in ipairs({ Ledger.ResolveKey(person.guid, person.name, person.realm),
-		Ledger.PlayerKey(nil, person.name, person.realm), person.guid, Ledger.PlayerKey(nil, person.name, nil) }) do
+	-- one key at a time: any of them may be nil (a claim often carries no guid), and a list would end there
+	local function Drop(key)
 		local row = key and Queue.Get(key)
 		if row and Claims.COLD[row.source] and not row.forceInvite then
 			Queue.Remove(key, true)
 			dropped = true
 		end
 	end
+	Drop(Ledger.ResolveKey(person.guid, person.name, person.realm))
+	Drop(Ledger.PlayerKey(nil, person.name, person.realm))
+	Drop(person.guid)
+	if Bare(person.realm) then Drop(Ledger.PlayerKey(nil, person.name, nil)) end
 	if dropped and GK.Controller and GK.Controller.Notify then GK.Controller.Notify() end
 end
 

@@ -174,7 +174,7 @@ function Contribution:OnInit()
 end
 
 -- Each action's Minimap shortcut is gated by its own capability (2026-11-29):
--- GuildKeeper_Kicker adds Remove, GuildKeeper_Promoter adds Promote & Demote, GuildKeeper_GM adds all three.
+-- GuildKeeper_Kicker adds Remove, GuildKeeper_Promoter adds Promote & Demote, the guild lead setting adds all three.
 for _, item in ipairs({
 	{ capability = "kick",    key = "remove",  countKey = "kick",    label = "OPT_SECTION_REMOVE",  order = 51 },
 	{ capability = "promote", key = "promote", countKey = "promote", label = "OPT_SECTION_PROMOTE", order = 52 },

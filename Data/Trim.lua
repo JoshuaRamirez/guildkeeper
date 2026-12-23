@@ -191,8 +191,16 @@ local function Departed(_, r) return type(r) == "table" and r.left and true or f
 
 --- A contact whose door is closed: removing it would let Recruiting ask them again (Ledger.IsEligible).
 function Trim.ContactKept(entry)
-	return type(entry) ~= "table" or entry.joined or entry.declined or entry.guilded
-		or (entry.replyState ~= nil and not entry.replyClosedAt) or false
+	return type(entry) ~= "table" or GK.Ledger.DoorClosed(entry)
+end
+
+--- What the trim does with a contact last whispered before `cutoff`: "drop" it, "shed" its story (a closed door keeps
+--- who and the door, a marker; a waiting reply keeps its words), or nil to leave it.
+local function ContactFate(entry, cutoff)
+	if type(entry) ~= "table" or (tonumber(entry.lastContact) or 0) >= cutoff then return nil end
+	if not Trim.ContactKept(entry) then return "drop" end
+	if (entry.tier or 1) ~= GK.Ledger.MARKER and not GK.Ledger.ReplyWaits(entry) then return "shed" end
+	return nil
 end
 
 --- How many days contacts are kept: the setting, but never inside the recontact window (those are the guild's
@@ -218,17 +226,19 @@ Trim.STORES = {
 			local cutoff = now - days * 86400
 			local drop, shed = {}, {}
 			for key, e in pairs(b.entries) do
-				if type(e) == "table" and (tonumber(e.lastContact) or 0) < cutoff then
-					if not Trim.ContactKept(e) then
-						drop[#drop + 1] = key
-					elseif (e.tier or 1) ~= GK.Ledger.MARKER and not (e.replyState ~= nil and not e.replyClosedAt) then
-						-- a closed door keeps who and the door (a marker); a waiting reply keeps its words
-						shed[#shed + 1] = key
-					end
-				end
+				local fate = ContactFate(e, cutoff)
+				if fate == "drop" then drop[#drop + 1] = key elseif fate == "shed" then shed[#shed + 1] = key end
 			end
-			return { list = drop, each = function(key) return GK.Ledger.Remove(b, key) end,
-				also = { list = shed, each = function(key) return GK.Ledger.Shed(b, key) end } }
+			-- Asked again at each one: the steps wait out a fight, and somebody whispered or heard from since the plan
+			-- was made is kept.
+			return {
+				list = drop,
+				each = function(key) return ContactFate(b.entries[key], cutoff) == "drop" and GK.Ledger.Remove(b, key) or 0 end,
+				also = {
+					list = shed,
+					each = function(key) return ContactFate(b.entries[key], cutoff) == "shed" and GK.Ledger.Shed(b, key) or 0 end,
+				},
+			}
 		end,
 	},
 	{

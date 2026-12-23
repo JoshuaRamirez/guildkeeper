@@ -51,14 +51,7 @@ local BACKDROP_SPEC = {
 -- Appearance
 -- ---------------------------------------------------------------------------
 
----@param fs WoWFontString|nil
----@return number
-local function MeasureText(fs)
-	if not fs then return 0 end
-	local w = fs.GetUnboundedStringWidth and fs:GetUnboundedStringWidth() or 0
-	if w > 0 then return w end
-	return fs.GetStringWidth and fs:GetStringWidth() or 0
-end
+local MeasureText = GK.Widgets.TextWidth
 
 --- Draws the bar. In combat only his own doing (`pressed` true: a press on the bar, or the bar being shown) redraws;
 --- anything else is held for the end of combat.
@@ -89,15 +82,7 @@ local function Refresh(pressed)
 	-- Native Blizzard tooltip border: crisp gold border on inbound lead,
 	-- standard metallic slate border otherwise (unless MelloSkin owns the
 	-- backdrop in modern/oldschool mode).
-	if not Ticker.skinnedBackdrop then
-		if inbound then
-			bar:SetBackdropColor(0.20, 0.15, 0.03, 0.94)
-			bar:SetBackdropBorderColor(1.0, 0.82, 0.0, 1.0)
-		else
-			bar:SetBackdropColor(0.08, 0.08, 0.11, 0.90)
-			bar:SetBackdropBorderColor(0.55, 0.55, 0.60, 0.95)
-		end
-	end
+	if not Ticker.skinnedBackdrop then GK.Widgets.PaintBar(bar, inbound) end
 
 	-- The line under the button: the session totals, and where the sweep is (2026-12-06, "Next: Warrior 30-34").
 	local extra = 0
@@ -186,33 +171,16 @@ Ticker.Refresh = Refresh
 -- left edge (9 Dec 2026: an officer's screen had it in the middle, where it sat before), the Roster bar below it.
 local DEFAULT_POS = { "LEFT", "LEFT", 20, 120 }
 Ticker.DEFAULT_POS = DEFAULT_POS
-local ANCHORS = { TOPLEFT = true, TOP = true, TOPRIGHT = true, LEFT = true, CENTER = true, RIGHT = true,
-	BOTTOMLEFT = true, BOTTOM = true, BOTTOMRIGHT = true }
-
-local function Finite(v) return type(v) == "number" and v == v and math.abs(v) <= 10000 end
 
 --- Puts the bar where ui.tickerPos says, or at its default.
 function Ticker.RestorePosition()
-	if not bar or GK.API.InCombatLockdown() then return false end
-	local raw = GK.Config.Get("ui.tickerPos")
-	local p, rp, x, y
-	if type(raw) == "string" then p, rp, x, y = raw:match("^(%u+),(%u+),(-?%d+),(-?%d+)$") end
-	x, y = tonumber(x), tonumber(y)
-	bar:ClearAllPoints()
-	if ANCHORS[p] and ANCHORS[rp] and Finite(x) and Finite(y) then
-		bar:SetPoint(p, UIParent, rp, x, y)
-		return true
-	end
-	bar:SetPoint(DEFAULT_POS[1], UIParent, DEFAULT_POS[2], DEFAULT_POS[3], DEFAULT_POS[4])
-	return false
+	if not bar then return false end
+	return GK.RosterWindow.RestorePosition(bar, "ui.tickerPos", DEFAULT_POS[1], DEFAULT_POS[2], DEFAULT_POS[3], DEFAULT_POS[4])
 end
 
 --- Keeps where the bar is now in ui.tickerPos.
 function Ticker.SavePosition()
-	if not bar then return false end
-	local p, _, rp, x, y = bar:GetPoint(1)
-	if not (ANCHORS[p] and ANCHORS[rp] and Finite(x) and Finite(y)) then return false end
-	return GK.Config.Set("ui.tickerPos", format("%s,%s,%d,%d", p, rp, math.floor(x + 0.5), math.floor(y + 0.5))) == true
+	return GK.RosterWindow.SavePosition(bar, "ui.tickerPos")
 end
 
 local function Build()
@@ -232,8 +200,7 @@ local function Build()
 	end)
 	bar:SetClampedToScreen(true)
 	bar:SetBackdrop(BACKDROP_SPEC)
-	bar:SetBackdropColor(0.08, 0.08, 0.11, 0.90)
-	bar:SetBackdropBorderColor(0.55, 0.55, 0.60, 0.95)
+	GK.Widgets.PaintBar(bar, false)
 
 	queueButton = GK.CreateFrame("Button", nil, bar, "UIPanelButtonTemplate")
 	queueButton:SetSize(26, 22)

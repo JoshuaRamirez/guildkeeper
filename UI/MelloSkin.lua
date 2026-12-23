@@ -264,13 +264,7 @@ local function ApplyTicker(mello, isDefault)
 		ts.fill:Hide()
 		SetEdgesShown(ts.edges, false)
 		if ts.shade then SafeCall(ts.shade.SetShown, ts.shade, false) end
-		if inbound then
-			ts.bar:SetBackdropColor(0.20, 0.15, 0.03, 0.94)
-			ts.bar:SetBackdropBorderColor(1.0, 0.82, 0.0, 1.0)
-		else
-			ts.bar:SetBackdropColor(0.08, 0.08, 0.11, 0.90)
-			ts.bar:SetBackdropBorderColor(0.55, 0.55, 0.60, 0.95)
-		end
+		GK.Widgets.PaintBar(ts.bar, inbound)
 	end
 	if GK.Ticker and GK.Ticker.Refresh then GK.Ticker.Refresh() end
 end
@@ -543,6 +537,9 @@ local function ApplyRosterBar(mello, isDefault)
 		bs.bar:SetBackdropBorderColor(0, 0, 0, 0)
 		PaintFill(mello, bs.fill, "mainWindow", 0.96)
 		PaintEdges(mello, bs.edges, "border", 1)
+	else
+		-- its own colours again now: the bar repaints itself only at its next redraw, and was see-through until then
+		GK.Widgets.PaintBar(bs.bar, GK.RosterBar.Ready())
 	end
 	bs.fill:SetShown(modern)
 	SetEdgesShown(bs.edges, modern)
@@ -596,6 +593,7 @@ function RosterMelloSkin:OnDisable()
 	if rosterSkin and mello then
 		ApplyRosterFrame(mello, true)
 	end
+	if rosterBarSkin and mello then ApplyRosterBar(mello, true) end
 end
 
 -- ---------------------------------------------------------------------------

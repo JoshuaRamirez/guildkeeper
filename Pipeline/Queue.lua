@@ -115,6 +115,78 @@ local function CopyReplyAt(into, from)
 	if type(from.replyAt) == "number" then into.replyAt = from.replyAt end
 end
 
+--- Why this person may not be queued at all, or nil: on the watch list, or removed from the guild or left it.
+--- Anyone already queued who is now refused goes.
+local function KeptOut(candidate, key)
+	-- THE WATCH LIST (2.5.19), before everything else: a person the guild lead
+	-- removed for cause never enters the queue, whatever the source, so nothing
+	-- here can whisper or invite them. He is told where they turned up. A near
+	-- match ("maybe") is only a hint: queued as usual, with a mark on the row.
+	local WL = GK.WatchList
+	if WL then
+		local how = WL.Match(candidate.name, candidate.realm, candidate.guid)
+		if how == "exact" then
+			if restoring then return "watch-listed" end   -- said once, when they first turned up
+			WL.Notice(Queue.WATCH_CONTEXT[candidate.source] or "queue",
+				candidate.name, candidate.realm, candidate.guid)
+			if index[key] then Queue.Remove(key) end
+			return "watch-listed"
+		elseif how == "maybe" then
+			candidate.watchMaybe = true
+			if not restoring then WL.Notice(Queue.WATCH_CONTEXT[candidate.source] or "queue",
+				candidate.name, candidate.realm, candidate.guid) end
+		end
+	end
+
+	-- REMOVED OR LEFT (2026-12-04, Data/Departures.lua), quietly: no line in chat, no sound, no watch list.
+	-- A cold source (a /who, a chat sighting, a name typed in) is simply not queued, and anyone already
+	-- queued who is now blocked goes. Someone removed who answers or applies (welcome, reply, Guild
+	-- Finder) is queued so the officer sees them, marked [KICKED], and the plan offers no whisper and no
+	-- invite (Pipeline/Actions.lua Plan); clearing them (/gkeeper kicked clear) lifts it. Someone who
+	-- left and answers or applies is let in: the cooldown governs who to approach, not who to answer.
+	local departed = GK.Departures and GK.Departures.Blocks(candidate.name, nil, nil,
+		(not restoring) and "admit" or "restore")
+	if departed then
+		-- an invite he typed for someone who left is his say-so; for someone removed, clearing them is
+		if not BYPASS_ELIGIBILITY[candidate.source] and not (departed == "quit" and candidate.forceInvite) then
+			if index[key] then Queue.Remove(key) end
+			return departed == "kicked" and "kicked" or "left"
+		end
+	end
+	return nil
+end
+
+--- The person is queued already: what this sighting adds to their row. Returns as Admit does.
+local function Merge(existing, candidate, defer)
+	-- A better source found someone already queued: promote rather than
+	-- duplicate. Someone who whispered back should not stay behind a
+	-- hundred cold hits just because /who saw them first.
+	if Rank(candidate) < Rank(existing) or candidate.forceInvite then
+		existing.source = candidate.source
+		existing.inbound = (INBOUND[candidate.source] or candidate.inbound or candidate.forceInvite) and true or existing.inbound
+		if candidate.forceInvite then
+			sequence = sequence + 1
+			existing.forceInvite = true
+			existing.seq = -sequence
+		end
+		if candidate.reply then
+			existing.reply = candidate.reply
+			existing.hasFollowUp = nil
+		end
+		CopyReplyAt(existing, candidate)
+		existing.heardSaying = candidate.heardSaying or existing.heardSaying
+		existing.message = candidate.message or existing.message
+		if not defer then Sort() end
+		return existing, "already-queued", true
+	end
+	if candidate.reply and candidate.reply ~= existing.reply then
+		existing.reply = candidate.reply
+		existing.hasFollowUp = nil
+	end
+	CopyReplyAt(existing, candidate)
+	return existing, "already-queued", false
+end
+
 --- The whole admission decision, in ONE place.
 ---
 --- `defer` suppresses the re-sort so a batch can sort once at the end; it
@@ -143,72 +215,11 @@ local function Admit(candidate, defer)
 		or GK.Ledger.ResolveKey(candidate.guid, candidate.name, candidate.realm)
 	if not key then return nil, "no-key", false end
 
-	-- THE WATCH LIST (2.5.19), before everything else: a person the guild lead
-	-- removed for cause never enters the queue, whatever the source, so nothing
-	-- here can whisper or invite them. He is told where they turned up. A near
-	-- match ("maybe") is only a hint: queued as usual, with a mark on the row.
-	local WL = GK.WatchList
-	if WL then
-		local how = WL.Match(candidate.name, candidate.realm, candidate.guid)
-		if how == "exact" then
-			if restoring then return nil, "watch-listed", false end   -- said once, when they first turned up
-			WL.Notice(Queue.WATCH_CONTEXT[candidate.source] or "queue",
-				candidate.name, candidate.realm, candidate.guid)
-			if index[key] then Queue.Remove(key) end
-			return nil, "watch-listed", false
-		elseif how == "maybe" then
-			candidate.watchMaybe = true
-			if not restoring then WL.Notice(Queue.WATCH_CONTEXT[candidate.source] or "queue",
-				candidate.name, candidate.realm, candidate.guid) end
-		end
-	end
-
-	-- REMOVED OR LEFT (2026-12-04, Data/Departures.lua), quietly: no line in chat, no sound, no watch list.
-	-- A cold source (a /who, a chat sighting, a name typed in) is simply not queued, and anyone already
-	-- queued who is now blocked goes. Someone removed who answers or applies (welcome, reply, Guild
-	-- Finder) is queued so the officer sees them, marked [KICKED], and the plan offers no whisper and no
-	-- invite (Pipeline/Actions.lua Plan); clearing them (/gkeeper kicked clear) lifts it. Someone who
-	-- left and answers or applies is let in: the cooldown governs who to approach, not who to answer.
-	local departed = GK.Departures and GK.Departures.Blocks(candidate.name, nil, nil,
-		(not restoring) and "admit" or "restore")
-	if departed then
-		-- an invite he typed for someone who left is his say-so; for someone removed, clearing them is
-		if not BYPASS_ELIGIBILITY[candidate.source] and not (departed == "quit" and candidate.forceInvite) then
-			if index[key] then Queue.Remove(key) end
-			return nil, departed == "kicked" and "kicked" or "left", false
-		end
-	end
+	local why = KeptOut(candidate, key)
+	if why then return nil, why, false end
 
 	local existing = index[key]
-	if existing then
-		-- A better source found someone already queued: promote rather than
-		-- duplicate. Someone who whispered back should not stay behind a
-		-- hundred cold hits just because /who saw them first.
-		if Rank(candidate) < Rank(existing) or candidate.forceInvite then
-			existing.source = candidate.source
-			existing.inbound = (INBOUND[candidate.source] or candidate.inbound or candidate.forceInvite) and true or existing.inbound
-			if candidate.forceInvite then
-				sequence = sequence + 1
-				existing.forceInvite = true
-				existing.seq = -sequence
-			end
-			if candidate.reply then
-				existing.reply = candidate.reply
-				existing.hasFollowUp = nil
-			end
-			CopyReplyAt(existing, candidate)
-			existing.heardSaying = candidate.heardSaying or existing.heardSaying
-			existing.message = candidate.message or existing.message
-			if not defer then Sort() end
-			return existing, "already-queued", true
-		end
-		if candidate.reply and candidate.reply ~= existing.reply then
-			existing.reply = candidate.reply
-			existing.hasFollowUp = nil
-		end
-		CopyReplyAt(existing, candidate)
-		return existing, "already-queued", false
-	end
+	if existing then return Merge(existing, candidate, defer) end
 
 	-- Direct inbound responses (`welcome`, `reply`, `guildfinder`) bypass
 	-- eligibility, and this is not a loophole -- it is the point. Someone who
@@ -297,6 +308,15 @@ function Queue.Remove(key, keepReply)
 		end
 	end
 	return false
+end
+
+--- Takes out every row `test(item)` says yes to. From the back: a removal closes the gap, and a walk from the front
+--- then passed over the row behind each one it took out.
+local function RemoveWhere(test)
+	for i = #items, 1, -1 do
+		local item = items[i]
+		if item and test(item) then Queue.Remove(item.key) end
+	end
 end
 
 function Queue.Clear()
@@ -627,7 +647,7 @@ local function Refused(row, now, window)
 		and GK.Departures.Blocks(row.name, now, nil, "restore") or nil
 	if departed and not (departed == "quit" and row.forceInvite) then return "contacted" end
 	local entry = GK.Ledger.Get(row.key)
-	if entry and (entry.joined or entry.invited or entry.refused or entry.declined or entry.guilded) then
+	if entry and GK.Ledger.Settled(entry) then
 		return "contacted"   -- dealt with since
 	end
 	-- A waiting reply is the ledger's to put back (RestoreReplies), never this copy's.
@@ -678,8 +698,6 @@ function Queue.Restore(now)
 			list[#list + 1] = row
 		end
 	end
-	-- The order they were in: invites he asked for first (their seq was
-	-- negative), then first in, first out.
 	-- The order they were in when saved (a /who batch shares one second, so
 	-- arrival time alone would put it back alphabetically). A save without
 	-- `order` falls back to invites asked for first, then arrival time.
@@ -752,21 +770,15 @@ function Queue:OnInit()
 	-- A person newly put on the watch list (Data/WatchList.lua shares the listing on the bus) is out of the
 	-- queue at once: whoever was waiting here is not whispered.
 	GK.Bus.Subscribe("listing", function()
-		for _, item in ipairs(Queue.All()) do
-			if GK.WatchList.Match(item.name, item.realm, item.guid) == "exact" then
-				Queue.Remove(item.key)
-			end
-		end
+		RemoveWhere(function(item) return GK.WatchList.Match(item.name, item.realm, item.guid) == "exact" end)
 	end)
 	-- Someone just removed from the guild, or who just left it (2026-12-04, Data/Departures.lua), comes out of
 	-- the queue as a cold row would not have gone in; a row that answered or applied stays, marked.
 	GK.Bus.Subscribe("departures", function()
-		for _, item in ipairs(Queue.All()) do
-			if not BYPASS_ELIGIBILITY[item.source] and not item.forceInvite
-				and GK.Departures.Blocks(item.name) then
-				Queue.Remove(item.key)
-			end
-		end
+		RemoveWhere(function(item)
+			return not BYPASS_ELIGIBILITY[item.source] and not item.forceInvite
+				and GK.Departures.Blocks(item.name) ~= nil
+		end)
 	end)
 end
 

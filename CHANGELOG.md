@@ -9,10 +9,145 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
 
 ## [Unreleased]
 
+## [0.16.0]
+
+### Added
+
+- **Guild lead mode, a checkbox on the Interface page** (Options > AddOns > GuildKeeper > Interface). It switches on every feature (recruiting, welcoming, removing, promoting and demoting) and the guild lead's pages (the gold ledger, the guild records, the message of the day and the Discord claims) on every character of the account. Off by default; a change applies at the next `/reload`. With it off, none of those pages, commands or events exist, and a member sees no other change.
+  - `Core/Core.lua`: capability `lead`. `Data/Lead.lua`: the setting `lead.on`, read when the store loads.
+  - `Tests/lead.lua` (49 checks); 14 mutants.
+
+### Fixed
+
+- **What you had typed to somebody in the whisper window was lost** when the window closed or another person was opened.
+  It is there again when you open that person.
+- **After 300 people in one session, the whisper window heard nobody new.** The person heard longest ago now makes room.
+- **Whispers of the same second could change places in the whisper window,** and the same words sent twice within a
+  minute could show once.
+- **Typing in one line of the Message of the Day could overwrite another**, after a Remove or a scroll, in the same way
+  as the Info message below.
+- **A level range or a waiting time that an officer pushed could arrive half,** when the new lowest value was above the
+  old highest one. Both values are taken now, and both return when the push is withdrawn.
+- **Joining or changing guild while playing left the sync with the last guild's records,** or without any, until the
+  next `/reload`. It now starts with the new guild's own records at once.
+- **Guild news that arrived during a fight** was missing from the guild records until the next news came.
+- **Someone who joined through GuildKeeper, left, and whispered to come back** was ignored, and Inv answered that they
+  were already in the guild. Their whisper now reaches the queue, and they can be invited again.
+- **A welcome line being edited while an officer's settings arrived** could overwrite another welcome line. The editor now
+  follows the line, and writes nothing when the line is gone.
+- **A member whose rank change does not fit in one macro** was left out without a word. Chat now says so.
+- **A character that two Discord members claim** no longer counts as claimed when one of the claims also names the
+  character's game identifier.
+- **Damaged numbers in a message from another player's GuildKeeper** are refused instead of causing an error.
+- **`/gkeeper add` queued guards, vendors and other characters that are not players** when one was targeted or under the
+  mouse. It now says that no player is targeted.
+- **A round of the player search could end with a group never searched,** when the level bands changed, or another
+  recruiter took over a group, while an answer was on its way.
+- **The guild lead's lower limit for the chat history** was applied only at login and logout. It now also holds while you
+  play.
+- **Members were recorded as having left, and joining again,** when the game could not deliver the whole guild roster, for
+  example at login or in a boss fight. An incomplete roster no longer counts anybody as gone or as a new recruit.
+- **Recruiting learned the wrong hours.** A join is now credited to the hour in which you whispered the person, not to the
+  hour in which they joined. A person who declines the invitation and then says no counts as one decline.
+- **An error in boss fights** when the addon watched public channels for people who are looking for a guild.
+- **A full contact history forgot people who had declined or joined**, so they could be whispered again. Those who may be
+  asked again anyway are now forgotten first. A full history also no longer sorts itself and warns at every whisper.
+- **The trim after login could remove a person you had just whispered**, when a fight had delayed it. Old replies that you
+  had closed no longer keep a contact for ever.
+- **A refused message of the day was reported as set** when the new message began with the words of the old one.
+- **Automatic greetings that the game refused were lost after the first time.** Each one goes to the recruiting queue now.
+- **A new member could be left without a guild-chat greeting** when two greetings went out together: the first one's own
+  line was read as somebody else's greeting. A line for several people now also says the guild master's member numbers.
+- **A press without a usable whisper template told the other recruiters that the person had been contacted.** Nothing is
+  announced when nothing is sent.
+- **Every whisper button could stay switched off** after the game refused a later line of a message in several lines.
+- **A Promote, Demote or Kick macro stopped after its first batch** when that batch took effect during a fight. The next
+  batch is loaded after the fight. A name that the server once refused also gets its second try in every run again.
+- **The Info message stops** when the server says that the person is not online; every line used to bring an error.
+- **People stayed in the recruiting queue after they had been removed from the guild or put on the watch list**, when
+  two or more of them waited one behind the other. All of them leave the queue now.
+- **An invite could wait for ever.** When a second invite went out before the first was answered, the first row went on
+  counting and never read "no answer". Each row's wait now ends by itself.
+- **A person another recruiter had contacted could stay in the queue** when the queue knew them by name without a realm,
+  and a lead lost to another recruiter could still be announced as held.
+- **Cancel on the invite bar did not hold.** With an invite still out, the answer to it opened the bar again with the next
+  person. The bar now stays closed until the next invite.
+- **A whisper that the game hides raised a Lua error** (chat is hidden during a boss fight, a keystone or a PvP match) in
+  the check for requests not to be removed, in the reply tracker and in the watch list. Such a whisper is counted for
+  `/gk diag` and left to the game's own chat.
+- **The Roster bar stayed see-through** after a change to MelloUI's default skin, until its next redraw.
+- **Picks on the Remove, Promote and Demote pages could vanish** when the game sent a roster that was still arriving. They
+  are now checked only against a whole one.
+- **"Tick the marked", "Tick the inactive" and "Tick the due" ticked people your rank cannot act on.** They and their counts
+  now leave them out.
+- **A date typed in the Joined filter could undo the choice pressed after it**, and Escape saved it. Neither happens now.
+- **The Roster bar could stay on someone just unticked.** Ticks, Clear and Skip on the Remove, Promote and Demote pages did
+  not reach the bar, which kept its last person for up to a minute. It now follows each change at once.
+- **Saving an exception rule moved its end.** A rule that had ended started again for a day, and any other gained up to a
+  day on every save. The end now stays unless days are typed, and an ended rule says that it has ended.
+- **Tab or Reply again in the queue's reply box erased the text** when it stayed on the same person.
+- **Escape in the "seconds between presses" box saved the number.** It now puts the old one back.
+- **"People to remember" offered numbers it then refused.** The slider starts at the lowest number it can save.
+- **The Roster bar's tooltip said "Roster clear" while it waited for a press to show.** It now says what the button says.
+- **A rule could reach more people than its form showed.** A condition that was ticked but left empty was dropped when the
+  rule was saved, and "Only these ranks" with no rank ticked became every rank. Save now refuses and says which is empty.
+- **`/gkeeper keep <name> until Friday` took the member's protection away.** A date it could not read was left out, and the
+  line became the bare toggle. It now refuses what it cannot read, a day that has passed and a day that does not exist.
+- **"Extend" could shorten a kick exception.** A permanent one, or one with more time left than the chosen length, was cut
+  to that length (30 days unless another was pressed). Clicking a person in the list now fills in the time they have
+  left.
+- **The Records page could jump down a new list.** After scrolling, another view, tab or search kept the scroll bar where
+  it was. Each now starts at the top.
+- **A kick exception for a main's alts also covered other people**, when the main's name was part of a longer accented or
+  Cyrillic name in a note ("Ana" in "Anaïs").
+- **Typing in one whisper of the Info message could overwrite another.** After Remove on an earlier whisper, or a scroll,
+  the box with the cursor kept its old words but belonged to a different whisper. It now shows the one it holds.
+- **Enter in an emptied "keep for" box on the Chat page deleted guild chat history.** The empty box was taken as the
+  default of 7 days. It now changes nothing.
+- **A reply could go to the wrong person.** When someone declined while you were typing to them, the box emptied and moved
+  to the next person with the cursor still in it. Words already typed now stay with the person they are for.
+- **The recruiting bar was missing for the whole session after a reload in combat**, and the queue and whisper windows
+  forgot their places. They now appear at once and go to their saved places when the fight ends.
+- **A chat lead was dropped as "not found" when the server did not answer the level check.** It now gets a second try.
+- **The Sync log lost its selection before it could be copied**, and both sync pages were redrawn while closed.
+- **`/gkeeper note` took only the first word of a two-word Cyrillic or accented name.**
+- **The Data page discarded a number typed in one box when Enter was pressed in another**, and "Press again to clear" on
+  the Chat page stayed after its ten seconds.
+- **A long whisper in accented or Cyrillic letters was sent too long for one whisper.** The reply boxes count letters
+  and the game counts bytes, so more than 127 Cyrillic letters did not fit, and the box was emptied all the same. The
+  whisper window and the queue's reply box now send such a text as several whispers, cut between words.
+- **A shortened text could end in half an accented letter**, drawn as a box: template names on the Stats page, the
+  lists that `/gkeeper` prints and the sync log.
+- **A helper's setup for one guild also limited their characters in another guild**, down to a guild master who could
+  not remove or promote anyone, and whispers sent for the other guild were in the results. A setup now applies only in
+  its own guild, and the results hold only that guild's acts.
+- **Taking in a helper's older results could make someone whispered two days ago eligible again.** A later contact of
+  your own, and its pitch, now stand.
+- **Results from two characters of one helper counted every whisper twice.**
+- **A new pitch took over the sends and joins of a deleted one** when the deleted one was the last in the list.
+- **A second recruiter setup could leave the old lowest level in place** when the whole level range moved up.
+- **Results for a level band cut by the search window were always discarded** (15-20 of a band 11-20).
+- **A long kick exception reason could end in half an accented letter.**
+- **The whisper window forgot where it was moved** at every reload. It now opens where it was left, as the queue and the
+  Roster window do.
+
 ### Changed
 
+- **The public chat watch has a switch and a box for its phrases** on the Searching page. It was on by default, and only
+  typed commands could change it.
+- **The three roster switches say what they do.** "Promote on tenure" and its companions switch on all your rules of that
+  kind, so they are now "Use promote rules", "Use demote rules" and "Use remove rules". Their help no longer mentions a
+  grace period that is not on the page.
+- **GuildKeeper GM is part of GuildKeeper.** The private `GuildKeeper_GM` folder held the guild lead's pages; its 12 modules and the words of its 5 locale files are GuildKeeper's own, and the folder is a data-only stub that can be removed after one login.
+  - Carried into `GuildKeeperDB` once: the guild lead setting, the Discord invite (`lead.discordInvite`), the guild's earlier wordings (`lead.wordings`, which GuildKeeper Whispers reads to recognise older messages), and the hand-written kick exceptions, which go into the exception list that is shared with the officers. A name that the list already holds, a removal included, is not written over, and an exception whose end has passed is not carried.
+  - An install that has the folder but does not load it (unticked in the AddOns list) is told so at login.
+  - The exact join times that `chat-archive` writes are `Data/JoinTimes.lua` of this folder, gitignored and in no zip; `Tests/cs/Checks/Package.cs` refuses a zip that holds the file or a name from it. MechaBot writes an empty placeholder while the file is absent.
+  - A comment in `Pipeline/Welcome.lua` named two members; the packager's search for the names in `Data/JoinTimes.lua` found it, and the names are removed.
+  - The About page describes the guild lead's pages too, so its paragraphs scroll (`UI/Settings.lua`); without that they ran past the page's lower edge in all five languages.
+  - The refusals that named `Data/KickExceptions.lua` name `/gk unexempt` instead, which now takes those exceptions off.
+  - A full restart of the game is needed: `/reload` does not load new files.
 - **The AddOns list says which entries are not needed.** Two reports from the guild lead's own list (2026-12-20): Kicker was unticked while the Remove Members button still worked, and a retired entry looked like a live addon.
-  - GuildKeeper Kicker, Promoter, Recruiter and Welcomer: the tooltip (`## Notes`) now says that GuildKeeper GM switches the feature on itself, so the entry can stay unticked with GuildKeeper GM loaded. Nothing about which features are on has changed.
+  - GuildKeeper Kicker, Promoter, Recruiter and Welcomer: the tooltip (`## Notes`) now says that Guild lead mode switches the feature on itself, so the entry can stay unticked with it on. Nothing about which features are on has changed.
   - The GuildKeeper Chat stub is titled "GuildKeeper Chat (moved into GuildKeeper)", as the other retired entries are.
 
 ## [0.15.31]

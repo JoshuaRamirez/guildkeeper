@@ -77,13 +77,18 @@ function UI.ExemptText()
 	return table.concat(lines, "\n")
 end
 
+--- The limit in force, unless he has typed another in the box and not yet pressed Enter.
+local function ShowLimit(box, limit)
+	if box and not box.typing then box:SetText(tostring(limit.own() or 0)) end
+end
+
 function UI.Refresh()
 	if not page then return end
 	for _, row in ipairs(page.rows) do
 		row.title:SetText(UI.TitleText(row.store))
 		row.hint:SetText(UI.HintText(row.store))
-		if row.days then row.days:SetText(tostring(row.daysLimit.own() or 0)) end
-		if row.max then row.max:SetText(tostring(row.maxLimit.own() or 0)) end
+		ShowLimit(row.days, row.daysLimit)
+		ShowLimit(row.max, row.maxLimit)
 	end
 	page.status:SetText(UI.StatusText())
 	page.exempt:SetText(UI.ExemptText())
@@ -133,10 +138,17 @@ local function Build()
 		box:SetSize(BOX_W, boxH)
 		box:SetNumeric(true)
 		box:SetPoint("LEFT", anchor, "RIGHT", 12, 0)
-		box:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+		box:SetScript("OnTextChanged", function(self, byUser) if byUser then self.typing = true end end)
+		box:SetScript("OnEscapePressed", function(self)
+			self.typing = nil
+			ShowLimit(self, lim)
+			self:ClearFocus()
+		end)
+		box:SetScript("OnHide", function(self) self.typing = nil end)   -- a closed page keeps no unsaved number
 		box:SetScript("OnEnterPressed", function(self)
 			if not Trim.SetOwn(lim.path, tonumber(self:GetText())) then GK.Print(L["DATA_REFUSED"]) end
-			self:SetText(tostring(lim.own() or 0))
+			self.typing = nil
+			ShowLimit(self, lim)
 			self:ClearFocus()
 			UI.Refresh()
 		end)

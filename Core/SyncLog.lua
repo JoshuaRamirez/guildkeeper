@@ -299,7 +299,7 @@ end
 function SyncLog.Matches(e, peer, topic, outcome)
 	local function Has(field, want)
 		if not want or want == "" then return true end
-		return tostring(field or ""):lower():find(want, 1, true) ~= nil
+		return GK.Text.Lower(tostring(field or "")):find(want, 1, true) ~= nil
 	end
 	return Has(e.peer, peer) and Has(SyncLog.TopicText(e) .. " " .. SyncLog.KindText(e.letter), topic)
 		and Has(e.dir .. " " .. L[OUTCOME[e.dir] or "SYNCLOG_D_SENT"] .. " " .. tostring(e.reason or ""), outcome)

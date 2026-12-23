@@ -429,8 +429,6 @@ function Templates.WelcomeChannels()
 	return channels
 end
 
---- Discards the held decision, so the next peek chooses again.
----
 -- The template the next press will use, decided once and held.
 --
 -- Not persisted: a decision made before a logout is meaningless after one, and
@@ -445,6 +443,8 @@ end
 -- §1u.
 local pending
 
+--- Discards the held decision, so the next peek chooses again.
+---
 --- Every mutation of the pool must call this. The preview and the press are
 --- required to agree (§7.2), and they agree by DECIDING ONCE and holding it --
 --- so a pool that changes underneath a held decision has to invalidate it, or
@@ -462,6 +462,10 @@ local function NextId()
 	for i = 1, #db.templates do
 		local id = tonumber(db.templates[i].id) or 0
 		if id > highest then highest = id end
+	end
+	-- a deleted pitch keeps its counts (Tracking/Stats.lua), so its id is never given to another
+	for id in pairs(type(db.stats) == "table" and type(db.stats.templates) == "table" and db.stats.templates or {}) do
+		highest = math.max(highest, tonumber(id) or 0)
 	end
 	return highest + 1
 end

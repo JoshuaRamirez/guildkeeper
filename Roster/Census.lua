@@ -182,12 +182,6 @@ function Census.NoteRank(fullName, at, grade, guildKey)
 	return true
 end
 
---- Upserts one roster row.
----
---- `index` is a roster index, valid only for the duration of one read: the
---- server reorders the roster freely and an index held across an update
---- addresses a different player. Nothing is persisted from it but the values
---- read here and now.
 -- Lower-case short name -> the members of that name, one index for each census table (a weak key, so a census that is
 -- replaced takes its index with it). Made when Census.Find first needs it and dropped when Upsert adds a member;
 -- whatever else changes the table (a trim, a record's name or leaving) is caught by Census.Find's check of what it
@@ -213,6 +207,12 @@ function Census.ForgetIndex(members)
 	if members then findIndex[members] = nil end
 end
 
+--- Upserts one roster row.
+---
+--- `index` is a roster index, valid only for the duration of one read: the
+--- server reorders the roster freely and an index held across an update
+--- addresses a different player. Nothing is persisted from it but the values
+--- read here and now.
 local function Upsert(members, index, now, firstEver, read, isSecret, lastOnline)
 	local name, rankName, rankIndex, level, _, zone, publicNote, officerNote,
 	      isOnline, _, classFile, achievementPoints, _, isMobile, _, repStanding,

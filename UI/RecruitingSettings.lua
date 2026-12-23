@@ -134,14 +134,8 @@ function Contribution:OnInit()
 		end), keep, { "pipeline.persistQueue" })
 	end
 
-	--- The guild-chat wait box's label (2.5.6). It carried the wait's shortest and longest seconds ("Wait 5 to
-	--- 20s") until core 3.0.1: the guild lead, 2026-11-27, "this has values hard coded in the description? nah,
-	--- right? fix that?" -- the two numbers are the boxes indented under it, so the label is the words alone.
-	--- Welcome behavior controls live on the Welcomes page's Settings tab (UI/TemplatesFrame.lua), and search
-	--- range / level band controls live on the unified Searching page (UI/BandsFrame.lua).
-	function Panel.WaitLabel()
-		return L["OPT_WELCOME_GUILD_WAIT"]
-	end
+	-- Welcome behavior controls live on the Welcomes page's Settings tab (UI/TemplatesFrame.lua), and search
+	-- range / level band controls live on the unified Searching page (UI/BandsFrame.lua).
 
 	--- Where "left quickly" ends and "settled in" begins.
 	---
@@ -179,7 +173,7 @@ function Contribution:OnInit()
 	-- Listed under GuildKeeper Recruiter's own entry in the AddOns list (2026-12-01, Panel.OwnerOf).
 	Panel.AddSection(5, "OPT_SECTION_RECRUITING", BuildRecruiting, { capability = "recruiting" })
 	if Panel.AddOverview then
-		-- With welcoming listed under the same entry (GuildKeeper_GM switches both on, and neither plugin is loaded),
+		-- With welcoming listed under the same entry (the guild lead setting switches both on, and neither plugin is loaded),
 		-- this paragraph speaks for both (the welcomes and their page are in it, and /gk welcome is listed). With
 		-- GuildKeeper Welcomer loaded, welcoming has its own entry and paragraph (2026-12-01).
 		Panel.AddOverview({ order = 10, title = "OVERVIEW_RECRUITING_TITLE", capability = "recruiting",

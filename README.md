@@ -83,9 +83,11 @@ Promote and Demote pages, and the chat recorder. Each feature is **off until a p
 `GuildKeeper_Recruiter` (recruiting), `GuildKeeper_Welcomer` (greeting the people who join and the Welcomes page;
 everyone who joins, whoever invited them; with Recruiter its recruits are greeted once, through Recruiter), `GuildKeeper_Kicker` (the Remove page), `GuildKeeper_Promoter` (the Promote and
 Demote pages; Kicker and Promoter both bring Roster Rules and Standings, once) and `GuildKeeper_Chat` (the chat
-recorder, in its own saved file). The guild lead's own `GuildKeeper_GM` (the gold ledger, the message of the day, the
-Discord claims, the guild's lines, his kick exceptions) switches on every feature but chat, so on his characters
-`GuildKeeper` and `GuildKeeper_GM` (and `GuildKeeper_Chat`) are all he needs. Every folder is grouped under GuildKeeper in
+recorder, in its own saved file). **Guild lead mode**, a checkbox on GuildKeeper's Interface page (off by default, for
+the whole account, applied at the next `/reload`), switches on every feature but chat, and also the guild lead's own pages:
+the gold ledger, the guild records, the message of the day and the Discord claims. With it the guild lead needs no
+plugin. Until 2026-12-21 those were a separate private folder, `GuildKeeper_GM`, which is now a stub that hands its
+data to GuildKeeper once (`Data/Lead.lua`) and can then be removed. Every folder is grouped under GuildKeeper in
 the AddOns list, and every page is under the one GuildKeeper entry in Options > AddOns. The commands are `/gkeeper` and
 `/gk` (`/bol` still works). A guild helper installs GuildKeeper and the plugins for their job. A new folder is only seen
 after a full restart of the game, and may need ticking in the AddOns list on each character. Design:
@@ -107,7 +109,7 @@ is contacted twice. The strings are long: send them on Discord, not in a whisper
 
 Copy or symlink the folders into `World of Warcraft/_forever_/Interface/AddOns/` (each folder by its own
 name), or install the release zips: `Tests/package.sh` builds one zip per public folder (GuildKeeper and its four
-public plugins; never GuildKeeper_GM), for CurseForge.
+public plugins; never the guild lead's GuildKeeper_GM stub), for CurseForge.
 
 ## Using it
 
