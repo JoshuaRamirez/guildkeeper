@@ -53,8 +53,7 @@ function Rules.All(guildKey)
     local bucket = GK.Ledger.Bucket(guildKey or GK.Ledger.GuildKey())
     if not bucket then return nil end
     bucket.rules = bucket.rules or {}
-    -- `rules` also holds the older scalar settings (promoteAtRank, exempt
-    -- lists). The rule list lives under its own key rather than as array part
+    -- `rules` also holds the exempt lists. The rule list lives under its own key rather than as array part
     -- of the same table, because a mixed array-and-hash table is exactly the
     -- shape Schema's repair cannot reason about.
     bucket.rules.list = bucket.rules.list or {}

@@ -441,12 +441,17 @@ end
 --- once each, when their window exists (MAIL_SHOW, TRADE_SHOW).
 local launchers = {}
 function UI.AttachLaunchers()
-	for _, spec in ipairs({ { "GuildKeeperGoldMailButton", "MailFrame" }, { "GuildKeeperGoldTradeButton", "TradeFrame" } }) do
+	-- Under the mailbox, right of its two tabs: an open letter is drawn beside the mailbox, where the button covered its
+	-- edge (2026-12-22). Beside the trade window, which has nothing there.
+	for _, spec in ipairs({
+		{ "GuildKeeperGoldMailButton", "MailFrame", "TOPRIGHT", "BOTTOMRIGHT", -4, 0 },
+		{ "GuildKeeperGoldTradeButton", "TradeFrame", "TOPLEFT", "TOPRIGHT", 2, -28 },
+	}) do
 		local host = GK.GlobalFrame(spec[2])
 		if host and not launchers[spec[2]] then
 			local b = GK.CreateFrame("Button", spec[1], host, "UIPanelButtonTemplate")
 			b:SetSize(96, 22)
-			b:SetPoint("TOPLEFT", host, "TOPRIGHT", 2, -28)
+			b:SetPoint(spec[3], host, spec[4], spec[5], spec[6])
 			b:SetText(L["GOLD_LAUNCHER"])
 			b:SetScript("OnClick", UI.Toggle)
 			launchers[spec[2]] = b

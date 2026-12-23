@@ -276,6 +276,35 @@ local REFUSAL_CLAUSES = {
 	" not on much", " dont play very often",
 	-- And a no beside "not in a guild", which is cut out before these are matched (second review, 2026-11-30).
 	" nty ", " dont want one", " dont want a guild", " happy solo",
+	-- 22 December 2026: 1,198 first replies in the guild lead's saved whispers, read against what the lists said.
+	-- 141 plain refusals were left as [QUESTION]; these are their words, by kind. Not now:
+	" not at this moment", " not at the moment", " not at moment", " not looking at this", " not looking at the moment", " not looking just now",
+	" not currently", " not for now", " not for the moment", " not today", " not yet looking", " not lf guild",
+	" not right noe", " npt right now", " mot right now", " no for now", " not quite ready", " not committing", " maybe some other time",
+	-- Fine as they are:
+	" im good for now", " im good at the moment", " im good though", " i am good though", " im good tho ",
+	" i good at the moment", " good atm thank", " am good now thank", " all good at the moment", " all good thank", " all good bro",
+	" all good king thank", " but im alright", " no im alright", " i am fine for now", " currently all set", " am all set",
+	-- Declined, politely:
+	" i decline", " respectfully decline", " must decline", " have to decline", " to pass for now", " going to pass",
+	" pass for now", " pass but", " no sorry", " no but thank", " no not for", " no its ok", " no i am fine", " i dont think so", " a no from me",
+	" no tks", " no yhx", " no thc", " no thaks", " no tahnk", " no thnak", " no thank ya", " no bujt", " nothank",
+	" please dont whisper", " stop spamming",
+	-- Alone:
+	" more of a solo player", " pretty much a solo player", " solo player but thank", " prefer to play solo", " going to play solo", " only play alone", " doing solo play", " chilling solo",
+	" enjoying the solo", " im a lone wolf", " lone wolf at the moment", " going alone for now", " staying guildless", " remain guildless", " out of a guild for now",
+	" not a guild player", " not really a guild person", " playing on my own for now",
+	-- Waiting for theirs, or making it:
+	" waiting for my friend", " waiting for my budd", " waiting for my brother", " waiting for my sister",
+	" waiting for my wife", " waiting for my husband", " waiting for my previous guild", " waiting for my old guild", " waiting on friends to get", " waiting on other fr", " waiting on an invite", " waiting for an invite",
+	" waiting for a friend to", " waiting until level", " holding off", " joining my budd", " joining my friend", " joining my brother", " joining my sister",
+	" joining my son", " joining my sosns guild", " joining my alt", " joining my main", " joining up with my budd", " joining up with my friend",
+	" to join my brother", " to join my sister", " to join my friend", " to join my budd", " would join my friend", " joining a guild with", " starting my own", " start my own", " to start a guild", " starting one",
+	" working on starting", " create a guild soon", " create my own", " standing up our", " restarting my old guild",
+	" already accepted another", " have committed already", " have a guild invite", " got one lined up", " i have one thank", " ive got one",
+	-- No joining, or thinking about it:
+	" not joining any", " not going to join", " going to join a guild right now", " dont want to join a guild",
+	" not to join any guild", " think on it", " ill think abou", " no plan for a guild", " dont need one",
 }
 
 -- Defined with the end-of-message clauses below; the hard refusal clauses use it too.
@@ -604,6 +633,7 @@ local END_CLAUSES = {
 	" i am interested", " im interested", " id be interested", " i would be interested",
 	" i would like to join", " id like to join", " ill be glad to", " i will be glad to",
 	" hook me up",
+	" i would like to join up", " send it over",   -- 22 December 2026
 	-- Not " sounds great" (fifth review): "your guild sounds great" is a remark, not a yes. A message that opens
 	-- with it ("sounds great, thanks!") is a yes through the lead (LeadsWithYes).
 }
@@ -645,6 +675,7 @@ local ACCEPT_LATE_MAX_LENGTH = 140
 local LATE_YES = {
 	" sure invite me", " sure you can invite me", " you can invite me", " sure ill take",
 	" ill take an invite", " ill take invite", " please try again", " try again please",
+	" sure i will join", " sure ill join", " i will accept your invite", " i will accept your guild invite",   -- 22 December 2026
 }
 local LATE_YES_NEGATION = {
 	no = true, ["not"] = true, dont = true, never = true, cant = true, wont = true, nah = true, nope = true, nty = true,

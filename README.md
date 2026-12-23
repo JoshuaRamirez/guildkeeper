@@ -213,7 +213,6 @@ and its Info button becomes **Flyer**, a one-whisper "take my flyer anyway" you 
 | `/gkeeper kick [name]` | open Remove in the Roster window, or arm removing one named member |
 | `/gkeeper remove [name]` | open Remove in the Roster window, or arm removing one named member |
 | `/gkeeper keep <name> [for 30d] [until YYYY-MM-DD] [because <reason>]` | exempt a member from every roster rule, with a reason and an expiry; bare, it toggles |
-| `/gkeeper trialrank <n>` | set which rank promotions consider |
 | `/gkeeper new [addon]` | show again what is new in this update, for every installed addon or one (`recruiter`, `welcomer`, `kicker`, `promoter`, `core`) |
 | `/gkeeper diag` | print everything a bug report needs, in one paste |
 | `/gkeeper perf` | measure what GuildKeeper spends of the CPU: type it, play a few minutes, type it again and send what it prints (`/gkeeper perf off` stops it) |
@@ -234,7 +233,7 @@ characters (the record is account-wide, `GuildKeeperDB.whatsNew`). It never open
 installed addon's notes again, `/gk new recruiter` (or welcomer, kicker, promoter, core) one addon's.
 
 **Any other addon can use the same window** (GuildKeeper Whispers, which names GuildKeeper in `## Dependencies` since
-its 0.4.0, when its folder changed from `BoL_Whispers` to `GuildKeeper_Whispers`; BoL Deals, BoL Calendar and
+its 0.4.0, when its folder changed from `BoL_Whispers` to `GuildKeeper_Whispers`; Auction Deals, BoL Calendar and
 GuildPolls, which list it in `## OptionalDeps`; either way it loads after GuildKeeper). At file load:
 
 ```lua

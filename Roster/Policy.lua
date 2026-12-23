@@ -89,13 +89,6 @@ end
 -- The same split Retail/Addons/GuildPrune arrived at, for the same reason.
 
 local DEFAULT_RULES = {
-	-- The rank a promotion moves people OUT of. Nil until set, and nil means
-	-- promotions are off for this guild whatever the global toggle says --
-	-- there is no sensible default for "which rank are your trials", and a
-	-- guessed one would promote somebody on the first login.
-	promoteAtRank = nil,
-	-- The rank a demotion may not go past. Nil means the lowest rank there is.
-	demoteFloorRank = nil,
 	exemptRanks = {},
 	exemptNames = {},
 }

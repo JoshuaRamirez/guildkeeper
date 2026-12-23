@@ -267,13 +267,6 @@ function Demote.FilterActive(filter)
 	return Demote.FormatFilter(filter) ~= ""
 end
 
---- Midnight of `now`'s day, on this computer's clock: "Today" is his day.
-function Demote.DayStart(now)
-	local t = date("*t", now)
-	t.hour, t.min, t.sec = 0, 0, 0
-	return time(t)
-end
-
 --- Whether a roster record passes the filter. A filter on a date leaves out
 --- anyone whose date is unknown. `nextOrder` is read as the Promote page set
 --- it (Demote.NextText): 0 due, 1 held, nil no rule.
@@ -285,7 +278,7 @@ function Demote.Matches(rec, filter, now)
 	if joined ~= "any" then
 		local at = rec.joinedAt
 		if type(at) ~= "number" then return false end
-		if joined == "today" and at < Demote.DayStart(now) then return false end
+		if joined == "today" and at < GK.DayStart(now) then return false end
 		if joined == "7d" and at < now - 7 * DAY then return false end
 		if joined == "30d" and at < now - 30 * DAY then return false end
 		if joined == "older30" and at >= now - 30 * DAY then return false end

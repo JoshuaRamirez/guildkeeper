@@ -1,73 +1,38 @@
-## 0.16.0: more than 60 faults corrected, and a guild lead mode
-
-### New features
-
-- **Guild lead mode.** One box under Options > AddOns > GuildKeeper > Interface switches on every feature (recruiting, welcoming, removing, promoting and demoting) and the guild lead's pages (the gold ledger, the guild records, the message of the day and the Discord claims) for the whole account. It is off until you tick it, and applies at the next /reload.
-- **The public chat watch has a switch and a box for its phrases** on the Searching page. Until now only typed commands could change it.
+## 0.16.1: replies, guild records and letters read correctly
 
 ### Bug fixes
 
-**Whispers and replies**
-
-- **A reply could go to the wrong person.** When someone declined while you were typing to them, the box moved on to the next person. Your words now stay with the person they are for.
-- **Words you had typed and not sent were lost** when the whisper window closed or another person was opened. They are there when you open that person again.
-- **Long whispers in Cyrillic or accented letters did not fit and were lost.** They now go out as several whispers, cut between words.
-- **After 300 people in one session, the whisper window showed nothing from anyone new.** It now does.
-- **The whisper window could show whispers of the same second in the wrong order,** and the same words sent twice only once.
-- **Tab or Reply again in the queue's reply box erased the text** when it stayed on the same person.
-- **The whisper window forgot where it was moved** at every reload.
-- **The Info message went on after the game had said that the person is not online,** with an error for every line. It now stops.
-- **Every whisper button could stay switched off** after the game refused a later line of a long message.
-
 **Recruiting**
 
-- **Someone who joined, left and whispered to come back was ignored.** Their whisper now reaches the queue, and they can be invited again.
-- **People stayed in the queue after they had been removed from the guild or put on the watch list.** They now leave it.
-- **People who had declined or joined could be whispered again** when the contact history was full.
-- **A person you had just whispered could be forgotten** by the clean-up after login.
-- **A person whom another recruiter had contacted could stay in your queue,** and a press without a usable template told other recruiters that the person had been contacted.
-- **An invite could wait for ever** when a second one went out before the first was answered.
-- **Cancel on the invite bar did not hold** while an invite was still out.
-- **A round of the player search could leave a group unsearched** when the level bands changed during a search.
-- **A person found in chat was dropped as "not found"** when the server did not answer the level check. There is now a second try.
-- **The best hours for recruiting were learned from the time of joining.** They now come from the time of your whisper.
-- **/gkeeper add queued guards, vendors and other characters that are not players.**
-- **/gkeeper note took only the first word of a two-word Cyrillic or accented name.**
-- **The recruiting bar was missing for the whole session after a reload in combat.**
-- **Results from a recruiting helper were counted twice, discarded or credited to the wrong pitch** in several cases, and a setup for one guild also limited the helper's characters in another guild.
+- **Many plain answers to a recruiting whisper were left as questions.** "Not at the moment" and "im good for now" now count as a no, and "sorry I was afk, sure I will join" as a yes.
+- **The chat watch missed most people looking for a guild** when one word stood in between, as in "LF leveling guild" or "looking for a casual guild". It now finds them.
+- **The chat watch took other guilds' advertisements, and requests for charter signatures, for people looking for a guild.** It now passes over them.
 
-**Greetings**
+**Guild records and the gold ledger**
 
-- **Automatic greetings that the game refused were lost.** Each one now goes to the recruiting queue.
-- **A new member could be left without a greeting in guild chat** when two greetings went out together.
-- **A welcome line being edited could overwrite another one** when an officer's settings arrived. The same happened between lines of the Info message and of the message of the day.
+- **The guild and bank records listed many lines twice,** once with "?" for a name. Each event is now listed once, and the name is filled in when the game gives it. Copies already saved are joined the first time you log in.
+- **Lines of the same hour stood in no fixed order.** They now keep the order of the game's own log, newest first.
+- **The removal list stayed without the name of the person who removed the member** when the game gave the name late.
+- **The Gold ledger button covered the edge of an open letter.** It is now under the mailbox window.
 
-**Removing, promoting and demoting**
+**Letters and kick exceptions**
 
-- **A rule could reach more people than its form showed.** A condition that was ticked and left empty was dropped when the rule was saved. Save now refuses and says which one is empty.
-- **"Extend" could shorten a kick exception,** and saving an exception rule moved its end.
-- **/gkeeper keep with a date it could not read removed the protection.** It now refuses the line.
-- **A kick exception for a main's alts could also cover other people** whose accented or Cyrillic name contained the main's name.
-- **Ticks could vanish while the roster was still arriving,** and "Tick the marked", "Tick the inactive" and "Tick the due" ticked people your rank cannot act on.
-- **A Promote, Demote or Kick macro stopped after its first batch** when that batch took effect during a fight.
-- **A member whose rank change does not fit in one macro was left out without a word.** Chat now says so.
-- **The Roster bar could stay on someone just unticked,** stay see-through under MelloUI, or show the wrong tooltip.
-- **A date typed in the Joined filter could undo the choice pressed after it.**
+- **One letter was recorded many times,** and a kick exception that it had asked for came back after you removed it.
+- **A letter saying "I will be gone a few days" added no kick exception.** It now does. After surgery the exception lasts at least two weeks.
+- **"Back the 31st" was not understood** in a month that has no 31st.
 
-**Guild records, chat and sync**
+**Rules, watch list and pages**
 
-- **Members were recorded as having left and joined again** when the game sent an incomplete roster.
-- **Guild news that arrived during a fight was missing from the guild records.**
-- **Joining or changing guild while playing left the sync with the last guild's records** until the next /reload.
-- **A level range or a waiting time sent by an officer could arrive half.**
-- **Enter in an emptied "keep for" box deleted guild chat history.** It now changes nothing.
-- **The guild lead's lower limit for the chat history applied only at login and logout.**
-- **A refused message of the day was reported as set** when it began like the old one.
-- **A character that two Discord members claim could count as claimed.**
-- **Hidden whispers and hidden channel messages caused Lua errors** during boss fights, keystones and PvP matches.
-- **Damaged numbers from another player's GuildKeeper caused an error.**
-- **The Data page, the Sync log, the Records page and two number boxes** lost an entry, a selection or their place in several cases.
-- **Shortened texts could end in half an accented letter,** drawn as a box.
+- **An open rule form kept old values** when an officer changed or removed that rule, and Save wrote them back.
+- **A rule with a very long range of ranks froze the game.** Rank numbers other than 0 to 9 are now refused.
+- **The watch list's "one letter off" warning missed names** that differ in an accented or Cyrillic letter.
+- **Statistics rows with equal figures changed places** each time the page was opened.
+- **Midnight was an hour out on the two days a year when the clocks change,** on the Demote page's "Today" filter and in the whisper window.
+- **A shortened mail could lose its last letter** after an accented or Cyrillic letter.
+
+### Removed
+
+- **/gkeeper trialrank.** It changed nothing. The promotion rules' "from" ranks decide which ranks are considered.
 
 ### Known issues
 

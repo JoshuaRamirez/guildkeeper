@@ -746,7 +746,7 @@ function Sync.Start()
 	local guildKey = GK.Ledger and GK.Ledger.GuildKey and GK.Ledger.GuildKey()
 	if not guildKey then
 		attempts = attempts + 1
-		if attempts <= 20 then GK.After(15, Sync.Start) end
+		if attempts <= 20 then GK.After(15, function() if wanted then Sync.Start() end end) end
 		return false
 	end
 	local saved = Sync.Saved()

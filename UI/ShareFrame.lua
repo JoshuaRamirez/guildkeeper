@@ -61,7 +61,11 @@ function UI.HelperLines()
 	for name, rec in pairs(GK.Helper and GK.Helper.Helpers() or {}) do
 		if type(rec) == "table" then list[#list + 1] = { name = name, rec = rec } end
 	end
-	table.sort(list, function(a, b) return (tonumber(a.rec.at) or 0) > (tonumber(b.rec.at) or 0) end)
+	table.sort(list, function(a, b)
+		local x, y = tonumber(a.rec.at) or 0, tonumber(b.rec.at) or 0
+		if x ~= y then return x > y end
+		return a.name < b.name
+	end)
 	local out = {}
 	for _, h in ipairs(list) do
 		out[#out + 1] = format(L["SHARE_HELPER_LINE"], h.name, GK.Helper.CountsText(h.rec.counts or {}),

@@ -408,8 +408,7 @@ function BankWatch.Changes(tab, words)
 			list[#list + 1] = c
 		end
 	end
-	table.sort(list, function(x, y) return (x.at or 0) > (y.at or 0) end)
-	return list
+	return Records().NewestFirst(list)
 end
 
 function BankWatch.ChangeText(c)
@@ -433,8 +432,7 @@ function BankWatch.History(words)
 	for _, h in ipairs(b.history) do
 		if Records().Matches(BankWatch.HistoryText(h), words) then list[#list + 1] = h end
 	end
-	table.sort(list, function(x, y) return (x.at or 0) > (y.at or 0) end)
-	return list
+	return Records().NewestFirst(list)
 end
 
 function BankWatch.HistoryText(h)

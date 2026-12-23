@@ -985,16 +985,6 @@ end
 
 local MeasureFontString = GK.Widgets.TextWidth
 
-local function Utf8DropLastChar(s)
-	local n = #s
-	if n == 0 then return s end
-	local i = n
-	while i > 1 and s:byte(i) >= 128 and s:byte(i) < 192 do
-		i = i - 1
-	end
-	return s:sub(1, i - 1)
-end
-
 local function CurrentFrameWidth()
 	if sizing and frame and frame.GetWidth then
 		local w = frame:GetWidth()
@@ -1012,7 +1002,7 @@ local function SetFittedHint(fullText, hasQuote)
 	local suffix = hasQuote and "...\"" or "..."
 	local bodyText = hasQuote and fullText:sub(1, -2) or fullText
 	while MeasureFontString(inviteHint) > maxW and #bodyText > 10 do
-		bodyText = Utf8DropLastChar(bodyText)
+		bodyText = GK.Text.Cut(bodyText, #bodyText - 1)   -- one letter less
 		inviteHint:SetText(bodyText .. suffix)
 	end
 	if inviteHint.SetWidth then inviteHint:SetWidth(hintW) end

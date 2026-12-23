@@ -597,8 +597,21 @@ function UI.Set(field, value)
 	SyncStatus()
 end
 
+-- The rule the form was filled from. Every write puts a new table in the list (Rules.Update, a push from the sync).
+local loadedRule = nil
+
+--- A saved rule that changed elsewhere while its form is open and untouched: the form follows it. It used to keep
+--- the old values, and Save wrote them back over the change. Edits in progress are never replaced.
+local function FollowSaved()
+	if dirty or not loadedRule or not selectedId or selectedId == DRAFT_ID then return end
+	local saved = GK.Rules.Get(selectedId)
+	if saved == loadedRule then return end
+	if saved then UI.LoadForm(saved) else UI.Clear() end
+end
+
 --- Loads a saved rule into the draft, and the draft into the widgets.
 function UI.LoadForm(rule)
+	loadedRule = rule
 	draft = { action = rule.action or "promote", name = rule.name, toRank = rule.toRank,
 	          enabled = rule.enabled ~= false, ranks = {}, use = {},
 	          ranksMode = "all", levelsMode = "all" }
@@ -1623,5 +1636,8 @@ function UI.Fields() return fields end
 
 function UI:OnEnable()
 	-- The page is built when the panel first shows it (round 19), not at login.
-	GK.Bus.Subscribe("changed", Refresh)
+	GK.Bus.Subscribe("changed", function()
+		FollowSaved()
+		Refresh()
+	end)
 end

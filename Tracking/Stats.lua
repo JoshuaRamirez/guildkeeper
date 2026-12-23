@@ -185,7 +185,8 @@ function Stats.Templates()
 	end
 	table.sort(rows, function(a, b)
 		if a.joins ~= b.joins then return a.joins > b.joins end
-		return a.sent > b.sent
+		if a.sent ~= b.sent then return a.sent > b.sent end
+		return (a.id or 0) < (b.id or 0)
 	end)
 	return rows
 end
@@ -197,7 +198,11 @@ function Stats.Sources()
 		row.source = name
 		rows[#rows + 1] = row
 	end
-	table.sort(rows, function(a, b) return a.joins > b.joins end)
+	table.sort(rows, function(a, b)
+		if a.joins ~= b.joins then return a.joins > b.joins end
+		if a.sent ~= b.sent then return a.sent > b.sent end
+		return a.source < b.source
+	end)
 	return rows
 end
 

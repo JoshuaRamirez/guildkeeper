@@ -719,25 +719,6 @@ function Contribution:OnInit()
 		GK.Print(format(L["ROSTER_ARMED_ONE"], "kick", message,
 			GK.Macro.SPEC.kick.macroName))
 	end, While("kick"))
-
-	Register("trialrank", L["CMD_HELP_TRIALRANK"], function(rest)
-		local rank = tonumber(rest)
-		if not rank or rank < 0 or rank ~= math.floor(rank) then
-			GK.Warn(L["CMD_SET_USAGE"])
-			return
-		end
-
-		-- Stored on the guild bucket rather than through Config, because a rank
-		-- index means something different in every guild and a global one would
-		-- re-target silently (Roster/Policy.lua).
-		local rules = GK.Policy.Rules()
-		if not rules then
-			GK.Warn(L["ROSTER_NO_GUILD"])
-			return
-		end
-		rules.promoteAtRank = rank
-		GK.Print(format(L["ROSTER_TRIAL_RANK_SET"], rank))
-	end)
 end
 
 -- /demoter and /gdm (GuildDemote's own commands, kept since it moved in): Demote's, so they exist only while

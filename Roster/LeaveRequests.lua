@@ -44,7 +44,8 @@ Leave.DEFAULT_DAYS = 14
 Leave.MEDICAL_DAYS = 30
 --- A stated return further away than this is not believed (a typo, a year).
 Leave.MAX_AHEAD_DAYS = 365
---- Confidence: an ask with an absence; a strong absence with a stated time and no ask.
+--- Confidence: an ask with an absence; no ask, but a stated time with a strong absence, or in a letter with any absence
+--- of the writer's own ("im gonna be gone a few days"): nobody pays postage to say "brb" (a member's letter, 2026-12-22).
 Leave.HIGH, Leave.MEDIUM = 0.9, 0.6
 --- At most this much of one message is read.
 Leave.TEXT_MAX = 2000
@@ -72,14 +73,15 @@ local JOKES = { "just kidding", "jk", "j/k", "kidding" }
 
 -- An absence the text names. `medical` makes the default 30 days.
 local STRONG = {
-	"vacation", "vacationing", "holiday", "holidays", "hospital", "hospitalized", "hospitalised", "surgery", "icu",
+	"vacation", "vacationing", "holiday", "holidays", "hospital", "hospitalized", "hospitalised", "surgery", "surgey", "surgury", "icu",
 	"deployed", "deployment", "work trip", "business trip", "out of town", "out of the country", "no internet",
 	"without internet", "no wifi", "no wi-fi", "won't be online", "wont be online", "will not be online",
 	"won't be on", "wont be on", "will not be on", "can't log in", "cant log in", "can't log on", "won't be able to log",
 	"traveling", "travelling", "military", "honeymoon", "funeral", "family emergency", "moving house",
 }
 local MEDICAL = {
-	hospital = true, hospitalized = true, hospitalised = true, surgery = true, icu = true,
+	hospital = true, hospitalized = true, hospitalised = true, surgery = true, surgey = true, surgury = true,
+	icu = true,
 }
 local WEAK = {
 	"away", "gone", "offline", "be off", "been off", "be back", "back on", "back in", "back by", "back around",
@@ -113,7 +115,7 @@ end
 --- The text as read: curly apostrophes straight, no chat escapes, one space between words, lower case, and at most
 --- TEXT_MAX bytes.
 local function Normal(text)
-	text = tostring(text or ""):sub(1, Leave.TEXT_MAX)
+	text = GK.Text.Cut(tostring(text or ""), Leave.TEXT_MAX)
 	text = text:gsub("\226\128\152", "'"):gsub("\226\128\153", "'"):gsub("|", " "):gsub("%s+", " ")
 	return Trim(text):lower()
 end
@@ -196,18 +198,13 @@ end
 -- The return
 -- ---------------------------------------------------------------------------
 
-local function DayStart(t)
-	local d = date("*t", t)
-	return time({ year = d.year, month = d.month, day = d.day, hour = 0 })
-end
-
 --- The end of a calendar day (the next day's start), or nil when it is no real date.
 local function EndOfDay(year, month, day)
 	if not (month and day) or month < 1 or month > 12 or day < 1 or day > 31 then return nil end
 	local t = time({ year = year, month = month, day = day, hour = 12 })
 	local check = date("*t", t)
 	if check.month ~= month or check.day ~= day then return nil end   -- 31 Feb and the like
-	return DayStart(t + DAY)
+	return GK.DayStart(t, 1)
 end
 
 --- A month and day with no year: this year's, or next year's when this year's is more than a week gone.
@@ -253,15 +250,15 @@ local function DatesIn(text, base)
 	for d, suffix, word in text:gmatch("%f[%d](%d%d?)(%a*)%s+o?f?%s*(%a+)") do
 		if MONTHS[word] and ORDINAL[suffix] then Add(NearestYear(MONTHS[word], tonumber(d), base)) end
 	end
-	-- the 20th (this month's, or next month's when it is past)
+	-- the 20th: the next one there is (this month's unless it is past; "the 31st" skips a month without one)
 	for d, suffix in text:gmatch("the%s+(%d%d?)(%a%a)%f[%A]") do
 		if ORDINAL[suffix] and suffix ~= "" then
 			local now = date("*t", base)
-			local t = EndOfDay(now.year, now.month, tonumber(d))
-			if t and t < base then
-				t = now.month == 12 and EndOfDay(now.year + 1, 1, tonumber(d)) or EndOfDay(now.year, now.month + 1, tonumber(d))
+			for later = 0, 2 do
+				local month = now.month + later
+				local t = EndOfDay(now.year + (month > 12 and 1 or 0), month > 12 and month - 12 or month, tonumber(d))
+				if t and t >= base then Add(t) break end
 			end
-			Add(t)
 		end
 	end
 	-- back on Monday, until Friday
@@ -272,10 +269,10 @@ local function DatesIn(text, base)
 			local wday = date("*t", base).wday
 			local ahead = (target - wday) % 7
 			if ahead == 0 then ahead = 7 end
-			Add(DayStart(base + ahead * DAY) + DAY)
+			Add(GK.DayStart(base, ahead + 1))
 		end
 	end
-	if FindWord(text, "tomorrow") then Add(DayStart(base + DAY) + DAY) end
+	if FindWord(text, "tomorrow") then Add(GK.DayStart(base, 2)) end
 	if text:find("next week", 1, true) then Add(base + 7 * DAY) end
 	if text:find("next month", 1, true) then Add(base + 30 * DAY) end
 	return dates
@@ -432,7 +429,7 @@ function Leave.Detect(input)
 	if type(input) ~= "table" then return nil, "empty" end
 	local original = tostring(input.text or "")
 	if input.subject and input.subject ~= "" then original = tostring(input.subject) .. ". " .. original end
-	original = original:sub(1, Leave.TEXT_MAX):gsub("|", " ")
+	original = GK.Text.Cut(original, Leave.TEXT_MAX):gsub("|", " ")
 	local text = Normal(original)
 	if text == "" then return nil, "empty" end
 	if AnyWord(text, JOKES) then return nil, "joke" end
@@ -456,10 +453,15 @@ function Leave.Detect(input)
 	end
 	local asked, object = Leave.Ask(text, othersFirst)
 
+	local firstPerson = false
+	for _, word in ipairs(Tokens(text)) do
+		if FIRST_PERSON[word] then firstPerson = true break end
+	end
+
 	local confidence
 	if asked then
 		confidence = Leave.HIGH
-	elseif strong and returnAt then
+	elseif returnAt and (strong or (input.via == "letter" and firstPerson)) then
 		confidence = Leave.MEDIUM
 	else
 		return nil, asked and "no absence" or "no ask"
@@ -482,10 +484,6 @@ function Leave.Detect(input)
 	for _, name in ipairs(named) do
 		if sender and name:lower() == sender:lower() then senderNamed = true end
 	end
-	local firstPerson = false
-	for _, word in ipairs(Tokens(text)) do
-		if FIRST_PERSON[word] then firstPerson = true break end
-	end
 	local includeSender = others == 0 or senderNamed or object == "self"
 		or (object == nil and firstPerson)
 	if includeSender then Cover(sender) end
@@ -495,13 +493,15 @@ function Leave.Detect(input)
 	local endsAt
 	if returnAt then
 		endsAt = returnAt + Leave.AFTER_RETURN_DAYS * DAY
+		-- "a few days" after surgery is a hope: no less than an absence with no return stated
+		if medical then endsAt = math.max(endsAt, at + Leave.DEFAULT_DAYS * DAY) end
 	else
 		endsAt = at + (medical and Leave.MEDICAL_DAYS or Leave.DEFAULT_DAYS) * DAY
 	end
 	return {
 		names = names, sender = sender, via = input.via == "letter" and "letter" or "whisper", at = at,
 		returnAt = returnAt, returnHow = how, endsAt = endsAt, medical = medical, confidence = confidence,
-		words = Quote(input.text and tostring(input.text) ~= "" and tostring(input.text):sub(1, Leave.TEXT_MAX):gsub("|", " ")
+		words = Quote(input.text and tostring(input.text) ~= "" and GK.Text.Cut(tostring(input.text), Leave.TEXT_MAX):gsub("|", " ")
 			or original),
 	}
 end

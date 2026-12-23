@@ -112,8 +112,10 @@ function Ledger.InitDB(db)
 	end
 	if type(db.seenMail) ~= "table" then db.seenMail = {} end
 	if type(db.letters) ~= "table" then db.letters = {} end
+	Ledger.JoinRepeats(db)
 	if type(db.bankDeposits) ~= "table" then db.bankDeposits = {} end
 	if type(db.bankLog) ~= "table" then db.bankLog = {} end
+	Ledger.JoinBankLog(db)
 	if type(db.goal) ~= "table" or type(db.goal.copper) ~= "number" then
 		db.goal = { copper = Ledger.REPORTED_GOAL, ["source"] = "reported" }
 	end
@@ -337,8 +339,6 @@ function Ledger.HowText(e) return HOW[e.kind] and L[HOW[e.kind]] or e.kind end
 -- The goal
 -- ---------------------------------------------------------------------------
 
-function Ledger.Goal() return Ledger.db.goal end
-
 function Ledger.SetGoal(copper, source)
 	if type(copper) ~= "number" or copper <= 0 then return false end
 	Ledger.db.goal = { copper = math.floor(copper), source = source or "you" }
@@ -491,11 +491,16 @@ end
 -- MAIL_INBOX_UPDATE or MAIL_SHOW picks its words up. An unread letter is never
 -- touched; its sender and subject are recorded as before.
 --
--- A letter has no id. The same letter is known by its sender and subject and
--- an expiry no more than SAME_MAIL_SECONDS later than the one recorded, so a
--- letter whose time left is cut short is still the same letter. A second
--- letter with the same sender and subject was sent later, expires later, and
--- is recorded as its own. In one look at the mailbox a record stands for one
+-- A letter has no id. The same letter is known by its sender and subject, its
+-- words where both are known, and an expiry no later than the one recorded
+-- (a letter whose time left is cut short is still the same letter) or later by
+-- the client's own staleness: the days left it gives are those of its last
+-- refresh, not counted down, so one letter read twice seemed to expire later
+-- each time. On 22 December 2026 the guild lead's file held 83 records of 19
+-- letters, up to an hour apart, and each repeat asked again for its kick
+-- exception. LETTER_DRIFT allows two hours, for the same gold or none left. A
+-- second letter with the same sender and subject sent later than that is
+-- recorded as its own. In one look at the mailbox a record stands for one
 -- letter only, so two alike letters side by side are two records.
 --
 -- Kept: the newest LETTERS_MAX. Past that, the oldest letter that is not a
@@ -507,6 +512,56 @@ Ledger.LETTERS_MAX = 3000
 Ledger.BODY_MAX = 1000
 
 local function letterKey(from, subject) return key(from) .. "|" .. (subject or "") end
+
+Ledger.LETTER_DRIFT = 2 * 3600
+
+--- Whether what the mailbox shows now (`x`: expires, body, money) is the letter recorded as `l`.
+local function SameLetter(l, x)
+	if l.body and x.body and l.body ~= x.body then return false end
+	-- gold is taken whole, and never added
+	if (x.money or 0) ~= 0 and x.money ~= l.money then return false end
+	return x.expires - (l.expires or 0) <= Ledger.LETTER_DRIFT
+end
+
+--- The record of `list` that `x` is, not in `taken`: the closest expiry of those it can be, or nil.
+local function LetterOf(list, x, taken)
+	local best, bestGap
+	for _, l in ipairs(list or {}) do
+		if not taken[l] and SameLetter(l, x) then
+			local gap = math.abs(x.expires - (l.expires or 0))
+			if best == nil or gap < bestGap then best, bestGap = l, gap end
+		end
+	end
+	return best
+end
+
+--- Joins the repeats of players' letters recorded before LETTER_DRIFT, once for a saved file: the first record stays,
+--- with its words, and with the names its request added. Two recorded in one look were two letters, and stay two.
+function Ledger.JoinRepeats(db)
+	if db.lettersJoined then return 0 end
+	db.lettersJoined = true
+	local kept, byKey, look, joined = {}, {}, {}, 0
+	for _, l in ipairs(db.letters) do
+		local k = letterKey(l.from, l.subject)
+		local list = byKey[k] or {}
+		byKey[k] = list
+		local taken = {}
+		for _, r in ipairs(list) do taken[r] = look[r] == l.seen or nil end
+		local first = l.auto == nil and l.expires and LetterOf(list, l, taken)
+		if first then
+			first.body = first.body or l.body
+			if type(l.leave) == "table" or first.leave == nil then first.leave = l.leave end
+			look[first] = l.seen
+			joined = joined + 1
+		else
+			kept[#kept + 1] = l
+			if l.auto == nil then list[#list + 1] = l end
+			look[l] = l.seen
+		end
+	end
+	db.letters = kept
+	return joined
+end
 
 local function letterFrom(sender)
 	if type(sender) ~= "string" or sender == "" then return L["GOLD_UNKNOWN"] end
@@ -530,11 +585,7 @@ end
 --- character; nil when nothing is left.
 function Ledger.CleanBody(text)
 	if type(text) ~= "string" then return nil end
-	text = text:gsub("[%c|]", " "):gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
-	if #text > Ledger.BODY_MAX then
-		text = text:sub(1, Ledger.BODY_MAX)
-		if (text:byte(-1) or 0) >= 128 then text = text:gsub("[\192-\255][\128-\191]*$", "") end
-	end
+	text = GK.Text.Clean(text, Ledger.BODY_MAX)
 	return text ~= "" and text or nil
 end
 
@@ -554,19 +605,13 @@ function Ledger.RecordLetters(headers, now)
 	local seen = {}
 	for _, x in ipairs(headers) do
 		seen[#seen + 1] = { h = x.h, invoiceType = x.invoiceType, from = letterFrom(x.h.sender),
-			expires = Ledger.MailExpiry(x.h, now), body = Ledger.CleanBody(x.body) }
+			expires = Ledger.MailExpiry(x.h, now), money = x.h.money, body = Ledger.CleanBody(x.body) }
 	end
 	-- Earliest expiry first, each taking the closest record not yet taken.
 	table.sort(seen, function(a, b) return a.expires < b.expires end)
 	local taken, added = {}, 0
 	for _, x in ipairs(seen) do
-		local best
-		for _, l in ipairs(byKey[letterKey(x.from, x.h.subject)] or {}) do
-			if not taken[l] and x.expires <= (l.expires or 0) + Ledger.SAME_MAIL_SECONDS
-				and (best == nil or l.expires < best.expires) then
-				best = l
-			end
-		end
+		local best = LetterOf(byKey[letterKey(x.from, x.h.subject)], x, taken)
 		if best then
 			taken[best] = true
 			-- read since it was first seen: its words now (a player's letter only)
@@ -619,8 +664,7 @@ function Ledger.FindLetters(words)
 		end
 		if all then list[#list + 1] = l end
 	end
-	table.sort(list, function(a, b) return (a.seen or 0) > (b.seen or 0) end)
-	return list
+	return GK.Records.NewestFirst(list, "seen")
 end
 
 -- One letter as a line of chat: the day first seen, sender, subject, and
@@ -705,13 +749,6 @@ end
 
 local function readable(v) return Records().Readable(v) end
 
--- Drops the oldest deposits past BANK_MAX.
-function Ledger.TrimDeposits()
-	local db = Ledger.db
-	local dropped = Records().Cap(db.bankDeposits, Ledger.BANK_MAX)
-	if dropped then db.bankFloor = math.max(db.bankFloor or 0, dropped) end
-end
-
 -- lines: a list of log lines read now, each { kind, who, amount | item, count,
 -- tab, age, slack }. Records each deposit not recorded yet; returns how many
 -- were new. Lines of any other type are left to RecordBankLog.
@@ -750,9 +787,16 @@ Ledger.ITEM_TYPES = { deposit = true, withdraw = true, move = true }
 --- Money that left the bank, by type (what a member "took"); repairs are their own column.
 Ledger.TAKEN_TYPES = { withdraw = true, withdrawForTab = true, buyTab = true, buyRename = true }
 
-local function logKey(d)
-	return table.concat({ d.type or "", d.kind, key(d.who), tostring(d.amount or 0), d.item or "",
+local LOG_NAMES = { "who" }
+
+local function logKey(d, bare)
+	return table.concat({ d.type or "", d.kind, bare and "" or key(d.who), tostring(d.amount or 0), d.item or "",
 		tostring(d.count or 0), tostring(d.tab or 0), tostring(d.tab2 or 0) }, "|")
+end
+
+--- The bank log's lines recorded twice, once without a name (Records.JoinNameless).
+function Ledger.JoinBankLog(db)
+	return Records() and Records().JoinNameless(db, "bankLog", logKey, LOG_NAMES) or 0
 end
 
 --- Records each line that is not a deposit and not recorded yet; returns how many were new.
@@ -765,7 +809,7 @@ function Ledger.RecordBankLog(lines, now)
 		function(x)
 			return { type = x.type, kind = x.kind, who = x.who, amount = x.amount, item = x.item, count = x.count,
 				tab = x.tab, tab2 = x.tab2 }
-		end)
+		end, LOG_NAMES)
 end
 
 -- Every line the logs hold now. A log the server has not sent reads as empty.
@@ -792,11 +836,13 @@ function Ledger.ReadBankLogs()
 			end
 		end
 	end
+	Records().OldestFirst(lines)
 	if a.GetNumGuildBankTransactions and a.GetGuildBankTransaction then
 		local tabs = math.min(a.GetNumGuildBankTabs and a.GetNumGuildBankTabs() or 0, Ledger.BANK_TABS)
 		-- A move may be listed in both tabs' logs: the same move read from two logs in one scan is one line.
 		local moves = {}
 		for tab = 1, tabs do
+			local from = #lines + 1
 			for i = 1, a.GetNumGuildBankTransactions(tab) or 0 do
 				local kind, name, link, count, tab1, tab2, years, months, days, hours = a.GetGuildBankTransaction(tab, i)
 				local w, okName = who(name)
@@ -816,6 +862,7 @@ function Ledger.ReadBankLogs()
 					if not dup then lines[#lines + 1] = line end
 				end
 			end
+			Records().OldestFirst(lines, from)
 		end
 	end
 	return lines
@@ -868,8 +915,7 @@ function Ledger.FindDeposits(words)
 		end
 		if all then list[#list + 1] = d end
 	end
-	table.sort(list, function(a, b) return (a.at or 0) > (b.at or 0) end)
-	return list
+	return GK.Records.NewestFirst(list)
 end
 
 -- One deposit as a line of chat: about when, who, and what.
@@ -943,8 +989,7 @@ function Ledger.BankLines(words, tab)
 	end
 	for _, d in ipairs(Ledger.db.bankDeposits) do consider(d, "deposit") end
 	for _, d in ipairs(Ledger.db.bankLog) do consider(d, d.type or "") end
-	table.sort(list, function(a, b) return (a.at or 0) > (b.at or 0) end)
-	return list
+	return GK.Records.NewestFirst(list)
 end
 
 --- Per member: what they gave and what they took, from every record kept:

@@ -550,6 +550,14 @@ function GK.Now()
 	return time()
 end
 
+--- The first moment of `t`'s calendar day on this computer's clock, or of the day `ahead` days after it. Always asked
+--- of the calendar, never counted in 86,400 seconds: the day daylight saving changes has 23 or 25 hours, and its
+--- midnight is not on the same offset as its evening (so the offset is left out for the client to work out).
+function GK.DayStart(t, ahead)
+	local d = date("*t", t)
+	return time({ year = d.year, month = d.month, day = d.day + (ahead or 0), hour = 0 })
+end
+
 -- Realm-local wall clock. The scheduler buckets conversions by hour and
 -- weekday (REQUIREMENTS §5.4) and the population being measured is the
 -- realm's, so the client's own timezone is the wrong clock to use.

@@ -76,7 +76,7 @@ local counter = 0
 function WatchList.Norm(name)
 	if type(name) ~= "string" then return nil end
 	local bare = name:match("^([^-]+)") or name
-	bare = bare:gsub("^%s+", ""):gsub("%s+$", ""):gsub("%s+", " "):lower()
+	bare = GK.Text.Lower((bare:gsub("^%s+", ""):gsub("%s+$", ""):gsub("%s+", " ")))
 	if bare == "" then return nil end
 	return bare
 end
@@ -86,26 +86,42 @@ local function Surname(norm)
 	return norm and norm:match("%s(%S+)$") or nil
 end
 
+--- Where the letter after the one at `i` starts: an accented or Cyrillic letter is two bytes and one letter.
+local function After(s, i)
+	i = i + 1
+	local b = s:byte(i)
+	while b and b >= 128 and b < 192 do
+		i = i + 1
+		b = s:byte(i)
+	end
+	return i
+end
+
+local function Letters(s)
+	return select(2, s:gsub("[^\128-\191]", ""))
+end
+
 --- True when `a` and `b` differ by exactly one letter: one changed, added or
 --- removed. Names are short, so the direct walk is cheaper than a table.
 function WatchList.OneOff(a, b)
 	if not a or not b or a == b then return false end
-	local la, lb = #a, #b
+	local la, lb = Letters(a), Letters(b)
 	if math.abs(la - lb) > 1 then return false end
 	if la > lb then a, b, la, lb = b, a, lb, la end
 	local i, j, edits = 1, 1, 0
-	while i <= la and j <= lb do
-		if a:sub(i, i) == b:sub(j, j) then
-			i, j = i + 1, j + 1
+	while i <= #a and j <= #b do
+		local ni, nj = After(a, i), After(b, j)
+		if a:sub(i, ni - 1) == b:sub(j, nj - 1) then
+			i, j = ni, nj
 		else
 			edits = edits + 1
 			if edits > 1 then return false end
-			if la == lb then i = i + 1 end
-			j = j + 1
+			if la == lb then i = ni end
+			j = nj
 		end
 	end
-	edits = edits + (la - i + 1) + (lb - j + 1)
-	return edits == 1
+	-- what is left of the longer name: its last letter, when nothing before it differed
+	return edits + Letters(a:sub(i)) + Letters(b:sub(j)) == 1
 end
 
 -- ---------------------------------------------------------------------------
@@ -264,7 +280,12 @@ end
 
 local function Variants(norm)
 	local out = { norm }
-	for i = 1, #norm do out[#out + 1] = norm:sub(1, i - 1) .. norm:sub(i + 1) end
+	local i = 1
+	while i <= #norm do
+		local nextLetter = After(norm, i)
+		out[#out + 1] = norm:sub(1, i - 1) .. norm:sub(nextLetter)
+		i = nextLetter
+	end
 	return out
 end
 

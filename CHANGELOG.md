@@ -9,6 +9,57 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
 
 ## [Unreleased]
 
+## [0.16.1]
+
+### Fixed
+
+- **An open rule form kept old values** when an officer's settings changed or removed that rule, and Save wrote them back.
+  An untouched form now follows the saved rule. Edits in progress are kept.
+- **The watch list's "one letter off" warning counted bytes**, so it missed a name that differed in an accented or
+  Cyrillic letter.
+- **The records mixed up lines of the same hour.** The game dates its bank and guild logs by the hour, and lines of one
+  hour were stored and listed in no fixed order. They now keep the log's own order, newest first. Lines recorded before
+  this version stay in the order they were stored in.
+- **Statistics rows with equal figures changed places** from one opening to the next. They are now listed by name or number.
+- **A long mail lost its last letter** when it was shortened exactly after an accented or Cyrillic letter.
+- **On the two days a year when daylight saving changes, midnight was an hour out:** the Demote page's "Today" filter and
+  the whisper window's time stamps could count an hour of the wrong day.
+- **"Back the 31st" was not understood** in a leave request written in a month without a 31st; "tomorrow" could be a day
+  short on the day the clocks go back.
+- **A rule line with a very long range of ranks** (`from 0-9999999999`) froze the game. Rank numbers are 0 to 9; anything
+  else is refused, unless it is a rank's name.
+- **The chat watch took other guilds' advertisements for people looking for a guild.** "LF guildies" and "looking for
+  guild members" are now passed over.
+- **A letter saying "I will be gone a few days" added no kick exception** unless it asked not to be kicked or used a word
+  such as "vacation". In a letter, an absence of the writer's own with a stated time is now enough. After surgery the
+  exception lasts at least two weeks, however soon the writer hopes to return.
+- **The Gold ledger button covered the edge of an open letter.** It is now under the mailbox window.
+- **One letter was recorded many times,** and a kick exception that it had asked for came back after it was removed by
+  hand. The game repeats a letter's days left instead of counting them down, and each look seemed to show a new letter.
+  The repeats already saved are joined once.
+- **The guild and bank records listed many lines twice,** once with "?" for a name. The game can give a log line before
+  it knows the name; the name is now filled in when it comes. The copies already saved are joined once.
+- **The removal list stayed without the remover's name** when the game gave the removal before the name.
+- **Many plain answers to a recruiting whisper were left as questions.** "Not at the moment", "im good for now" or "I
+  respectfully decline" now count as a no, and "sorry I was afk, sure I will join" as a yes. Read against 1,198 saved
+  first replies, 144 more are understood.
+- **The chat watch missed most people looking for a guild,** because one word stood in between: "LF leveling guild",
+  "looking for a casual guild", "any guilds need a tank?". It now finds them, and passes over people who want guild
+  charter signatures. On the guild lead's archived channels: 42 right and none wrong, from 12 right and 6 wrong.
+
+### Removed
+
+- **`/gkeeper trialrank`.** It answered that promotions would now consider a rank, and changed nothing: the promotion rules
+  have decided that since they were added. Use a rule's "from" ranks.
+
+### Changed
+
+- The gold ledger, the queue window and the leave requests shorten text with the one shared function (`Text.Cut`).
+- One function works out calendar days (`GK.DayStart`) in place of three.
+- The "what's new" test reads the versions from one table (`BACK` in `Tests/whatsnew.lua`); a release adds one row.
+- The full test run takes about two minutes in place of five: its suites, the static analysis and the interface
+  simulator run side by side (`Tests/run.sh`).
+
 ## [0.16.0]
 
 ### Added
@@ -973,7 +1024,7 @@ failing-first checks on the simulated wire in `Tests/wiring-faults.lua` (39 chec
   `Census.ScanSpoken`, `Census.SeedFraction`; the hover's `PLACE_HOW_*` line. Then (9 Dec 23:04, "you can also
   actually read my welcomes - their timestamp provides a clue too!") his own guild lines are read as welcomes
   (`Census.NoteWelcomeLine`, `welcomedAt`), ahead of a first message. On his 8 Dec file: 859 exact, 7 by his
-  welcome, 28 by first message, 84 at random of 978; Powerword Depressed #207, exact.
+  welcome, 28 by first message, 84 at random of 978.
 
 ### Added
 

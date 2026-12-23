@@ -77,6 +77,14 @@ local function Clock()
 end
 local function readable(v) return Records().Readable(v) end
 
+local EVENT_NAMES = { "p1", "p2" }
+
+--- What an event log line says; without its names when `bare`.
+local function eventKey(e, bare)
+	return table.concat({ e.type or "", bare and "" or (e.p1 or ""):lower(), bare and "" or (e.p2 or ""):lower(),
+		tostring(e.rank or "") }, "|")
+end
+
 local function fill(b)
 	if type(b.members) ~= "table" then b.members = {} end
 	if type(b.log) ~= "table" then b.log = {} end
@@ -84,6 +92,7 @@ local function fill(b)
 		if kind ~= "events" and type(b.log[kind]) ~= "table" then b.log[kind] = {} end
 	end
 	if type(b.events) ~= "table" then b.events = {} end
+	if Records() then Records().JoinNameless(b, "events", eventKey, EVENT_NAMES) end
 	if type(b.ranks) ~= "table" then b.ranks = {} end
 end
 
@@ -305,9 +314,6 @@ end
 -- The event log, kept whole
 -- ---------------------------------------------------------------------------
 
-local function eventKey(e)
-	return table.concat({ e.type or "", (e.p1 or ""):lower(), (e.p2 or ""):lower(), tostring(e.rank or "") }, "|")
-end
 
 --- Every line of the guild event log; returns how many were new.
 function GuildWatch.ReadEventLog(now)
@@ -324,9 +330,9 @@ function GuildWatch.ReadEventLog(now)
 				rank = rank, age = age, slack = slack }
 		end
 	end
-	return Records().RecordLog(b, "events", "eventsFloor", GuildWatch.MAX.events, lines, now, eventKey, function(x)
+	return Records().RecordLog(b, "events", "eventsFloor", GuildWatch.MAX.events, Records().OldestFirst(lines), now, eventKey, function(x)
 		return { k = "event", type = x.type, p1 = x.p1, p2 = x.p2, rank = x.rank }
-	end)
+	end, EVENT_NAMES)
 end
 
 --- Asks for the event log again (the core's request), at most every EVENTLOG_SECONDS.
@@ -414,10 +420,13 @@ function GuildWatch.Timeline(words, only, max)
 	local b = GuildWatch.Bucket()
 	local list = {}
 	if not b then return list end
-	for kind, lines in pairs(b.log) do
-		if kind ~= "counts" and (not only or only[kind]) then
-			for _, r in ipairs(lines) do list[#list + 1] = r end
-		end
+	local kinds = {}
+	for kind in pairs(b.log) do
+		if kind ~= "counts" and (not only or only[kind]) then kinds[#kinds + 1] = kind end
+	end
+	table.sort(kinds)
+	for _, kind in ipairs(kinds) do
+		for _, r in ipairs(b.log[kind]) do list[#list + 1] = r end
 	end
 	if not only or only.event then
 		for _, e in ipairs(b.events) do list[#list + 1] = e end
@@ -426,7 +435,7 @@ function GuildWatch.Timeline(words, only, max)
 	for _, r in ipairs(list) do
 		if Records().Matches(GuildWatch.LineText(r), words) then out[#out + 1] = r end
 	end
-	table.sort(out, function(x, y) return (x.at or 0) > (y.at or 0) end)
+	Records().NewestFirst(out)
 	if max and #out > max then
 		for i = #out, max + 1, -1 do out[i] = nil end
 	end

@@ -72,13 +72,17 @@ function Grammar.Span(text)
 	return { value = tonumber(value), unit = UNIT_SUFFIX[suffix ~= "" and suffix or "d"] }
 end
 
+--- The highest rank number: a guild has at most ten ranks, 0 to 9. A higher one is refused, for no member has it, and
+--- a range typed too long ("0-9999999999") would hold the game up while it was counted through.
+Grammar.RANK_MAX = 9
+
 --- One rank, as an index or a name. Names resolve through `lookup(name)`,
 --- which the caller supplies from the client's rank list; without one, only
 --- indexes are accepted.
 function Grammar.Rank(text, lookup)
 	if type(text) ~= "string" then return nil end
 	local index = tonumber(text)
-	if index and index >= 0 and index == math.floor(index) then return index end
+	if index and index >= 0 and index <= Grammar.RANK_MAX and index == math.floor(index) then return index end
 	if lookup then return lookup(text) end
 	return nil
 end
@@ -91,7 +95,7 @@ function Grammar.Ranks(text, lookup)
 		local lo, hi = piece:match("^(%d+)%-(%d+)$")
 		if lo then
 			lo, hi = tonumber(lo), tonumber(hi)
-			if lo > hi then return nil end
+			if lo > hi or hi > Grammar.RANK_MAX then return nil end
 			for r = lo, hi do set[r] = true end
 		else
 			local index = Grammar.Rank(piece, lookup)

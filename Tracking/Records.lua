@@ -72,14 +72,108 @@ function Records.Push(list, record, max)
 	return record
 end
 
+--- Sorts `list` newest first by `field` ("at" unless named). Records of one moment (a whole bank visit has one time,
+--- and the game's logs count in hours) keep a fixed order: the one recorded later first, or, with `asGiven`, the
+--- order they came in. table.sort alone may deal equal times differently whenever a record is added.
+function Records.NewestFirst(list, field, asGiven)
+	field = field or "at"
+	local place = {}
+	for i, r in ipairs(list) do place[r] = i end
+	table.sort(list, function(a, b)
+		local x, y = a[field] or 0, b[field] or 0
+		if x ~= y then return x > y end
+		if asGiven then return place[a] < place[b] end
+		return place[a] > place[b]
+	end)
+	return list
+end
+
+--- Puts the lines of ONE log, `lines[from]` to the last, oldest first. The ages at its two ends say which way the
+--- client gave them (as Roster/EventLog.lua does); a log of one age is left as it came.
+function Records.OldestFirst(lines, from)
+	local i, j = from or 1, #lines
+	if j <= i or lines[i].age >= lines[j].age then return lines end
+	while i < j do
+		lines[i], lines[j] = lines[j], lines[i]
+		i, j = i + 1, j - 1
+	end
+	return lines
+end
+
+--- Whether a record and a log line can be one line of which one side lacks a name the other has: no name that both
+--- have differs. `names` are the fields a name is kept in.
+local function Completes(r, x, names)
+	local lacking = false
+	for _, f in ipairs(names) do
+		local a, b = r[f] or "", x[f] or ""
+		if a == "" or b == "" then
+			lacking = lacking or a ~= b
+		elseif a:lower() ~= b:lower() then
+			return false
+		end
+	end
+	return lacking
+end
+
+local function FillNames(r, x, names)
+	for _, f in ipairs(names) do
+		if (r[f] or "") == "" then r[f] = x[f] end
+	end
+end
+
+--- Which of its names a record has, as text.
+local function Known(r, names)
+	local out = ""
+	for _, f in ipairs(names) do out = out .. ((r[f] or "") == "" and "-" or "+") end
+	return out
+end
+
+--- Joins the lines recorded twice before RecordLog knew `names` (once without a name, once with it): the first record
+--- stays, in its place, with every name. It takes one copy of each kind (no name, the first, the second, both): two
+--- alike copies were two lines. When they were read does not tell (the client can answer twice in one second). Once for
+--- a saved list.
+function Records.JoinNameless(store, listKey, keyOf, names)
+	local mark = listKey .. "Joined"
+	if store[mark] then return 0 end
+	store[mark] = true
+	local kept, byKey, copies, joined = {}, {}, {}, 0
+	local _, slack = Records.LogAge()
+	for _, r in ipairs(store[listKey]) do
+		local k, known = keyOf(r, true), Known(r, names)
+		local same = byKey[k] or {}
+		byKey[k] = same
+		local best, bestGap
+		for _, o in ipairs(same) do
+			local gap = math.abs((o.at or 0) - (r.at or 0))
+			if gap <= slack and not copies[o][known] and Completes(o, r, names) and (best == nil or gap < bestGap) then
+				best, bestGap = o, gap
+			end
+		end
+		if best then
+			FillNames(best, r, names)
+			copies[best][known] = true
+			joined = joined + 1
+		else
+			kept[#kept + 1] = r
+			same[#same + 1] = r
+			copies[r] = { [known] = true }
+		end
+	end
+	store[listKey] = kept
+	return joined
+end
+
 --- Records the log lines not recorded yet.
 ---
 --- `store` holds the list at store[listKey] and its floor at store[floorKey].
---- `lines` are read now, each with `age` and `slack` (Records.LogAge). `keyOf`
---- gives what a line says (the same for a record and the line it came from);
+--- `lines` are read now, oldest first (Records.OldestFirst), each with `age` and `slack` (Records.LogAge). `keyOf`
+--- gives what a line says (the same for a record and the line it came from; without its names when its second
+--- argument is true). The client gives a line without a name it has not looked up yet, and with it at a later read:
+--- `names`, the fields a name is kept in, makes the two one line, and fills the name in. (2026-12-22: 613 of the guild
+--- lead's 1,500 saved events lacked a name, and 578 of those were there a second time with it.)
 --- `make` turns a line into a record. Each record gets `at` (when, worked out
 --- from how long ago) and `seen` (when first read). Returns how many were new.
-function Records.RecordLog(store, listKey, floorKey, max, lines, now, keyOf, make)
+function Records.RecordLog(store, listKey, floorKey, max, lines, now, keyOf, make, names)
 	local list = store[listKey]
 	local byKey = {}
 	for _, r in ipairs(list) do
@@ -89,11 +183,15 @@ function Records.RecordLog(store, listKey, floorKey, max, lines, now, keyOf, mak
 		byKey[k] = same
 	end
 	local seen = {}
-	for _, x in ipairs(lines) do seen[#seen + 1] = { x = x, at = now - x.age } end
-	-- Oldest first, each taking the closest record not yet taken.
-	table.sort(seen, function(a, b) return a.at < b.at end)
+	for i, x in ipairs(lines) do seen[i] = { x = x, at = now - x.age, i = i } end
+	-- Oldest first, each taking the closest record not yet taken. Lines of one hour stay in the log's order.
+	table.sort(seen, function(a, b)
+		if a.at ~= b.at then return a.at < b.at end
+		return a.i < b.i
+	end)
 	local taken, added = {}, 0
 	local floor = store[floorKey]
+	local found = {}
 	for _, s in ipairs(seen) do
 		local best, bestGap
 		for _, r in ipairs(byKey[keyOf(s.x)] or {}) do
@@ -102,11 +200,34 @@ function Records.RecordLog(store, listKey, floorKey, max, lines, now, keyOf, mak
 				best, bestGap = r, gap
 			end
 		end
+		if best then
+			taken[best] = true
+			found[s] = true
+		end
+	end
+	-- Then the lines that say more, or less, than their record: after the exact ones, so none loses its record.
+	local bare = {}
+	for _, r in ipairs(names and list or {}) do
+		if not taken[r] then
+			local k = keyOf(r, true)
+			bare[k] = bare[k] or {}
+			table.insert(bare[k], r)
+		end
+	end
+	for _, s in ipairs(seen) do
+		local best, bestGap
+		for _, r in ipairs(not found[s] and names and bare[keyOf(s.x, true)] or {}) do
+			local gap = math.abs((r.at or 0) - s.at)
+			if not taken[r] and gap <= s.x.slack and Completes(r, s.x, names) and (best == nil or gap < bestGap) then
+				best, bestGap = r, gap
+			end
+		end
 		-- A line at or before the floor was dropped by the cap and is still in the log.
 		local dropped = floor ~= nil and s.at <= floor + s.x.slack
 		if best then
 			taken[best] = true
-		elseif not dropped then
+			FillNames(best, s.x, names)
+		elseif not found[s] and not dropped then
 			local r = make(s.x)
 			r.at, r.seen = s.at, now
 			list[#list + 1] = r

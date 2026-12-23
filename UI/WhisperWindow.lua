@@ -262,9 +262,7 @@ end
 --- "20:41", or "11/20 20:41" before today.
 local function Stamp(t, now)
 	now = now or time()
-	local today = date("*t", now)
-	today.hour, today.min, today.sec = 0, 0, 0
-	if t >= time(today) then return date("%H:%M", t) end
+	if t >= GK.DayStart(now) then return date("%H:%M", t) end
 	return date("%m/%d %H:%M", t)
 end
 

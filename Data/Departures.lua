@@ -284,6 +284,8 @@ function Departures.NoteKick(name, at, by, source, guildKey, now)
 			if source == "settle" and old.source == "log" and not old.removed then
 				old.at, old.source = at, "settle"
 			end
+			-- the log can give a removal before the client knows the remover's name (Records.RecordLog)
+			if not old.by and by and by ~= "" then old.by = Display(by) end
 			return "same"
 		end
 		if at < old.at then return "older" end

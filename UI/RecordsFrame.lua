@@ -53,7 +53,7 @@ local function merged(lists, max)
 	for _, l in ipairs(lists) do
 		for _, x in ipairs(l) do all[#all + 1] = x end
 	end
-	table.sort(all, function(a, b) return (a.at or 0) > (b.at or 0) end)
+	GK.Records.NewestFirst(all, "at", true)
 	local rows = {}
 	for i, x in ipairs(all) do
 		if i > max then
