@@ -47,8 +47,9 @@ local function header(text) return { left = text, style = "LABEL" } end
 local function line(text, right) return { left = text, right = right, style = "BODY" } end
 local function muted(text) return { left = text, style = "MUTED" } end
 
--- Several sources into one list, newest first: each item { at, text }.
-local function merged(lists, max)
+-- Several sources into one list, newest first: each item { at, text }. `unlisted`: lines that match and that a source
+-- left out, for the count under the list.
+local function merged(lists, max, unlisted)
 	local all = {}
 	for _, l in ipairs(lists) do
 		for _, x in ipairs(l) do all[#all + 1] = x end
@@ -57,7 +58,7 @@ local function merged(lists, max)
 	local rows = {}
 	for i, x in ipairs(all) do
 		if i > max then
-			rows[#rows + 1] = muted(format(L["RECORDS_MORE"], #all - max))
+			rows[#rows + 1] = muted(format(L["RECORDS_MORE"], #all - max + (unlisted or 0)))
 			break
 		end
 		rows[#rows + 1] = line(x.text)
@@ -191,9 +192,10 @@ function BUILD.bank(words, tab)
 end
 
 function BUILD.activity(words, _)
-	local guild = wrap(Guild().Timeline(words, nil, UI.ROWS_MAX + 1), Guild().LineText)
+	local list, all = Guild().Timeline(words, nil, UI.ROWS_MAX + 1)
+	local guild = wrap(list, Guild().LineText)
 	local rows = { header(L["RECORDS_ACTIVITY_HEAD"]) }
-	for _, r in ipairs(merged({ guild, bankLines(words) }, UI.ROWS_MAX)) do rows[#rows + 1] = r end
+	for _, r in ipairs(merged({ guild, bankLines(words) }, UI.ROWS_MAX, all - #list)) do rows[#rows + 1] = r end
 	return rows
 end
 
@@ -333,11 +335,11 @@ local function BuildView(host, width, isShown, top)
 	v.slider:SetValue(0)
 	v.slider:SetScript("OnValueChanged", function(_, value)
 		v.offset = math.floor(value + 0.5)
-		v.Refresh()
+		v.Paint()
 	end)
 	v.listArea:EnableMouseWheel(true)
 	v.listArea:SetScript("OnMouseWheel", function(_, delta) v.slider:SetValue(v.slider:GetValue() - delta) end)
-	v.listArea:SetScript("OnSizeChanged", function() v.Refresh() end)
+	v.listArea:SetScript("OnSizeChanged", function() v.Paint() end)
 
 	local function Fit()
 		local h = v.listArea:GetHeight() or 0
@@ -371,18 +373,11 @@ local function BuildView(host, width, isShown, top)
 		return r
 	end
 
-	function v.Refresh()
-		if not isShown() then return end
-		for key, b in pairs(v.buttons) do
-			if key == v.view then b:Disable() else b:Enable() end
-		end
-		v.tabButton:SetShown(v.view == "bank")
-		local tabW = FitButton(v.tabButton, format(L["RECORDS_SHOWING"], UI.TabLabel(v.tab or nil)), 150)
-		local labelW = v.findLabel.GetStringWidth and v.findLabel:GetStringWidth() or 0
-		local maxFindW = (v.view == "bank") and math.max(96, math.floor(width - 50 - labelW - tabW)) or 180
-		v.find:SetWidth(math.min(180, maxFindW))
-		local list = UI.Rows(v.view, v.words, v.tab or nil)
-		v.list = list
+	--- Draws the lines of v.list that are in view. Scrolling does only this: gathering the lines anew at every turn of the
+	--- wheel went through every saved record (2026-12-23).
+	function v.Paint()
+		local list = v.list
+		if not (list and isShown()) then return end
 		local fit = Fit()
 		local overflow = math.max(0, #list - fit)
 		if v.offset > overflow then v.offset = overflow end
@@ -404,7 +399,22 @@ local function BuildView(host, width, isShown, top)
 				v.rows[i]:Hide()
 			end
 		end
-		v.status:SetText(UI.StatusText(#list))
+	end
+
+	--- Gathers the lines and draws them.
+	function v.Refresh()
+		if not isShown() then return end
+		for key, b in pairs(v.buttons) do
+			if key == v.view then b:Disable() else b:Enable() end
+		end
+		v.tabButton:SetShown(v.view == "bank")
+		local tabW = FitButton(v.tabButton, format(L["RECORDS_SHOWING"], UI.TabLabel(v.tab or nil)), 150)
+		local labelW = v.findLabel.GetStringWidth and v.findLabel:GetStringWidth() or 0
+		local maxFindW = (v.view == "bank") and math.max(96, math.floor(width - 50 - labelW - tabW)) or 180
+		v.find:SetWidth(math.min(180, maxFindW))
+		v.list = UI.Rows(v.view, v.words, v.tab or nil)
+		v.Paint()
+		v.status:SetText(UI.StatusText(#v.list))
 	end
 
 	views[#views + 1] = v

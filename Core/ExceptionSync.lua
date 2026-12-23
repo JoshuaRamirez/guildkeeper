@@ -8,6 +8,8 @@ select(2, ...).Loaded[#select(2, ...).Loaded + 1] = "Core/ExceptionSync.lua" -- 
 --   H  HELLO    { v, g, c, h, ver }    to the guild (and the group): my protocol, guild, record count, hash, version
 --   S  SUMMARY  { v, g, m, rep, want } whispered: every record's version, key -> "updatedAt:updatedBy"; `want`, the
 --                                      keys whose reason a trusted peer was not sent and asks for
+--                                      (a list too long for one summary goes a stretch at a time: `lo` and `hi`
+--                                      say which keys this one covers, from lo up to but not including hi)
 --   D  DELTA    { v, g, r }            whispered (catch-up) or to the guild (a change made here): records, wire form
 --
 -- ONE ROUND. A peer whose hash differs from a HELLO it hears whispers the sender its SUMMARY. The other side
@@ -150,9 +152,10 @@ function Sync.New(o)
 		-- a per-session start, so a peer's ids after a /reload never match an unfinished gathering of before
 		nextSummary = (o.ep.random or math.random)(1, 899999),
 		summaryParts = {},   -- senderKey -> { id, parts, got, m, want, rep, at }
-		capOffset = 0,       -- where the next capped summary's window starts
+		capOffset = {},      -- peerKey -> the group the next summary cut to its size starts at, for that peer
 		lastRoundFrom = {},  -- senderKey -> when an untrusted peer's summary was last answered
-		answered = {},       -- senderKey -> { theirs, mine, at }: the hashes a HELLO across the trust line was answered at
+		answered = {},       -- senderKey -> { theirs, mine, at, left }: the hashes a HELLO across the trust line was
+		                     -- answered at, and how many more answers cover the rest of a list sent in stretches
 	}
 	local clock = o.ep.clock
 	-- its part on board B (Core/SyncBoards.lua): the kick exceptions' (H, S, D) or the removals' (K, J, X)
@@ -205,24 +208,46 @@ function Sync.New(o)
 		return groups
 	end
 
+	--- Whether `key` lies in the stretch a summary covers: from `lo` up to but not including `hi`, either one open.
+	local function Covers(range, key)
+		local lo, hi = range.lo, range.hi
+		return not (type(lo) == "string" and key < lo) and not (type(hi) == "string" and key >= hi)
+	end
+
+	--- The stretch of `groups` that goes to `target` this time, never more parts than a receiver takes, and the keys it
+	--- covers. Thousands of records take several summaries; each peer is taken through the list in turn. Until
+	--- 2026-12-23 a cut summary did not say what it covered, so its reader took every record outside it for missing
+	--- and whispered them all, every round.
+	local function Cut(groups, target, range)
+		local most = Sync.SUMMARY_PARTS_MAX
+		local peer = GK.Net.NameKey(target)
+		if #groups <= most then
+			s.capOffset[peer] = nil
+			return groups, range
+		end
+		local offset = s.capOffset[peer] or 0
+		if offset >= #groups then offset = 0 end
+		s.capOffset[peer] = offset + most
+		local start = math.min(offset, #groups - most)
+		local out = {}
+		for i = 1, most do out[i] = groups[start + i] end
+		local after = groups[start + most + 1]
+		return out, { lo = start > 0 and out[1][1] or range.lo, hi = after and after[1] or range.hi }
+	end
+
 	--- My summary, in as many parts as its size needs (each part names its number and the count, so the other side
-	--- answers only once it holds them all).
-	local function SendSummary(target, rep, want)
+	--- answers only once it holds them all). `range` (optional) keeps it to the keys another summary covered. Returns
+	--- how many summaries the whole list takes.
+	local function SendSummary(target, rep, want, range)
+		range = range or {}
 		local versions = o.store.Versions()
 		local keys = {}
-		for key in pairs(versions) do keys[#keys + 1] = key end
+		for key in pairs(versions) do if Covers(range, key) then keys[#keys + 1] = key end end
 		table.sort(keys)
 		local groups = Groups(keys, function(key) return { [key] = versions[key] } end)
 		if #groups == 0 then groups = { {} } end
-		-- never more parts than a receiver takes. Past that (thousands of records) each summary covers a different
-		-- window of the parts, moving on every time, so every record is summarised within a few rounds.
-		if #groups > Sync.SUMMARY_PARTS_MAX then
-			local start = s.capOffset % #groups
-			s.capOffset = s.capOffset + Sync.SUMMARY_PARTS_MAX
-			local window = {}
-			for i = 0, Sync.SUMMARY_PARTS_MAX - 1 do window[#window + 1] = groups[(start + i) % #groups + 1] end
-			groups = window
-		end
+		local rounds = math.ceil(#groups / Sync.SUMMARY_PARTS_MAX)
+		groups, range = Cut(groups, target, range)
 		local id = s.nextSummary
 		s.nextSummary = (s.nextSummary % 999999) + 1
 		for i, group in ipairs(groups) do
@@ -230,9 +255,10 @@ function Sync.New(o)
 			for _, key in ipairs(group) do m[key] = versions[key] end
 			s.stats.summariesSent = s.stats.summariesSent + 1
 			emit[kinds.summary](Envelope({ m = m, rep = rep or nil, want = i == 1 and want or nil,
+				lo = i == 1 and range.lo or nil, hi = i == 1 and range.hi or nil,
 				id = id, part = i, parts = #groups }), "WHISPER", target)
 		end
-		return true
+		return rounds
 	end
 
 	--- Sends `records` (kept form) as DELTAs to a channel; reasons only when `withReason`.
@@ -296,45 +322,58 @@ function Sync.New(o)
 		if last and clock() - last < Sync.SUMMARY_GAP then return true end
 		-- across the trust line, the same two hashes are answered once: an untrusted side's own record keeps them apart
 		-- for good, and answering it again changes nothing (see A PAIR THAT CANNOT CONVERGE, above)
+		local memo
 		if not (IAmTrusted() and trusted) then
-			local memo = s.answered[key]
+			memo = s.answered[key]
 			if memo and memo.theirs == payload.h and memo.mine == hash and clock() - memo.at < Sync.ANSWERED_FOR then
-				return true
+				if memo.left <= 0 then return true end
+				memo.left = memo.left - 1
+			else
+				memo = { theirs = payload.h, mine = hash, at = clock() }
+				s.answered[key] = memo
 			end
-			s.answered[key] = { theirs = payload.h, mine = hash, at = clock() }
 		end
 		s.lastSummaryTo[key] = clock()
-		SendSummary(sender, false)
+		local rounds = SendSummary(sender, false)
+		if memo and not memo.left then memo.left = rounds - 1 end
 		return true
+	end
+
+	--- A summary in parts, kept until every part is in (a newer summary from the same peer starts over). Returns the
+	--- whole summary, or nil with what the caller answers: true (waiting for the rest), or false and the reason.
+	local function Gather(payload, sender)
+		local parts = tonumber(payload.parts) or 1
+		if parts <= 1 then return payload end
+		local part = tonumber(payload.part)
+		if not part or part < 1 or part > parts or parts > Sync.SUMMARY_PARTS_MAX then return nil, false, "malformed" end
+		local key = GK.Net.NameKey(sender)
+		local acc = s.summaryParts[key]
+		-- a new id, a different count, part 1 again, or a gathering left unfinished too long: start over
+		if not acc or acc.id ~= payload.id or acc.parts ~= parts or part == 1
+			or clock() - (acc.at or 0) > GK.Net.ASSEMBLY_TIMEOUT * 2 then
+			acc = { id = payload.id, parts = parts, got = {}, n = 0, m = {} }
+			s.summaryParts[key] = acc
+		end
+		acc.at = clock()
+		if acc.got[part] then return nil, false, "duplicate" end
+		acc.got[part] = true
+		acc.n = acc.n + 1
+		for k, v in pairs(payload.m) do acc.m[k] = v end
+		for _, field in ipairs({ "want", "lo", "hi" }) do
+			if payload[field] then acc[field] = payload[field] end
+		end
+		if payload.rep then acc.rep = true end
+		if acc.n < parts then return nil, true end
+		s.summaryParts[key] = nil
+		return acc
 	end
 
 	-- S: send what they lack; and, once, my summary when they hold something newer.
 	local function OnSummary(payload, sender, _, member)
 		if type(payload.m) ~= "table" then return false, "malformed" end
-		-- a summary in parts: kept until every part is in (a newer summary from the same peer starts over)
-		local parts = tonumber(payload.parts) or 1
-		if parts > 1 then
-			local part = tonumber(payload.part)
-			if not part or part < 1 or part > parts or parts > Sync.SUMMARY_PARTS_MAX then return false, "malformed" end
-			local key = GK.Net.NameKey(sender)
-			local acc = s.summaryParts[key]
-			-- a new id, a different count, part 1 again, or a gathering left unfinished too long: start over
-			if not acc or acc.id ~= payload.id or acc.parts ~= parts or part == 1
-				or clock() - (acc.at or 0) > GK.Net.ASSEMBLY_TIMEOUT * 2 then
-				acc = { id = payload.id, parts = parts, got = {}, n = 0, m = {} }
-				s.summaryParts[key] = acc
-			end
-			acc.at = clock()
-			if acc.got[part] then return false, "duplicate" end
-			acc.got[part] = true
-			acc.n = acc.n + 1
-			for k, v in pairs(payload.m) do acc.m[k] = v end
-			if payload.want then acc.want = payload.want end
-			if payload.rep then acc.rep = true end
-			if acc.n < parts then return true end
-			s.summaryParts[key] = nil
-			payload = { m = acc.m, want = acc.want, rep = acc.rep }
-		end
+		local whole, answer, why = Gather(payload, sender)
+		if not whole then return answer, why end
+		payload = whole
 		-- an untrusted peer's summaries are answered at most once per SUMMARY_GAP: each may ask for every record, and
 		-- nothing an untrusted peer holds is taken anyway (2026-12-04 review: a guildmate could make every officer
 		-- whisper the whole list again and again)
@@ -351,7 +390,8 @@ function Sync.New(o)
 		local mineByKey = {}
 		for _, rec in ipairs(o.store.All()) do
 			mineByKey[rec.key] = rec
-			local order = Order(rec, theirs[rec.key], member)
+			-- a record outside the stretch their summary covers is not missing there: it was not asked about
+			local order = Covers(payload, rec.key) and Order(rec, theirs[rec.key], member) or nil
 			if order == "send" then newer[#newer + 1] = rec
 			elseif order == "theirs" then theyHaveNewer = true end
 		end
@@ -377,7 +417,7 @@ function Sync.New(o)
 		-- a reading of mine that yields (o.yieldingBy)
 		if ((theyHaveNewer and Trusted(member)) or (sent == 0 and not IAmTrusted() and HasReading(newer)))
 			and not payload.rep then
-			SendSummary(sender, true)
+			SendSummary(sender, true, nil, { lo = payload.lo, hi = payload.hi })
 		end
 		local ms = GK.ClockMs() - started
 		s.stats.lastRoundMs = ms

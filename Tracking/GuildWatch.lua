@@ -62,7 +62,7 @@ GuildWatch.COUNT_SECONDS = 3600    -- a member count is kept at most this often,
 --- The event log's six types (Roster/EventLog.lua, Blizzard_Communities/GuildInfo.lua).
 GuildWatch.EVENT_TYPES = { join = true, invite = true, quit = true, remove = true, promote = true, demote = true }
 
-local lastRead, lastEventAsk, pendingRead, afterCombat = nil, nil, false, false
+local lastRead, lastEventAsk, pendingRead, pendingAsk, afterCombat = nil, nil, false, false, false
 local spareMembers = nil   -- the members table of the read before last, emptied and used again by the next read
 
 local function Records() return GK.Records end
@@ -335,10 +335,21 @@ function GuildWatch.ReadEventLog(now)
 	end, EVENT_NAMES)
 end
 
---- Asks for the event log again (the core's request), at most every EVENTLOG_SECONDS.
+--- Asks for the event log again (the core's request), at most every EVENTLOG_SECONDS. An ask that comes too soon is
+--- made once that time is over: it was dropped, and who removed the last person to go stayed unknown until somebody else
+--- came or went (2026-12-23).
 function GuildWatch.AskEventLog()
 	local now = Clock()
-	if lastEventAsk and now - lastEventAsk < GuildWatch.EVENTLOG_SECONDS then return false end
+	if lastEventAsk and now - lastEventAsk < GuildWatch.EVENTLOG_SECONDS then
+		if not pendingAsk then
+			pendingAsk = true
+			GK.After(GuildWatch.EVENTLOG_SECONDS - (now - lastEventAsk), function()
+				pendingAsk = false
+				GuildWatch.AskEventLog()
+			end)
+		end
+		return false
+	end
 	lastEventAsk = now
 	if GK.EventLog and GK.EventLog.Request then return GK.EventLog.Request() end
 	return false
@@ -415,11 +426,11 @@ end
 
 --- The activity timeline, newest first: every kind (or the kinds in `only`,
 --- a set), the event log's lines included, each whose text holds every word.
---- `max` caps the result (the window shows a page, not 15,000 lines).
+--- `max` caps the result (the window shows a page, not 15,000 lines); the second return is how many there are in all.
 function GuildWatch.Timeline(words, only, max)
 	local b = GuildWatch.Bucket()
 	local list = {}
-	if not b then return list end
+	if not b then return list, 0 end
 	local kinds = {}
 	for kind in pairs(b.log) do
 		if kind ~= "counts" and (not only or only[kind]) then kinds[#kinds + 1] = kind end
@@ -431,15 +442,19 @@ function GuildWatch.Timeline(words, only, max)
 	if not only or only.event then
 		for _, e in ipairs(b.events) do list[#list + 1] = e end
 	end
-	local out = {}
-	for _, r in ipairs(list) do
-		if Records().Matches(GuildWatch.LineText(r), words) then out[#out + 1] = r end
+	local out = list
+	if words and words ~= "" then
+		out = {}
+		for _, r in ipairs(list) do
+			if Records().Matches(GuildWatch.LineText(r), words) then out[#out + 1] = r end
+		end
 	end
 	Records().NewestFirst(out)
-	if max and #out > max then
-		for i = #out, max + 1, -1 do out[i] = nil end
+	local all = #out
+	if max and all > max then
+		for i = all, max + 1, -1 do out[i] = nil end
 	end
-	return out
+	return out, all
 end
 
 -- ---------------------------------------------------------------------------

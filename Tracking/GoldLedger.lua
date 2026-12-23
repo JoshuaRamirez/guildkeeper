@@ -939,14 +939,15 @@ end
 -- Who gave what, who took what (2026-12-06)
 -- ---------------------------------------------------------------------------
 
---- One bank log line (any type) as a line of text: about when, who, what.
-function Ledger.BankLogText(d)
+--- One bank log line (any type) as a line of text: about when, who, what. `plain`: an item by its name alone, for a
+--- search, without the codes of its link.
+function Ledger.BankLogText(d, plain)
 	local who = d.who or L["GOLD_UNKNOWN"]
 	local what
 	if d.kind == "gold" then
 		what = Ledger.FormatMoney(d.amount or 0)
 	else
-		what = (d.item or "?") .. ((d.count or 1) > 1 and (" x" .. d.count) or "")
+		what = (plain and itemName(d.item) or d.item or "?") .. ((d.count or 1) > 1 and (" x" .. d.count) or "")
 	end
 	local t = d.type or "deposit"
 	local text
@@ -971,8 +972,9 @@ function Ledger.BankLines(words, tab)
 	local function consider(d, t)
 		if tab == "money" and d.kind ~= "gold" then return end
 		if type(tab) == "number" and not (d.kind == "item" and (d.tab == tab or d.tab2 == tab)) then return end
-		local hay = (d.who or "") .. " " .. itemName(d.item) .. " " .. t
-		if GK.Records.Matches(hay, words) then list[#list + 1] = d end
+		if not words or words == "" or GK.Records.Matches(Ledger.BankLogText(d, true) .. " " .. t, words) then
+			list[#list + 1] = d
+		end
 	end
 	for _, d in ipairs(Ledger.db.bankDeposits) do consider(d, "deposit") end
 	for _, d in ipairs(Ledger.db.bankLog) do consider(d, d.type or "") end

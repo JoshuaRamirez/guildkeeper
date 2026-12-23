@@ -59,19 +59,25 @@ local lastHarvest = nil
 --- Two members whose names differ only by realm are exactly the situation
 --- where a wrong match writes one player's join date onto another, and there
 --- is no way to tell afterwards.
-local function Resolve(members, player)
-	if not player or player == "" then return nil end
-	if members[player] then return player end
-
-	local short = GK.SplitFullName(player)
-	local found, count = nil, 0
-	for fullName in pairs(members) do
-		if GK.SplitFullName(fullName) == short then
-			found, count = fullName, count + 1
+---
+--- One resolver a read, and the short names listed once, at the first name with no exact hit: every such name used to be
+--- compared with every member, 7 ms each in a guild of 2,500 records, and a log full of people who have left names many.
+local function Resolver(members)
+	local byShort
+	return function(player)
+		if not members or not player or player == "" then return nil end
+		if members[player] then return player end
+		if not byShort then
+			byShort = {}
+			for fullName in pairs(members) do
+				local short = GK.SplitFullName(fullName)
+				if short then
+					if byShort[short] == nil then byShort[short] = fullName else byShort[short] = false end
+				end
+			end
 		end
+		return byShort[GK.SplitFullName(player) or ""] or nil
 	end
-	if count == 1 then return found end
-	return nil
 end
 
 --- Reads the log and files every join date it can place, and every removal and departure (2026-12-04).
@@ -95,6 +101,7 @@ function EventLog.Harvest(guildKey)
 
 	local started = GK.ClockMs and GK.ClockMs() or 0
 	local members = GK.Census.Members(guildKey)
+	local Resolve = Resolver(members)
 	local now = GK.Now()
 	local improved, departed = 0, 0
 	local D = GK.Departures
@@ -131,7 +138,7 @@ function EventLog.Harvest(guildKey)
 			local at = now - GK.Census.ElapsedSeconds(years, months, days, hours)
 
 			if kind == JOIN then
-				local key = members and Resolve(members, player1)
+				local key = Resolve(player1)
 				if key and GK.Census.NoteJoin(key, at, GK.Census.LOGGED, guildKey) then
 					improved = improved + 1
 				end
@@ -153,7 +160,7 @@ function EventLog.Harvest(guildKey)
 				-- player1 acted on player2. The SUBJECT is player2, and reading it
 				-- as player1 would date every officer's own rank to the last time
 				-- they promoted somebody else.
-				local key = members and Resolve(members, player2)
+				local key = Resolve(player2)
 				if key and (not latestRank[key] or at > latestRank[key]) then
 					latestRank[key] = at
 				end

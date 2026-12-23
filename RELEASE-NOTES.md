@@ -1,15 +1,11 @@
-## 0.16.4: search the list of people who left
-
-### New features
-
-- **The Removed & Left page has a search box.** Type part of a name, or of the officer who removed them, to narrow the list. The mouse wheel moves three rows at a time, and a long list scrolls more smoothly.
+## 0.16.5: long shared lists and smoother pages
 
 ### Bug fixes
 
-- **An applicant answered with /gkeeper accept or /gkeeper decline stayed in the queue,** so the next press could whisper someone who had just been declined. They leave the queue now.
-- **Level ranges that had never been searched could be left for last,** because joining two of them recorded the result as searched and empty.
-- **Text was cut off** on the Rules page with the game's text size enlarged, and at the right edge of the Removed & Left and Watch List pages in German.
-- **"No player named ..." lines** that GuildKeeper's own hidden messages can cause are hidden on newer game clients too.
+- **Sharing a very long list of removed members or kick exceptions** (more than about 4,000) sent every other record again each time, and two officers' lists could stay different. Only what the other side lacks is sent now, and the lists become the same.
+- **The game could pause for a moment when the guild's event log arrived** in a guild with a long member history.
+- **Guild Records** scrolls without gathering every saved line again. "... and N more" on Activity counts all the lines left out, and a bank line is found by any word it shows, in your language too.
+- **Who removed the last member to go could stay unknown** when several people came and went within five minutes.
 
 ### Known issues
 

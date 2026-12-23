@@ -9,6 +9,21 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
 
 ## [Unreleased]
 
+## [0.16.5]
+
+### Fixed
+
+- **Sharing a very long list of removed members or kick exceptions** (more than about 4,000) sent every record outside the
+  part being compared again, each time, and two lists could stay different. A guild that removes 165 people a week
+  reaches that size in about half a year. Only what the other side lacks is sent now, and the lists become the same.
+- **The game could pause for a moment when the guild's event log arrived.** Each name in it that is no longer in the
+  guild was compared with every member, about 7 thousandths of a second a name in a guild of 2,500 records.
+- **Guild Records:** scrolling no longer gathers every saved line again at each turn of the wheel; "... and N more" on
+  Activity counts all the lines left out, where it stopped at a few; and a bank line is found by any word it shows, in
+  your language too.
+- **Who removed the last member to go could stay unknown** when several people came and went within five minutes: the
+  guild's event log is now asked for again once the five minutes are over.
+
 ## [0.16.4]
 
 ### Added
