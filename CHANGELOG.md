@@ -9,6 +9,21 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
 
 ## [Unreleased]
 
+## [0.16.2]
+
+### Fixed
+
+- **A recruit who left while this computer was off stayed "in the guild" on their contact record.** Their whisper asking
+  to come back was ignored in the first seconds of a session, the number of contacts in the guild was too high, and the
+  retention figures did not count them. The contact records are now compared with the first complete roster of each
+  session. On the guild lead's records: 1,121 counted as members, of whom 361 had left, and 23 departures not counted.
+- **The retention figures counted almost nobody who stayed longer than a few days.** A contact record lost its join date
+  when it was shortened, after about a week of recruiting, so a later departure was not counted. The dates now stay. Lost
+  ones are given back once from the member list, and the total is raised to match (no figure is lowered; the figures for
+  each template and source cannot be restored). On the guild lead's records: 316 departures counted became 1,373, and
+  "left within a day" went from 66% of them to 16%. The number of contacts who joined was too low for the same reason.
+- **A recruit who came back while this computer was off stayed marked as having left.** The same comparison corrects it.
+
 ## [0.16.1]
 
 ### Fixed

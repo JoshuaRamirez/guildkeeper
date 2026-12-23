@@ -1375,6 +1375,70 @@ function Observer.IsGuildMember(key)
 	return memberKeys[key] == true
 end
 
+--- Gives the recruits whose dates were shed before round 36 the dates that the member list has for them, once per
+--- guild. Only an exact date, and only after the contact: a member recorded so as not to be whispered is no recruit.
+local function RestoreDates(entries)
+	for _, entry in pairs(entries) do
+		if entry.joined and not entry.joinedAt then
+			local record = GK.Census.Get(GK.TargetName(entry.name, entry.realm) or entry.name)
+			if record and record.tenureFrom == GK.Census.KNOWN and (entry.lastContact or math.huge) <= record.joinedAt then
+				entry.joinedAt = record.joinedAt
+				if record.left then entry.left, entry.leftAt = true, record.leftAt end
+			end
+		end
+	end
+end
+
+--- How long each recruit stayed who has left again, in seconds.
+local function Stays(entries)
+	local stays = {}
+	for _, entry in pairs(entries) do
+		if entry.joinedAt and entry.leftAt and entry.leftAt > entry.joinedAt then
+			stays[#stays + 1] = entry.leftAt - entry.joinedAt
+		end
+	end
+	return stays
+end
+
+local reconciled = false   -- the contact records have been compared with a complete roster this session
+
+--- Who joined or left while this computer was off (round 35). The comparison below sees only what changes while it
+--- watches, so a recruit who left overnight stayed "in the guild" on their contact record: a whisper asking to come
+--- back was passed over in the first seconds of a session, and the retention figures never counted them. Once a
+--- session, at the first complete roster.
+local function Reconcile(keys)
+	local bucket = GK.Ledger.Bucket(GK.Ledger.GuildKey())
+	if reconciled or not bucket then return end
+	reconciled = true
+	local now = time()
+	local restore = not bucket.datesRestored
+	if restore then RestoreDates(bucket.entries) end
+	for key, entry in pairs(bucket.entries) do
+		if entry.joined then
+			-- either list is enough to say that they are here: a key needs the realm's name, which can be late at login
+			local record = GK.Census.Get(GK.TargetName(entry.name, entry.realm) or entry.name)
+			if keys[key] or (record and not record.left) then
+				if entry.left then entry.left, entry.backAt = nil, now end
+			elseif not entry.left then
+				local at = GK.Ledger.LoggedDeparture(entry) or record and record.left and record.leftAt or nil
+				local first = entry.leftAt == nil
+				entry.left = true
+				-- without a date nothing more is known than that they are gone
+				if at then
+					entry.leftAt = at
+					if first and entry.joinedAt and at > entry.joinedAt and GK.Config.Get("tracking.retentionEnabled") then
+						GK.Stats.RecordDeparture(entry.joinedAt, at, entry.templateId, entry.source)
+					end
+				end
+			end
+		end
+	end
+	if restore then
+		bucket.datesRestored = true
+		if GK.Config.Get("tracking.retentionEnabled") then GK.Stats.RestoreRetention(Stays(bucket.entries)) end
+	end
+end
+
 local function OnRosterUpdate()
 	local current, whole = ReadRoster()
 	local wholeBefore = readWhole
@@ -1393,6 +1457,7 @@ local function OnRosterUpdate()
 		roster = current
 		readWhole = whole
 		memberKeys = IndexKeys(current)
+		if whole then Reconcile(memberKeys) end
 		-- The first moment both halves of "is this lead still open" can be
 		-- answered: the ledger has been loaded since ADDON_LOADED, and only
 		-- now is there a roster to rule out the people who joined meanwhile.
@@ -1405,6 +1470,7 @@ local function OnRosterUpdate()
 	-- The guild's name can arrive after its first roster (a login quirk): the
 	-- saved queue and the waiting replies are asked for again until they have
 	-- been put back. Free once they have.
+	if whole and not reconciled then Reconcile(IndexKeys(current)) end
 	Observer.RestoreQueue()
 	Observer.RestoreReplies()
 

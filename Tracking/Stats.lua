@@ -115,28 +115,43 @@ function Stats.RetentionBuckets()
 	return buckets
 end
 
-function Stats.RecordDeparture(joinedAt, leftAt, templateId, source)
-	if not joinedAt or not leftAt then return end
-	local days = (leftAt - joinedAt) / 86400
-
+--- The bucket a stay of this many seconds falls in.
+local function RetentionKey(seconds)
+	local days = seconds / 86400
 	local buckets = Stats.RetentionBuckets()
 	for i = 1, #buckets do
-		if days < buckets[i].days then
-			local key = buckets[i].key
-			db.stats.retention[key] = (db.stats.retention[key] or 0) + 1
-			local template = Bucket("templates", templateId)
-			if template then
-				template.retention = template.retention or {}
-				template.retention[key] = (template.retention[key] or 0) + 1
-			end
-			local sourceBucket = Bucket("sources", source)
-			if sourceBucket then
-				sourceBucket.retention = sourceBucket.retention or {}
-				sourceBucket.retention[key] = (sourceBucket.retention[key] or 0) + 1
-			end
-			return key
-		end
+		if days < buckets[i].days then return buckets[i].key end
 	end
+	return buckets[#buckets].key
+end
+
+--- Raises the retention total to what the kept dates say; `stays` is a list of seconds. For the departures that were
+--- never counted (round 36). A figure is never lowered: people whose dates are gone were counted too.
+function Stats.RestoreRetention(stays)
+	local found = {}
+	for i = 1, #stays do
+		local key = RetentionKey(stays[i])
+		found[key] = (found[key] or 0) + 1
+	end
+	local kept = db.stats.retention
+	for key, n in pairs(found) do kept[key] = math.max(kept[key] or 0, n) end
+end
+
+function Stats.RecordDeparture(joinedAt, leftAt, templateId, source)
+	if not joinedAt or not leftAt then return end
+	local key = RetentionKey(leftAt - joinedAt)
+	db.stats.retention[key] = (db.stats.retention[key] or 0) + 1
+	local template = Bucket("templates", templateId)
+	if template then
+		template.retention = template.retention or {}
+		template.retention[key] = (template.retention[key] or 0) + 1
+	end
+	local sourceBucket = Bucket("sources", source)
+	if sourceBucket then
+		sourceBucket.retention = sourceBucket.retention or {}
+		sourceBucket.retention[key] = (sourceBucket.retention[key] or 0) + 1
+	end
+	return key
 end
 
 -- ---------------------------------------------------------------------------

@@ -515,6 +515,10 @@ local DETAIL_FIELDS = {
 	"replyState", "replyKind", "replyText", "replyFollowUp", "lastReplyAt",
 }
 
+-- Kept for somebody who joined (round 36). How long recruits stay is known only when they leave, which is mostly
+-- after their story is shed; without these only the departures of the first days were ever counted.
+local MEMBERSHIP_FIELDS = { joinedAt = true, leftAt = true, templateId = true, source = true }
+
 --- Counts FULL-tier entries. Used to seed the denormalised counter; never in
 --- the hot path.
 function CountFull(bucket)
@@ -528,8 +532,10 @@ end
 --- Reduces an entry to a marker: who, when last contacted, and whether the
 --- door is closed. Everything else goes.
 local function Demote(entry)
+	local member = entry.joined and entry.joinedAt
 	for i = 1, #DETAIL_FIELDS do
-		entry[DETAIL_FIELDS[i]] = nil
+		local field = DETAIL_FIELDS[i]
+		if not (member and MEMBERSHIP_FIELDS[field]) then entry[field] = nil end
 	end
 	entry.tier = MARKER
 end
@@ -540,6 +546,11 @@ Ledger.Demote = Demote
 --- guild's event log (Data/Departures.lua), which also knows who left while this computer was off. Nil otherwise.
 local function DepartedAt(entry)
 	if entry.left then return entry.leftAt or math.huge end
+	return Ledger.LoggedDeparture(entry)
+end
+
+--- When the guild's event log says that this person left, if that is after they joined or came back. Nil otherwise.
+function Ledger.LoggedDeparture(entry)
 	local D = GK.Departures
 	local key = D and D.Key(entry.name)
 	if not key then return nil end
