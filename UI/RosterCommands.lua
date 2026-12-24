@@ -237,6 +237,29 @@ function Contribution:OnInit()
 	RULE_VERBS.on = function(arg) ToggleRule(arg, true) end
 	RULE_VERBS.off = function(arg) ToggleRule(arg, false) end
 
+	--- /gkeeper rules ranks: the offer to repair the rules' ranks, as the Roster Rules page shows it; fix or keep answers.
+	function RULE_VERBS.ranks(arg)
+		local word = (arg or ""):lower():match("^(%S*)")
+		if word == "fix" then
+			local offer = GK.RankOrder.Offer()
+			local n, why = GK.RankOrder.Repair()
+			if n == false then GK.Warn(tostring(why)) return end
+			if offer and not offer.sure then GK.Print(L["RANKS_HELD_ALL"]) else GK.Print(L["RANKS_REPAIRED"], n) end
+			return
+		elseif word == "keep" then
+			local ok, why = GK.RankOrder.Keep()
+			GK[ok and "Print" or "Warn"](ok and L["RANKS_KEPT"] or tostring(why))
+			return
+		end
+		local offer = GK.RankOrder.Offer()
+		if not offer then GK.Print(L["RANKS_NOTHING"]) return end
+		GK.Print(L[offer.sure and "RANKS_OFFER" or "RANKS_OFFER_UNSURE"])
+		for _, line in ipairs(offer.lines) do
+			GK.Print(format(L[line.was and "RANKS_LINE" or "RANKS_LINE_UNSURE"], line.name, line.was or line.now, line.now))
+		end
+		GK.Print(L["RANKS_COMMANDS"])
+	end
+
 	function RULE_VERBS.defaults()
 		local made, why = GK.Rules.Defaults()
 		if not made then GK.Warn(tostring(why)) return end

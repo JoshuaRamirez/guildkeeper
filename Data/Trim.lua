@@ -337,7 +337,7 @@ Trim.STORES = {
 		measure = function()
 			local db = GK.db or {}
 			local count, bytes = 0, 0
-			for _, t in ipairs({ db.goldLedger, db.bankWatch, db.guildWatch }) do
+			for _, t in ipairs({ db.goldLedger, db.bankWatch, db.guildWatch, db.bankStock }) do
 				if type(t) == "table" then
 					local n = 0
 					for _ in pairs(t) do n = n + 1 end

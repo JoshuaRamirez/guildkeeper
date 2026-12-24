@@ -128,6 +128,9 @@ Courier.CARRY_RECORDS = 4000     -- records per carried topic
 Courier.BROADCAST_MAX = 24       -- a change of more records than this goes by hello and catch-up, not to the guild
 Courier.PAGE_BUDGET = 1100       -- bytes one KEYS page or catch-up DELTA keeps under (~5 chunks): one lost chunk costs
                                  -- one small payload, not a 20-chunk one
+Courier.HAND_TRIES = 2        -- times one version of a push is handed to a guildmate on an older GuildKeeper
+Courier.HAND_AGAIN = 900      -- seconds before the second time: an acknowledgement has long come if they took it
+Courier.HAND_GAP = 15         -- seconds between looks at whether the next guildmate's hand-over can go
 Courier.RESEND_GAP = 120         -- seconds before the same version goes to the same guildmate again in a catch-up
 Courier.FOLLOW_UP = 60           -- seconds after a catch-up that differed before I whisper that guildmate a hello again
 Courier.FOLLOW_UPS = 4           -- follow-ups to one guildmate about one topic before waiting for the next round
@@ -317,6 +320,8 @@ function Courier.New(o)
 		able = {},        -- topic -> whether its addon could write records in when last asked, this session
 		raised = {},      -- feature .. "#" .. push stamp -> how often its apply raised this session
 		tooLarge = {},    -- feature -> the bytes of a push too large to send, as last collected
+		handed = {},      -- guildmate, feature and stamp -> { n, at }: a push handed over without a comparison
+		toHand = {},      -- guildmates waiting for a hand-over: a list, and [name key] = true
 		sizes = {},       -- feature -> the bytes of my push as last collected (/gkeeper sync status)
 		owned = {},       -- topic .. "\n" .. name -> the size already logged as too large to send (OwnDrop)
 		sets = {},        -- feature .. "@" .. writer -> { h, v }: a push in parts put together, by its head's stamp
@@ -607,16 +612,25 @@ function Courier.New(o)
 	local function Envelope(extra)
 		extra.v = Courier.PROTOCOL
 		extra.g = o.guildKey()
+		extra.sl = 1   -- this GuildKeeper's settings catch-up goes ahead of its other ones (0.18.0)
 		extra.vb = 1   -- this GuildKeeper reads and answers lists of questions (an older one ignores the field)
 		return extra
 	end
 
 	--- Whether a catch-up to this guildmate is still draining through the throttle: no new one starts until it has
 	--- (each hello would otherwise queue the whole catch-up again behind the last).
-	local FollowUp
-	local function Busy(target)
-		return c.ep.Pending ~= nil and c.ep.Pending(target, GK.Net.PRIORITY.BULK) > 0
+	local FollowUp, NoteBusy
+	--- The settings have a place of their own in the queue (PRIORITY.SETTINGS) and wait for no other topic's catch-up,
+	--- only for their own.
+	local function Busy(target, id)
+		if c.ep.Pending == nil then return false end
+		local P = GK.Net.PRIORITY
+		if id == "settings" then return c.ep.Pending(target, P.SETTINGS) - c.ep.Pending(target, P.HELLO) > 0 end
+		return c.ep.Pending(target, P.BULK) > 0
 	end
+	--- The place in the queue of a catch-up of a topic, and of the questions and answers about its records.
+	local function Lane(id) return id == "settings" and GK.Net.PRIORITY.SETTINGS or GK.Net.PRIORITY.BULK end
+	local function AskLane(id) return id == "settings" and GK.Net.PRIORITY.NOW or GK.Net.PRIORITY.HELLO end
 	c.Busy = Busy
 
 	-- what this courier sends, by its output pins on board A (Core/SyncBoards.lua): each wired to GKNet1's pin of the
@@ -682,7 +696,7 @@ function Courier.New(o)
 			if #keys == 0 then return 0 end
 		end
 		local budget
-		if channel == "WHISPER" and prio == GK.Net.PRIORITY.BULK then
+		if channel == "WHISPER" and prio == Lane(id) then
 			local now, kept = c.ep.clock(), {}
 			local peer = GK.Net.NameKey(target) or "?"
 			for _, key in ipairs(keys) do
@@ -759,7 +773,7 @@ function Courier.New(o)
 			for k, e in pairs(c.resent) do if now - e.at > 3600 then c.resent[k] = nil end end   -- tries kept an hour
 		end
 		local ok = Send(Courier.KINDS.HELLO, { t = topics, ver = o.version, w = target and 1 or nil }, channel or "GUILD",
-			target, GK.Net.PRIORITY.HELLO)
+			target, only == "settings" and GK.Net.PRIORITY.SETTINGS or GK.Net.PRIORITY.HELLO)
 		note("courier.hello", ms() - started)
 		return ok
 	end
@@ -769,7 +783,7 @@ function Courier.New(o)
 		local b = {}
 		for i = 1, Courier.BUCKETS do b[i] = d.buckets[i] end
 		return Send(Courier.KINDS.BUCKETS, { tp = id, b = b, f = state.topics[id].floor or 0 }, "WHISPER", target,
-			GK.Net.PRIORITY.BULK, id)
+			Lane(id), id)
 	end
 
 	--- A guildmate holds these records as I do (its digest, a bucket or a key page shows the same version): a record I
@@ -841,11 +855,86 @@ function Courier.New(o)
 	end
 	c.Answerer = Answerer
 
+	--- A comparison not answered because the last catch-up to them still waits: said in the sync log, where it read as
+	--- a message received and never answered.
+	function NoteBusy(id, sender)
+		stats.busy = (stats.busy or 0) + 1
+		local log = c.ep.log
+		if log and log.on then log.Add("held", sender, Courier.KINDS.BUCKETS, id, "catching-up") end
+	end
+
+	--- A guildmate on a GuildKeeper before 0.18.0 (no `sl`) puts its side of the settings comparison behind all else it
+	--- sends, so it may never come. My own pushes they have not acknowledged are handed to them without one: each
+	--- version of a push Courier.HAND_TRIES times at most, HAND_AGAIN apart. ONE GUILDMATE AT A TIME (c.toHand), and
+	--- only while nothing of the hellos' place or above waits to go: forty of them at one login would hold up
+	--- everything else for hours.
+	local function HandTo(sender)
+		local st = Topic("settings")
+		if not st then return 0 end
+		local peerKey, now = GK.Net.NameKey(sender), o.now()
+		local keys = {}
+		for _, f in ipairs(o.catalog.Features()) do
+			local head, isSet = c.Head(st, f.id, meKey)
+			local ack = st.rep[Courier.AckKey(f.id, peerKey)]
+			local took = ack and not ack.d and type(ack.v) == "table" and head and ack.v.h == head.h
+			local tag = head and peerKey .. "\n" .. f.id .. "\n" .. head.h
+			local given = tag and c.handed[tag]
+			if head and not head.d and not took
+				and (not given or (given.n < Courier.HAND_TRIES and now - given.at >= Courier.HAND_AGAIN)) then
+				c.handed[tag] = { n = (given and given.n or 0) + 1, at = now }
+				if st.rep[f.id .. "@" .. meKey] then keys[#keys + 1] = f.id .. "@" .. meKey end
+				if isSet then
+					keys[#keys + 1] = Courier.SetKey(f.id, meKey)
+					for i = 1, type(head.v) == "table" and tonumber(head.v.n) or 0 do
+						keys[#keys + 1] = Courier.PartKey(f.id, i, meKey)
+					end
+				end
+			end
+		end
+		return SendRecords("settings", keys, "WHISPER", sender, GK.Net.PRIORITY.SETTINGS)
+	end
+
+	local handing = false
+	local function HandNext()
+		handing = false
+		if c.stopped then return end
+		local clear = true
+		for _, item in ipairs(c.ep.queue or {}) do
+			if (item.prio or GK.Net.PRIORITY.NOW) <= GK.Net.PRIORITY.HELLO then clear = false break end
+		end
+		while clear and #c.toHand > 0 do
+			local sender = table.remove(c.toHand, 1)
+			c.toHand[GK.Net.NameKey(sender)] = nil
+			local m = o.member(sender)
+			if m and m.online and (tonumber(HandTo(sender)) or 0) > 0 then break end
+		end
+		if #c.toHand > 0 then c.HandSoon() end
+	end
+	--- Looks in HAND_GAP seconds whether the next in line can be served.
+	function c.HandSoon()
+		local after = o.after or c.ep.schedule
+		if handing or not after then return end
+		handing = true
+		after(Courier.HAND_GAP, HandNext)
+	end
+
+	--- Puts a guildmate on an older GuildKeeper in line for a hand-over (HandTo).
+	function c.HandOver(payload, sender, member)
+		local mine, theirs = MyRank(), tonumber(member.rankIndex)
+		if payload.sl or not Topic("settings") or not mine or not theirs or theirs <= mine then return false end
+		local peerKey = GK.Net.NameKey(sender)
+		if c.toHand[peerKey] or not MayAnswer(peerKey .. "#hand") then return false end
+		c.toHand[#c.toHand + 1], c.toHand[peerKey] = sender, true
+		c.HandSoon()
+		return true
+	end
+
 	local function OnHello(payload, sender, member)
 		if type(payload.t) ~= "table" then return Drop("malformed") end
 		local peerKey = GK.Net.NameKey(sender)
 		local peer = stats.peers[peerKey] or {}
 		stats.peers[peerKey] = peer
+		peer.old = payload.sl == nil or nil   -- before 0.18.0
 		peer.name, peer.lastSeen, peer.rank, peer.ver = sender, o.now(), member.rankIndex, payload.ver
 		peer.topics = {}
 		-- the writer of records I hold pending is online now: ask them
@@ -875,10 +964,16 @@ function Courier.New(o)
 						st.heard = o.now()
 						if same then
 							st.lastSync, st.rejoin, st.stale = o.now(), nil, nil
-						elseif (payload.w == 1 or Answerer(peerKey, id)) and MayHear(id, member) and not Busy(sender)
-							and MayAnswer(peerKey .. "#" .. id) then
-							SendBuckets(id, sender)
-							Direct(id, sender)
+						elseif (payload.w == 1 or Answerer(peerKey, id) or (id == "settings" and MyRank() == 0))
+							and MayHear(id, member) then
+							-- (his own settings: the guild master always answers, whoever's turn it is)
+							if Busy(sender, id) then
+								NoteBusy(id, sender)
+							elseif MayAnswer(peerKey .. "#" .. id) then
+								SendBuckets(id, sender)
+								Direct(id, sender)
+							end
+							if id == "settings" then c.HandOver(payload, sender, member) end
 						end
 					end
 				end
@@ -908,7 +1003,7 @@ function Courier.New(o)
 			Send(Courier.KINDS.KEYS, { tp = id, b = b, m = m, lo = lo, hi = hi, rep = rep or nil, f = st.floor or 0,
 				full = Spec(id) and 1 or nil },
 				"WHISPER", target,
-				GK.Net.PRIORITY.BULK, id)
+				Lane(id), id)
 		end
 		return #groups
 	end
@@ -949,7 +1044,10 @@ function Courier.New(o)
 		end
 		NoteFloor(st, payload.f, id)
 		Direct(id, sender)
-		if Busy(sender) then return true end
+		if Busy(sender, id) then
+			NoteBusy(id, sender)
+			return true
+		end
 		local d = Digest(id)
 		FollowUp(id, sender, payload.b)
 		for b = 1, Courier.BUCKETS do
@@ -958,7 +1056,7 @@ function Courier.New(o)
 					-- they hold nothing here: the records themselves, without a key list first
 					local keys = d.lists[b] or {}
 					table.sort(keys)
-					SendRecords(id, keys, "WHISPER", sender, GK.Net.PRIORITY.BULK)
+					SendRecords(id, keys, "WHISPER", sender, Lane(id))
 				else
 					SendKeys(id, b, sender)
 				end
@@ -1037,7 +1135,7 @@ function Courier.New(o)
 		NoteFloor(st, payload.f, id)
 		Direct(id, sender)
 		local newer, theyHaveNewer = CompareKeys(id, st, payload)
-		SendRecords(id, newer, "WHISPER", sender, GK.Net.PRIORITY.BULK)
+		SendRecords(id, newer, "WHISPER", sender, Lane(id))
 		if theyHaveNewer and not payload.rep then SendKeys(id, b, sender, true) end
 		-- a page that matched: converged with this peer on it (unless a rejoin is under way)
 		if #newer == 0 and not theyHaveNewer and not st.rejoin then st.lastSync = o.now() end
@@ -1250,7 +1348,7 @@ function Courier.New(o)
 	local function AskOne(item, q)
 		Asked(item)
 		local ok, n = Send(Courier.KINDS.VERIFY, { tp = item.id, k = item.key, h = item.h, x = item.x, q = 1 }, "WHISPER",
-			q.name, GK.Net.PRIORITY.NOW, item.id)
+			q.name, AskLane(item.id), item.id)
 		if ok then
 			local a = stats.asks
 			a.sent, a.frames, a.records = a.sent + 1, a.frames + (n or 1), a.records + 1
@@ -1620,9 +1718,9 @@ function Courier.New(o)
 			if not yes and rec and not rec.p and GK.Net.NameKey(rec.o) == meKey then newer[#newer + 1] = item.key end
 		end
 		Send(Courier.KINDS.VERIFY, { tp = id, b = payload.b, a = table.concat(answer) }, "WHISPER", sender,
-			GK.Net.PRIORITY.NOW, id)
+			AskLane(id), id)
 		stats.asks.answered, stats.asks.answers = stats.asks.answered + #items, stats.asks.answers + 1
-		SendRecords(id, newer, "WHISPER", sender, GK.Net.PRIORITY.BULK)
+		SendRecords(id, newer, "WHISPER", sender, Lane(id))
 		return true
 	end
 
@@ -1687,11 +1785,13 @@ function Courier.New(o)
 			local rec = st and st.rep[key]
 			local yes = Mine(st, key, h, x)
 			Send(Courier.KINDS.VERIFY, { tp = id, k = key, h = h, x = x, a = yes and 1 or 0 }, "WHISPER", sender,
-				GK.Net.PRIORITY.NOW, id)
+				AskLane(id), id)
 			stats.asks.answered, stats.asks.answers = stats.asks.answered + 1, stats.asks.answers + 1
 			if not yes and rec and not rec.p and GK.Net.NameKey(rec.o) == meKey then
-				SendRecords(id, { key }, "WHISPER", sender, GK.Net.PRIORITY.NOW)
+				SendRecords(id, { key }, "WHISPER", sender, AskLane(id))
 			end
+			-- (an older GuildKeeper asks one record a second: its hello may wait behind thousands of questions)
+			c.HandOver(payload, sender, member)
 		else
 			local from = GK.Net.NameKey(sender)
 			local q = c.asks[from]
@@ -2126,6 +2226,7 @@ function Courier.New(o)
 	end
 
 	--- Sends the settings records changed: the parts of a large push behind everything else, so nothing else waits.
+	--- (A guildmate who misses them compares and gets them in the settings' own place in the queue.)
 	local function SendSettings(changed)
 		local first, parts = {}, {}
 		for _, key in ipairs(changed) do
@@ -2134,6 +2235,21 @@ function Courier.New(o)
 		end
 		SendRecords("settings", first, "GUILD", nil, GK.Net.PRIORITY.NOW)
 		SendRecords("settings", parts, "GUILD", nil, GK.Net.PRIORITY.BULK)
+	end
+
+	--- Whether a feature's settings can be read and written now (f.ready). While they cannot, its push is neither made,
+	--- taken nor undone: a passing state would be sent to the guild, or kept as this taker's own.
+	local function Ready(f)
+		if type(f.ready) ~= "function" then return true end
+		local ok, yes = pcall(f.ready)
+		return not ok or yes ~= false
+	end
+
+	--- The settings features that can be judged now.
+	local function ReadyFeatures()
+		local out = {}
+		for _, f in ipairs(o.catalog.Features()) do if Ready(f) then out[#out + 1] = f end end
+		return out
 	end
 
 	--- My push of one settings feature, as its Push box stands: written, or withdrawn.
@@ -2146,7 +2262,7 @@ function Courier.New(o)
 			w.Gone(f.id .. "@" .. meKey)
 			c.sizes[f.id], c.tooLarge[f.id] = nil, nil
 		end
-		if on ~= true then return end
+		if on ~= true or not Ready(f) then return end
 		local ok, leaves = pcall(f.collect)
 		if not ok or type(leaves) ~= "table" then return end
 		if MyRank() ~= 0 then leaves = WithoutGmOnly(f, leaves) end
@@ -2186,6 +2302,27 @@ function Courier.New(o)
 	--- never starts with a feature's push prefix ("<feature>@"): Winner, here and on older GuildKeepers, never reads one.
 	function Courier.AckKey(fid, writerKey) return fid .. "#ack@" .. writerKey end
 
+	--- What I say of the guild master's push of a feature: `h` the push whose settings I took; `n` and `s` one I did not
+	--- take, and why ("box": Take is off; "history", "refused", "error"); `s` alone: taken, and what still keeps it from
+	--- use here (f.state). `b`: written by 0.18.0 or later. A GuildKeeper before that reads `h` alone.
+	local function Acknowledgement(f)
+		local h, left = state.applied[f.id], state.untaken and state.untaken[f.id]
+		if type(h) ~= "string" then h = nil end
+		if not h and not left then return nil end
+		if left then return { h = left.n ~= h and h or nil, n = left.n, s = left.s, b = 1 } end
+		local ok, why = pcall(f.state or function() end)
+		return { h = h, s = ok and type(why) == "string" and why or nil, b = 1 }
+	end
+
+	--- Notes that a push was not taken and why, or (`s` nil) that nothing stands in its way. Returns whether that is new.
+	local function Untaken(fid, stamp, s)
+		state.untaken = state.untaken or {}
+		local was = state.untaken[fid]
+		if (was and was.n) == (s and stamp or nil) and (was and was.s) == s then return false end
+		state.untaken[fid] = s and { n = stamp, s = s } or nil
+		return true
+	end
+
 	--- My acknowledgements: per feature, the push stamp I last took ({ h = stamp }), so the pusher's Sync screen can
 	--- say who took it. Stamped as records of the settings topic, so they reach the pusher by the same catch-up as
 	--- everything else (and a relayed one is believed by the same rule as a push). Adds the keys stamped to `changed`
@@ -2197,13 +2334,13 @@ function Courier.New(o)
 		changed = changed or {}
 		local n = 0
 		for _, f in ipairs(o.catalog.Features()) do
-			local h = state.applied[f.id]
-			if type(h) == "string" then
+			local v = Acknowledgement(f)
+			if v then
 				local key = Courier.AckKey(f.id, meKey)
 				local rec = st.rep[key]
-				if not rec or rec.d or type(rec.v) ~= "table" or rec.v.h ~= h then
-					local v = { h = h }
-					Stamp(st, key, v, (Courier.ValueHash(v)))
+				local x = Courier.ValueHash(v)
+				if not rec or rec.d or rec.x ~= x then
+					Stamp(st, key, v, x)
 					changed[#changed + 1] = key
 					n = n + 1
 				end
@@ -2235,7 +2372,43 @@ function Courier.New(o)
 			end
 		end
 		table.sort(names)
-		return { at = stamp and stamp.t or nil, took = #names, names = names }
+		return { at = stamp and stamp.t or nil, took = #names, names = names, others = c.PushOthers(fid, mine) }
+	end
+
+	--- Everyone known to run GuildKeeper below my rank who has not taken my push of a feature, or cannot use it yet, and
+	--- why: { { name, why } } by name. Known: they acknowledged some push once, or said hello this session. Why: what
+	--- they say themselves (Acknowledgement), "version" (a GuildKeeper that cannot read these settings), "sending" (online
+	--- now) or "away" (not online with me since the push).
+	function c.PushOthers(fid, mine)
+		local st, users, out = Topic("settings"), {}, {}
+		local f = o.catalog.Feature(fid)
+		if not st then return out end
+		for key, rec in pairs(st.rep) do
+			local who = key:match("#ack@(.+)$")
+			if who and not rec.d and not rec.p then users[who] = rec.o end
+		end
+		for key, peer in pairs(stats.peers) do users[key] = users[key] or peer.name end
+		for key, name in pairs(users) do
+			local m = o.member(name)
+			if key ~= meKey and m and (tonumber(m.rankIndex) or 0) > MyRank() then
+				local rec = st.rep[Courier.AckKey(fid, key)]
+				local v = rec and not rec.d and not rec.p and type(rec.v) == "table" and rec.v or {}
+				local peer = stats.peers[key]
+				local why
+				if v.h == mine.h then
+					why = v.s or (f and f.byName and not v.b and "version") or nil
+				elseif v.n == mine.h then
+					why = v.s or "refused"
+				elseif f and f.byName and peer and peer.old then
+					why = "version"
+				else
+					why = m.online and "sending" or "away"
+				end
+				if why then out[#out + 1] = { name = tostring(m.name or name), why = why } end
+			end
+		end
+		table.sort(out, function(a, b) return a.name < b.name end)
+		return out
 	end
 
 	--- True once, the first time the guild master's pushes go out only by default (no Push box touched): the line
@@ -2362,21 +2535,21 @@ function Courier.New(o)
 	--- Writes several settings, `write(path)` each. One refused is tried again once others are in: two that limit each
 	--- other (a lowest and a highest level) are each checked against the other's present value, so 50-60 over 1-40 is
 	--- refused or taken by which happens to come first. Ends when a pass writes nothing more. Returns how many were
-	--- written, and whether one raised.
+	--- written, whether one raised, and why the last one refused was.
 	local function WriteTogether(paths, write)
-		local written, raised = 0, false
+		local written, raised, reason = 0, false, nil
 		local again = paths
 		repeat
 			local refused, before = {}, written
 			for _, path in ipairs(again) do
-				local ok, took = pcall(write, path)
+				local ok, took, why = pcall(write, path)
 				if not ok then raised = true
-				elseif took == false then refused[#refused + 1] = path
+				elseif took == false then refused[#refused + 1], reason = path, why or reason
 				else written = written + 1 end
 			end
 			again = refused
 		until #again == 0 or written == before
-		return written, raised
+		return written, raised, reason
 	end
 
 	--- Undoes a withdrawn push: each setting it set that still holds the pushed value goes back to this taker's own
@@ -2410,9 +2583,13 @@ function Courier.New(o)
 	--- Applies every feature's winning push whose Take box is on and that changed since it was last applied.
 	local function Resolve()
 		local started = ms()
-		local applied = 0
-		for _, f in ipairs(o.catalog.Features()) do
+		local applied, noted = 0, false
+		for _, f in ipairs(ReadyFeatures()) do
 			local win, why = c.Winner(f.id)
+			local kept = state.untaken and state.untaken[f.id]
+			if kept and (not win or kept.n ~= win.h or (kept.s == "box" and c.TakeOn(f.id))) then
+				noted = Untaken(f.id) or noted
+			end
 			if win and win.v and state.applied[f.id] == win.h then AdoptUntracked(f, win) end
 			-- the push taken here is gone: undone FIRST, whether or not another push now wins (11 Dec 2026). Before,
 			-- it was undone only when no push won, so a push that won in its place kept what it does not set (the
@@ -2427,6 +2604,7 @@ function Courier.New(o)
 				if not gone and why == "rank" then stats.settingsRank = stats.settingsRank + 1 end
 			elseif win and not c.TakeOn(f.id) then
 				stats.settingsBox = stats.settingsBox + 1
+				if state.applied[f.id] ~= win.h then noted = Untaken(f.id, win.h, "box") or noted end
 			elseif win and win.waiting then
 				stats.settingsWaiting = (stats.settingsWaiting or 0) + 1   -- taken whole or not at all
 			elseif win and state.applied[f.id] ~= win.h
@@ -2441,7 +2619,7 @@ function Courier.New(o)
 				for path in pairs(part) do
 					if PinnedPath(f, path) then stats.pinsKept = stats.pinsKept + 1 else paths[#paths + 1] = path end
 				end
-				local _, raised = WriteTogether(paths, function(path)
+				local written, raised, refusal = WriteTogether(paths, function(path)
 					return f.apply(path, Copy(part[path]), win.o)   -- who pushed it: the sync log names them
 				end)
 				if raised then
@@ -2452,9 +2630,11 @@ function Courier.New(o)
 					state.applied[f.id] = before
 					local tag = f.id .. "#" .. win.h
 					c.raised[tag] = (c.raised[tag] or 0) + 1
+					noted = Untaken(f.id, win.h, "error") or noted
 				else
 					state.appliedFrom = state.appliedFrom or {}
 					state.appliedFrom[f.id] = win.o
+					noted = Untaken(f.id, win.h, written == 0 and #paths > 0 and (refusal or "refused") or nil) or noted
 					applied = applied + 1
 					local log = c.ep.log
 					if win.parts and log and log.on then
@@ -2464,7 +2644,7 @@ function Courier.New(o)
 			end
 		end
 		stats.settingsApplied = stats.settingsApplied + applied
-		if applied > 0 then
+		if applied > 0 or noted then
 			c.ScanAcks()
 			note("courier.settings_push", ms() - started)
 		end

@@ -249,12 +249,29 @@ end
 
 --- Records one act of this helper: `act` one of Helper.ACTS, `name` the character, `extra` (optional)
 --- { realm, rank }. Nothing when this is not a helper's GuildKeeper.
+---
+--- A removal or rank change is seen in the roster by the page's press and by a loaded macro alike: when both held the
+--- same person, the second report within SAME_ACT seconds is the first one again.
+Helper.SAME_ACT = 60
+local ROSTER_ACTS = { removed = true, promoted = true, demoted = true }
+local function NotedAlready(log, act, name, rank)
+	if not ROSTER_ACTS[act] then return false end
+	local since = GK.Now() - Helper.SAME_ACT
+	for i = #log, 1, -1 do
+		local rec = log[i]
+		if (tonumber(rec.at) or 0) < since then return false end
+		if rec.act == act and rec.name == name and rec.rank == rank then return true end
+	end
+	return false
+end
+
 function Helper.Note(act, name, extra)
 	local s = State()
 	if not (s and s.on == true and Here(s)) or not Helper.ACTS[act] or type(name) ~= "string" or name == "" then return false end
-	s.seq = (tonumber(s.seq) or 0) + 1
 	s.log = type(s.log) == "table" and s.log or {}
 	extra = type(extra) == "table" and extra or {}
+	if NotedAlready(s.log, act, name, extra.rank) then return false end
+	s.seq = (tonumber(s.seq) or 0) + 1
 	s.log[#s.log + 1] = { seq = s.seq, act = act, name = name, realm = extra.realm, rank = extra.rank, at = GK.Now(),
 		guild = s.guild }
 	while #s.log > Helper.LOG_CAP do table.remove(s.log, 1) end

@@ -285,7 +285,10 @@ local function Upsert(members, index, now, firstEver, read, isSecret, lastOnline
 	-- is -- stronger than the event log's coarse tuple, and it supersedes it.
 	local previous = record.rankIndex
 	local current = rankIndex or 0
-	if previous ~= nil and previous ~= current then
+	-- A RANK THAT ONLY GOT ANOTHER NUMBER IS NOT A CHANGE OF RANK (23 Dec 2026): a rank added in the middle moves every
+	-- rank below it down one, and 959 members were dated as promoted or demoted that minute. The name says which it is.
+	local renumbered = (rankName or "") ~= "" and record.rankName == rankName
+	if previous ~= nil and previous ~= current and not renumbered then
 		record.rankSince = now
 		record.rankFrom = KNOWN
 		record.rankWas = previous
@@ -377,6 +380,7 @@ function Census.Sweep(guildKey)
 	-- census on the way through. Tracking/Observer.lua learned this the same
 	-- way and guards the same case.
 	if total <= 0 then return nil end
+	if GK.RankOrder then GK.RankOrder.BeforeSweep(guildKey) end
 
 	local now = GK.Now()
 	-- The names present in this read are kept between sweeps, each stamped with the number of the sweep that saw it,

@@ -131,7 +131,8 @@ local function LogMember(name, p, m, now, log)
 	local who = Records().ShortName(name) or name
 	local rankChanged = false
 	if p.l ~= m.l and m.l then log("level", { at = now, who = who, from = p.l, to = m.l }) end
-	if p.r ~= m.r and m.r then
+	-- (the same name under another number: a rank was added or moved, the member's rank did not change)
+	if p.r ~= m.r and m.r and not (p.rn and p.rn == m.rn) then
 		log("rank", { at = now, who = who, from = p.rn, to = m.rn })
 		rankChanged = true
 	end

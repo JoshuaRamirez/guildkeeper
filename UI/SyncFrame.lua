@@ -152,6 +152,31 @@ function UI.PushLine(spec)
 	return format(L["SYNC_PUSHED_TOOK"], when, report.took, list)
 end
 
+--- Per setting I push: who has taken it, and who has not and why, for /gkeeper sync status and /gk diag.
+function UI.PushLines()
+	local lines = {}
+	for _, spec in ipairs(GK.Sync.catalog.Features()) do
+		local report = GK.Sync.PushReport and GK.Sync.PushReport(spec.id)
+		if report then
+			lines[#lines + 1] = GK.Sync.Title(spec) .. ": " .. UI.PushLine(spec)
+			local by, order = {}, {}
+			for _, e in ipairs(report.others or {}) do
+				if not by[e.why] then
+					by[e.why] = {}
+					order[#order + 1] = e.why
+				end
+				table.insert(by[e.why], e.name)
+			end
+			table.sort(order)
+			for _, why in ipairs(order) do
+				local text = rawget(L, "SYNC_NOT_" .. why:upper()) or L["SYNC_NOT_REFUSED"]
+				lines[#lines + 1] = "   " .. format(text, table.concat(by[why], ", "))
+			end
+		end
+	end
+	return lines
+end
+
 --- A settings row's second line: what became of my push, then who its settings were last taken from, or that a
 --- push waits on the Take box.
 function UI.FeatureDetail(spec)
@@ -425,6 +450,7 @@ local function Words()
 			for _, line in ipairs(UI.StatusLines()) do GK.Print(line) end
 			local sizes = UI.SetupSizes()
 			if sizes then GK.Print(sizes) end
+			for _, line in ipairs(UI.PushLines()) do GK.Print("%s", line) end
 			return
 		end
 		-- the sync log (2026-12-09): /gkeeper sync log opens it (log on / log off: the Keep logging box);

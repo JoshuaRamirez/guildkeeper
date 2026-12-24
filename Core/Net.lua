@@ -61,7 +61,10 @@ Net.CHANNELS = { GUILD = true, PARTY = true, RAID = true, WHISPER = true }
 -- timing against, never for records: a welcome claim must land inside the other officer's welcome delay, and every
 -- sync sends at NOW, so a claim at NOW could wait a minute behind a catch-up (2026-12-05 review). It still takes a
 -- token like any chunk, so nothing goes faster than the throttle allows.
-Net.PRIORITY = { URGENT = 0, NOW = 1, HELLO = 2, BULK = 3 }
+-- SETTINGS (0.18.0): the catch-up of pushed settings. It waited in BULK behind thousands of contacts, prices and member
+-- numbers at one message a second, so an officer away on the day of a push had not received it after hours together
+-- (23 Dec 2026). It is a few dozen messages: ahead of the hellos and every other catch-up, behind what changes now.
+Net.PRIORITY = { URGENT = 0, NOW = 1, SETTINGS = 1.5, HELLO = 2, BULK = 3 }
 Net.HOLD_RETRY = 2   -- seconds between looks while background traffic is held (opts.hold)
 Net.DROP_REASONS = { "non-guild", "wrong-guild", "untrusted-rank", "bad-checksum", "malformed", "duplicate",
 	"timeout", "self", "wrong-prefix", "too-large", "send-failed", "unknown-kind", "offline",
@@ -204,7 +207,7 @@ function Net.NewEndpoint(opts)
 		-- queue is in priority order, so once its head waits everything behind it does
 		local held = false
 		while #ep.queue > 0 and ep.tokens >= 1 do
-			if ep.hold and (ep.queue[1].prio or 1) >= Net.PRIORITY.HELLO and ep.hold() then
+			if ep.hold and (ep.queue[1].prio or 1) > Net.PRIORITY.NOW and ep.hold() then
 				held = true
 				break
 			end
@@ -294,7 +297,7 @@ function Net.NewEndpoint(opts)
 				for _, item in ipairs(ep.queue) do if item.text:sub(1, #mark) == mark then waiting = waiting + 1 end end
 				if waiting == 0 then
 					log.Add("sent", target, kind, topic, nil, nil, nil, nil)
-				elseif ep.hold and prio >= Net.PRIORITY.HELLO and ep.hold() then
+				elseif ep.hold and prio > Net.PRIORITY.NOW and ep.hold() then
 					log.Add("held", target, kind, topic, "busy-out", waiting, n)
 				else
 					log.Add("throttled", target, kind, topic, "throttled", waiting, n)

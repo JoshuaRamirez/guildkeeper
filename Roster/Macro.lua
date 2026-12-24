@@ -239,6 +239,39 @@ local function DropExcepted(action, list)
 	return dropped
 end
 
+local HELPED = { kick = "removed", promote = "promoted", demote = "demoted" }
+
+--- Files one act of a batch that the roster shows: in the member's record and, on a helper's GuildKeeper, in the
+--- results for the guild lead, as a press on the member pages is.
+local function Confirmed(action, record)
+	Macro.NoteHistory(record, action, record.plannedCause)
+	if GK.Helper then
+		GK.Helper.Note(HELPED[action], record.name, { rank = action ~= "kick" and record.rankName or nil })
+	end
+end
+
+--- Asks for the guild's event log after a kick batch. The log says who was removed and who left by themselves, and
+--- its reading blocks the removed from being recruited again (Data/Departures.lua). It was read only at login.
+local function AskEventLog(action, settled)
+	if action == "kick" and settled > 0 and GK.EventLog then GK.EventLog.Request() end
+end
+
+--- Takes out of a run's list (in place) everyone the plan no longer fits, and names them in chat: somebody who has
+--- left the guild since, or, in a promote or demote run, whose rank somebody else changed. A run is planned once and
+--- pressed for minutes: such a promotion would go a step too far, and a kick batch holding somebody already gone read
+--- as pressed at the next roster update.
+local function DropOutdated(action, run)
+	local gone = {}
+	for i = #run.pending, 1, -1 do
+		local record = run.pending[i]
+		if record.left or (action ~= "kick" and record.rankIndex ~= run.plannedRank[record]) then
+			table.insert(gone, 1, record.name)
+			table.remove(run.pending, i)
+		end
+	end
+	if #gone > 0 then GK.Print(format(L["ROSTER_MACRO_OUTDATED"], action, table.concat(gone, ", "))) end
+end
+
 --- Starts a run and loads the first batch.
 function Macro.Start(action, entries)
 	if not SPEC[action] then return false, L["ROSTER_NO_RULE"] end
@@ -265,8 +298,11 @@ function Macro.Start(action, entries)
 	DropExcepted(action, pending)
 	if #pending == 0 then return false, L["ROSTER_NOTHING_TO_DO"] end
 
+	local plannedRank = {}
+	for _, record in ipairs(pending) do plannedRank[record] = record.rankIndex end
 	runs[action] = {
 		pending = pending,
+		plannedRank = plannedRank,
 		loaded = nil,
 		done = 0,
 		refused = 0,
@@ -281,6 +317,7 @@ function Macro.LoadNext(action)
 	local run = runs[action]
 	if not run then return false, L["ROSTER_NO_RUN"] end
 	DropExcepted(action, run.pending)
+	DropOutdated(action, run)
 
 	if #run.pending == 0 then
 		Macro.Clear(action)
@@ -331,8 +368,9 @@ end
 function Macro.RecheckKick()
 	local run = runs.kick
 	if not (run and run.loaded) then return {} end
-	local held = {}
+	local held, inBatch = {}, {}
 	for _, record in ipairs(run.loaded) do
+		inBatch[record] = true
 		if Excepted(record) then held[#held + 1] = record.name end
 	end
 	if #held == 0 then return held end
@@ -351,6 +389,18 @@ function Macro.RecheckKick()
 		return {}
 	end
 	recheckWaiting = false
+	-- those of the batch the macro has removed already are counted here: the new batch leaves them out
+	local settled = 0
+	for i = #run.pending, 1, -1 do
+		local record = run.pending[i]
+		if record.left and inBatch[record] then
+			table.remove(run.pending, i)
+			settled = settled + 1
+			Confirmed("kick", record)
+		end
+	end
+	run.done = run.done + settled
+	AskEventLog("kick", settled)
 	run.loaded = nil
 	Macro.LoadNext("kick")
 	for _, name in ipairs(held) do GK.Print(format(L["ROSTER_MACRO_EXCEPTED"], name)) end
@@ -526,7 +576,7 @@ function Macro.Settle(action, Changed)
 		local record = batch[i]
 		if Changed(record) then
 			settled = settled + 1
-			Macro.NoteHistory(record, action, record.plannedCause)
+			Confirmed(action, record)
 		else
 			refused = refused + 1
 			if not record.retried then
@@ -553,6 +603,7 @@ function Macro.Settle(action, Changed)
 	run.loaded = nil
 	run.done = run.done + settled
 	run.refused = run.refused + refused
+	AskEventLog(action, settled)
 
 	return settled, refused
 end

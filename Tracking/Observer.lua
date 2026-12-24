@@ -176,7 +176,27 @@ local REFUSAL_VETO = {
 -- "I am not in a guild right now" answers the pitch's own words, and is no refusal: it is taken out of the message before the
 -- refusal clauses are looked for, so " in a guild " does not find it, while a no beside it still does
 -- ("not in a guild and not interested", "nah, not in a guild and happy that way").
-local REFUSAL_CLAUSE_IGNORE = { " not in a guild " }
+-- Round 77, the same for words that only tell of a guild that was, is not, or is wished for ("ive never been in a guild",
+-- "i was in a guild but it died", "id like to be in a guild"), of solo play somebody is tired of, and of a dungeon
+-- they are about to join. Whoever is read as saying no is never heard again, so these stay questions.
+local REFUSAL_CLAUSE_IGNORE = {
+	" not in a guild ", " not currently in a guild ", " not currently in one ", " not currently guilded ",
+	" been in a guild ", " was in a guild ", " time in a guild ", " get in a guild ",
+	" like to be in a guild ", " love to be in a guild ", " nice to be in a guild ", " looking to be in a guild ",
+	" i want to be in a guild ", " dont have a guild ", " not have a guild ",
+	" tired of playing solo ", " tired of just playing solo ", " dont want to keep playing solo ",
+	" about to join a dungeon ", " about to join a raid ", " about to join a group ", " about to join a party ",
+}
+
+-- The same wishes, denied: a no, so it is looked for before anything is taken out.
+local REFUSAL_NOT_WISHED = {
+	" not looking to be in a guild ", " dont like to be in a guild ", " not like to be in a guild ",
+	" wouldnt like to be in a guild ", " not love to be in a guild ",
+}
+
+-- "waiting for an invite" as the first answer to a pitch means another guild's. From somebody who has answered before,
+-- or was invited, it means this one's: a yes who asked where the invite was used to be filed as a no (round 77).
+local REFUSAL_FIRST_ONLY = { [" waiting on an invite"] = true, [" waiting for an invite"] = true }
 
 -- A no that opens with a yes-word and turns (3.1.0): "yeah no thanks", "yea nah". Checked before the
 -- vetoes, which would otherwise read the "yeah" and let it through as a question.
@@ -310,7 +330,8 @@ local REFUSAL_CLAUSES = {
 -- Defined with the end-of-message clauses below; the hard refusal clauses use it too.
 local EndsWith
 
-local function MatchesRefusal(text, cleaned)
+--- `later`: they have answered before, or have been invited (REFUSAL_FIRST_ONLY).
+local function MatchesRefusal(text, cleaned, later)
 	if cleaned == "" or #cleaned > REFUSAL_CLAUSE_MAX_LENGTH then return false end
 	if #cleaned <= REFUSAL_MAX_LENGTH and REFUSAL_SET[cleaned] then return true end
 	if text:find("?", 1, true) then return false end
@@ -337,6 +358,9 @@ local function MatchesRefusal(text, cleaned)
 		local p = REFUSAL_PREFIXES[i]
 		if cleaned:sub(1, #p) == p then return true end
 	end
+	for i = 1, #REFUSAL_NOT_WISHED do
+		if padded:find(REFUSAL_NOT_WISHED[i], 1, true) then return true end
+	end
 	for i = 1, #REFUSAL_CLAUSE_IGNORE do
 		local cut = REFUSAL_CLAUSE_IGNORE[i]
 		local at = padded:find(cut, 1, true)
@@ -346,16 +370,17 @@ local function MatchesRefusal(text, cleaned)
 		end
 	end
 	for i = 1, #REFUSAL_CLAUSES do
-		if padded:find(REFUSAL_CLAUSES[i], 1, true) then return true end
+		local clause = REFUSAL_CLAUSES[i]
+		if padded:find(clause, 1, true) and not (later and REFUSAL_FIRST_ONLY[clause]) then return true end
 	end
 	return false
 end
 
---- Whether a reply is unambiguously a refusal.
-function Observer.IsRefusal(text)
+--- Whether a reply is unambiguously a refusal. `later`: it is not their first word to this guild (AnsweredBefore).
+function Observer.IsRefusal(text, later)
 	if type(text) ~= "string" then return false end
 	if not GK.Config.Get("tracking.detectRefusals") then return false end
-	return MatchesRefusal(text, Normalise(text))
+	return MatchesRefusal(text, Normalise(text), later)
 end
 
 Observer.REFUSALS = REFUSALS
@@ -826,6 +851,11 @@ local function RecordNo(key, entry, outcome, now)
 	if not before then GK.Stats.RecordDecline(entry.templateId, entry.source) end
 end
 
+--- Whether a reply written at `at` came after an earlier one, or after an invite.
+local function AnsweredBefore(entry, at)
+	return entry.invited == true or (type(entry.repliedAt) == "number" and at > entry.repliedAt)
+end
+
 local function OnWhisper(text, sender)
 	if GK.API.IsSecret(text) or GK.API.IsSecret(sender) then
 		unreadableWhispers = unreadableWhispers + 1
@@ -906,7 +936,7 @@ local function OnWhisper(text, sender)
 	-- A refusal is still a reply and is still counted as one: they read the
 	-- pitch and answered it, which is exactly what a reply rate measures. What
 	-- changes is what happens next.
-	if Observer.IsRefusal(text) then
+	if Observer.IsRefusal(text, not firstReply or entry.invited == true) then
 		Count("refused", started)
 		RecordNo(key, entry, "refused")
 		-- 2.8.2: the row stays, with No on, so the flyer is one press away
@@ -1659,7 +1689,7 @@ function Observer.RecoverFromRecorder(bucket, open, now, window)
 			and not OnRoster(key, entry) then
 			local words = type(last.text) == "string" and last.text or ""
 			if words ~= "" and not Observer.IsAutomatic(words) and not Observer.IsSmallTalk(words)
-				and not Observer.IsRefusal(words) then
+				and not Observer.IsRefusal(words, AnsweredBefore(entry, at)) then
 				local kind = Observer.IsAcceptance(words) and "accepted" or "question"
 				GK.Ledger.OpenReply(key, kind, words, at)
 				open[#open + 1] = { key = key, entry = entry, at = at }
@@ -1708,7 +1738,7 @@ function Observer.RestoreReplies(now)
 			local words = entry.replyText
 			if Observer.IsAutomatic(words) or Observer.IsSmallTalk(words) then
 				GK.Ledger.CloseReply(key)
-			elseif Observer.IsRefusal(words) then
+			elseif Observer.IsRefusal(words, AnsweredBefore(entry, entry.lastReplyAt or 0)) then
 				RecordNo(key, entry, "refused", now)
 				GK.Ledger.CloseReply(key)
 			elseif Observer.IsAcceptance(words) then

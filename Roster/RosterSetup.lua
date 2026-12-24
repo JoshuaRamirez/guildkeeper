@@ -57,14 +57,26 @@ function Setup.Collect(db)
 		-- a timed one carries its end (3.1.0-build.6), never its reason; a GuildKeeper before 3.1.0-build.6 reads only the names
 		if row.expiresAt then exceptionsUntil[row.name] = row.expiresAt end
 	end
+	-- The rules by rank name (`ranked`, Roster/RankOrder.lua), numbered by the taker's own ranks. Under `rules`, where a
+	-- GuildKeeper before 0.18.0 looks, there are none: it cannot tell which ranks the numbers mean (23 Dec 2026).
+	store = store or { list = {} }
+	local ranked = (store.sent or GK.RankOrder.Stands(store)) and GK.RankOrder.Wire(store) or nil
+	local waits = not ranked and store.ask and #store.list > 0
 	return {
 		roster = Copy(db.roster or {}),
-		rules = Copy(store or {}),
+		rules = { list = {}, nextId = store.nextId, exemptRanks = {}, exemptNames = Copy(store.exemptNames or {}) },
+		ranked = ranked,
+		-- his rules that wait for him: the taker's page says so. As they stand they are nobody else's (Setup.Apply does
+		-- not read them): `own` brings them back here when a push taken meanwhile is withdrawn (Setup.Restore)
+		waiting = waits and #store.list or nil,
+		own = waits and Copy(store) or nil,
 		lists = Setup.Lists(),
 		exceptions = exceptions,
 		exceptionsUntil = next(exceptionsUntil) and exceptionsUntil or nil,
 	}
 end
+
+local restoring = false   -- Setup.Restore is putting this GuildKeeper's own setup back
 
 --- Takes a roster setup in: the settings and the rules replaced, his lists and exceptions kept for the
 --- pages. Returns the lines saying what changed.
@@ -78,8 +90,23 @@ function Setup.Apply(db, data, merge)
 		if db.roster.trustRank == nil then db.roster.trustRank = trustRank end
 	end
 	local bucket = GK.Ledger.Bucket(GK.Ledger.GuildKey())
-	if bucket and type(data.rules) == "table" then
-		bucket.rules = Copy(data.rules)
+	if bucket and (type(data.ranked) == "table" or type(data.rules) == "table") then
+		if restoring then
+			bucket.rules = GK.RankOrder.Restored(data)
+			GK.RankOrder.Check()
+		elseif type(data.ranked) == "table" then
+			bucket.rules = GK.RankOrder.Unwire(data.ranked)
+			if bucket.rules.pending then lines[#lines + 1] = format(L["RANKS_PENDING"], bucket.rules.pending) end
+		else
+			-- rules by number alone, from a GuildKeeper before 0.18.0, or none because he has yet to say what his mean:
+			-- never used, because the numbers may be of other ranks than this guild has now
+			local old = type(data.rules.list) == "table" and #data.rules.list or 0
+			local n = math.max(old, tonumber(data.waiting) or 0)
+			bucket.rules = { list = {}, nextId = tonumber(data.rules.nextId) or 1, exemptRanks = {},
+				exemptNames = Copy(data.rules.exemptNames or {}), order = GK.RankOrder.Live() or {},
+				unlabelled = n > 0 and n or nil }
+			if n > 0 then lines[#lines + 1] = format(L["RANKS_UNLABELLED"], n) end
+		end
 		local list = GK.Rules.All()
 		lines[#lines + 1] = format(L["SETUP_ROSTER_RULES"], #(list or {}))
 		-- the same change as a rule written here (9 Dec 2026): a macro packed under the old rules is disarmed, and
@@ -105,6 +132,16 @@ function Setup.Apply(db, data, merge)
 	end
 	if GK.Roster and GK.Roster.InvalidateReadyCounts then GK.Roster.InvalidateReadyCounts() end
 	if GK.DemoteFrame and GK.DemoteFrame.Update then GK.DemoteFrame.Update() end
+	return lines
+end
+
+--- This GuildKeeper's own setup back, after a guildmate's push was withdrawn (Core/SyncCatalog.lua): its rules are kept
+--- whatever ranks they were written under, and asked about where that is not the order now.
+function Setup.Restore(db, data)
+	restoring = true
+	local ok, lines = pcall(Setup.Apply, db, data, true)
+	restoring = false
+	if not ok then error(lines, 0) end
 	return lines
 end
 
@@ -141,7 +178,7 @@ function Setup:OnInit()
 	if GK.IsActive("kick") and (GK.IsActive("promote") or GK.IsActive("demote")) then
 		GK.Share.AddRole({
 			key = "roster", title = "SETUP_ROSTER_TITLE", needs = { "remove", "promote", "demote" },
-			collect = Setup.Collect, apply = Setup.Apply,
+			collect = Setup.Collect, apply = Setup.Apply, restore = Setup.Restore,
 		})
 	end
 	GK.Bus.Subscribe("helped", OnHelped)
@@ -153,7 +190,7 @@ local KickerRole = GK.NewModule("KickerSetup", "kick")
 function KickerRole:OnInit()
 	GK.Share.AddRole({
 		key = "kicker", title = "SETUP_KICKER_TITLE", needs = { "remove" },
-		collect = Only({ "kick" }, true), apply = Setup.ApplyPart,
+		collect = Only({ "kick" }, true), apply = Setup.ApplyPart, restore = Setup.Restore,
 	})
 end
 
@@ -161,6 +198,6 @@ local PromoterRole = GK.NewModule("PromoterSetup", "promote")
 function PromoterRole:OnInit()
 	GK.Share.AddRole({
 		key = "promoter", title = "SETUP_PROMOTER_TITLE", needs = { "promote", "demote" },
-		collect = Only({ "promote", "demote" }, false), apply = Setup.ApplyPart,
+		collect = Only({ "promote", "demote" }, false), apply = Setup.ApplyPart, restore = Setup.Restore,
 	})
 end

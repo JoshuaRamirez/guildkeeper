@@ -29,6 +29,7 @@ Bus.TOPICS = {
 	exceptions = { carries = "record, source: a timed kick exception was added, changed or removed (source \"local\" when made on this GuildKeeper, \"net\" when a guildmate's came in), so the sync can send it on (3.1.0-build.6)" },
 	sync = { carries = "what, id: the courier sync's catalog grew (\"topic\" or \"feature\", Core/SyncCatalog.lua), so the Sync screen redraws its rows (3.2.0)" },
 	departures = { carries = "record, source: a removal was filed, changed or cleared (source \"local\" when made on this GuildKeeper, \"share\" or \"net\" when it came from a setup or a guildmate), or a departure was filed or forgotten (record or nil, source \"quit\"), so the queue can drop the person and the sync send it on (2026-12-04, Data/Departures.lua)" },
+	bankline = { carries = "record: a line of the guild bank's logs (a deposit, a withdrawal, a move) was recorded for the first time (2026-12-23, Tracking/GoldLedger.lua), so the stock lists know what has arrived" },
 	helped = { carries = "act, name, helper: a guild helper's results taken in on the guild lead's GuildKeeper (removed, promoted, demoted), so the part that keeps the lists can follow (3.0.0)" },
 }
 

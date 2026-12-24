@@ -80,6 +80,96 @@ function R.Key(name)
 	return clean:lower()
 end
 
+--- A rank's name as a rule keeps it, or nil.
+local function RankText(v)
+	if type(v) ~= "string" or v == "" or #v > R.NAME_MAX then return nil end
+	return v
+end
+
+local function SameList(a, b)
+	if type(a) ~= "table" or type(b) ~= "table" or #a ~= #b then return a == b end
+	for i, v in ipairs(a) do if b[i] ~= v then return false end end
+	return true
+end
+
+--- The conditions with the names of the ranks they mean, from the guild's ranks now. Names that are there stay. `old`:
+--- the rule replaced. Where its rank condition has no names (written before 0.18.0) and is not changed, its numbers may
+--- be of the ranks before the last change: it then names the ranks of both orders, so nobody it spared loses that.
+local function Label(when, old)
+	local live = GK.RankOrder and GK.RankOrder.Live()
+	if type(when) ~= "table" or not live or when.rankNames or when.upToName then return when end
+	local out = GK.Schema.Copy(when)
+	local was = type(old) == "table" and type(old.when) == "table" and old.when or {}
+	local before = type(old) == "table" and not was.rankNames and not was.upToName and GK.RankOrder.NamesBefore(old.at) or nil
+	local index = GK.RankOrder.Index(live)
+	if type(out.ranks) == "table" then
+		if before and not SameList(was.ranks, out.ranks) then before = nil end
+		local seen, ranks, names = {}, {}, {}
+		local function Take(number, name)
+			if number and not seen[number] then
+				seen[number] = true
+				ranks[#ranks + 1], names[#names + 1] = number, name
+			end
+		end
+		for _, r in ipairs(out.ranks) do
+			Take(r, live[r])
+			if before and before[r] and index[before[r]] then Take(index[before[r]], before[r]) end
+		end
+		if #names == #ranks then out.ranks, out.rankNames = ranks, names end
+	elseif out.rankUpTo then
+		local name = before and was.rankUpTo == out.rankUpTo and before[out.rankUpTo]
+		if name and index[name] and index[name] > out.rankUpTo then out.rankUpTo = index[name] end
+		out.upToName = live[out.rankUpTo]
+	end
+	return out
+end
+
+--- The conditions with today's numbers for the ranks they name; one the guild no longer has keeps its old number.
+function R.Today(when)
+	if type(when) ~= "table" or not (when.rankNames or when.upToName) then return when end
+	local index = GK.RankOrder and GK.RankOrder.Index(GK.RankOrder.Live()) or {}
+	local out = GK.Schema.Copy(when)
+	for i, name in ipairs(out.rankNames or {}) do out.ranks[i] = index[name] or out.ranks[i] end
+	if out.upToName then out.rankUpTo = index[out.upToName] or out.rankUpTo end
+	return out
+end
+
+--- A rule's rank condition worked out against the guild's ranks once, for any number of members: the ranks it spares by
+--- number and by name. A rule without names, or with a name the guild no longer has, spares by its number too, now and in
+--- the order before: a mistake then keeps a member, never removes one.
+local function SparedRanks(rule, index)
+	local w = rule.when
+	local out = { numbers = {}, names = {} }
+	local before = GK.RankOrder and GK.RankOrder.NamesBefore(rule.at) or {}
+	if w.ranks then
+		for i, r in ipairs(w.ranks) do
+			local name = w.rankNames and w.rankNames[i]
+			if name then out.names[name] = true end
+			out.numbers[name and index[name] or r] = true
+			if not (name and index[name]) and before[r] then out.names[before[r]] = true end
+		end
+	else
+		local now = w.upToName and index[w.upToName]
+		out.upTo = now or w.rankUpTo
+		if not now then for i = 0, w.rankUpTo do if before[i] then out.names[before[i]] = true end end end
+	end
+	return out
+end
+
+--- Whether a member's rank is one of the conditions'. `pass`: a table the caller keeps while it asks about many members.
+local function RankHolds(rule, record, pass)
+	pass = pass or {}
+	pass.index = pass.index or GK.RankOrder and GK.RankOrder.Index(GK.RankOrder.Live()) or {}
+	local spared = pass[rule]
+	if not spared then
+		spared = SparedRanks(rule, pass.index)
+		pass[rule] = spared
+	end
+	local number = record.rankIndex
+	return spared.numbers[number or -1] == true or spared.names[record.rankName or ""] == true
+		or (spared.upTo ~= nil and type(number) == "number" and number <= spared.upTo)
+end
+
 --- The conditions, checked and cleaned: a new table, or nil and why (a locale key's words). At least one condition.
 function R.ValidateWhen(w)
 	if type(w) ~= "table" then return nil, L["EXRULE_NO_CONDITIONS"] end
@@ -102,17 +192,23 @@ function R.ValidateWhen(w)
 	end
 	if w.ranks ~= nil then
 		if type(w.ranks) ~= "table" or #w.ranks == 0 or #w.ranks > R.RANK_MAX + 1 then return nil, L["EXRULE_BAD_RANK"] end
-		local seen, list = {}, {}
-		for _, r in ipairs(w.ranks) do
+		local seen, list, names = {}, {}, {}
+		for i, r in ipairs(w.ranks) do
 			if not Int(r, 0, R.RANK_MAX) then return nil, L["EXRULE_BAD_RANK"] end
 			if not seen[r] then seen[r] = true list[#list + 1] = r end
+			names[r] = type(w.rankNames) == "table" and RankText(w.rankNames[i]) or nil
 		end
 		table.sort(list)
 		out.ranks, any = list, true
+		-- the ranks' names when the rule was written, in the same order (0.18.0): kept only when all are there
+		local named = {}
+		for i, r in ipairs(list) do named[i] = names[r] end
+		if #named == #list then out.rankNames = named end
 	end
 	if w.rankUpTo ~= nil then
 		if not Int(w.rankUpTo, 0, R.RANK_MAX) or out.ranks then return nil, L["EXRULE_BAD_RANK"] end
 		out.rankUpTo, any = w.rankUpTo, true
+		out.upToName = RankText(w.upToName)
 	end
 	for _, field in ipairs({ "note", "onote", "zone" }) do
 		if w[field] ~= nil then
@@ -250,7 +346,7 @@ function R.Put(spec, opts)
 	if type(old) == "table" and IsTime(old.at) and old.at >= at then at = old.at + 1 end
 	local by = opts.by or Me()
 	local rule, why = R.Validate({
-		name = spec.name, when = spec.when, reason = spec.reason, on = spec.on ~= false,
+		name = spec.name, when = Label(spec.when, old), reason = spec.reason, on = spec.on ~= false,
 		ends = type(spec.ends) == "number" and math.floor(spec.ends) or spec.ends or 0,
 		addedBy = type(old) == "table" and old.addedBy or by, addedAt = type(old) == "table" and old.addedAt or now,
 		by = by, at = at,
@@ -317,8 +413,9 @@ local function ShortKey(name)
 		or (type(name) == "string" and Trim(name):gsub("%-[^%-]*$", ""):lower() or nil)
 end
 
---- Whether a member (a census record) meets every condition. Returns true, or false and the first unmet one.
-function R.Matches(rule, record, now)
+--- Whether a member (a census record) meets every condition. Returns true, or false and the first unmet one. `pass`: a
+--- table to keep while asking about many members, so the ranks are worked out once.
+function R.Matches(rule, record, now, pass)
 	if type(rule) ~= "table" or type(record) ~= "table" or type(rule.when) ~= "table" then return false, "none" end
 	local w = rule.when
 	now = now or GK.Now()
@@ -331,14 +428,7 @@ function R.Matches(rule, record, now)
 		local level = tonumber(record.level) or 0
 		if (w.lvMin and level < w.lvMin) or (w.lvMax and level > w.lvMax) then return false, "level" end
 	end
-	if w.ranks then
-		local ok = false
-		for _, r in ipairs(w.ranks) do if r == record.rankIndex then ok = true break end end
-		if not ok then return false, "rank" end
-	end
-	if w.rankUpTo and not (type(record.rankIndex) == "number" and record.rankIndex <= w.rankUpTo) then
-		return false, "rank"
-	end
+	if (w.ranks or w.rankUpTo) and not RankHolds(rule, record, pass) then return false, "rank" end
 	if w.note and not Contains(record.publicNote, w.note) then return false, "note" end
 	if w.onote and not Contains(record.officerNote, w.onote) then return false, "onote" end
 	if w.zone and not Contains(record.zone, w.zone) then return false, "zone" end
@@ -377,8 +467,9 @@ end
 --- The same, over a list of rules in force that the caller already holds (`R.Active`'s answer). A rules pass asks about
 --- every member, and `R.Active` copies and sorts the saved rules each time it is called (round 23, 18 Dec 2026).
 function R.SparesFrom(active, record, now)
+	active.pass = active.pass or {}
 	for _, rule in ipairs(active) do
-		if R.Matches(rule, record, now) then return rule end
+		if R.Matches(rule, record, now, active.pass) then return rule end
 	end
 	return nil
 end
@@ -391,8 +482,9 @@ function R.Preview(rule, guildKey, now)
 	if type(rule) ~= "table" or not R.ValidateWhen(rule.when) then return out end
 	local policy = GK.Policy
 	local context = policy and policy.Context and policy.Context(guildKey, now) or nil
+	local pass = {}
 	for _, record in ipairs(GK.Census.Current(guildKey)) do
-		if R.Matches(rule, record, now) then
+		if R.Matches(rule, record, now, pass) then
 			out.spares = out.spares + 1
 			out.names[#out.names + 1] = record.name
 			if context and GK.Config.Get("roster.kickEnabled") and not policy.ExclusionReason(record, context)
@@ -536,6 +628,7 @@ end
 --- The conditions as the line R.Parse reads back. `names` = true writes rank names (for reading), else indexes.
 function R.Render(when, names)
 	if type(when) ~= "table" then return "" end
+	when = R.Today(when)
 	local parts = {}
 	local function Rank(i)
 		if names and GK.Rules and GK.Rules.RankName then

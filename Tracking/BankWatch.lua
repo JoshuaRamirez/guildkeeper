@@ -42,12 +42,11 @@ select(2, ...).Loaded[#select(2, ...).Loaded + 1] = "Tracking/BankWatch.lua" -- 
 -- Kept per guild (GuildKeeperDB.bankWatch.guilds[guild]), each list capped:
 -- changes CHANGES_MAX, the balance MONEY_MAX, tab and rank changes HISTORY_MAX.
 
--- The guild lead's (capability "lead", 2026-12-21; a file of GuildKeeper_GM until then): its module is dormant, and
--- registers nothing, unless the lead setting is on (Data/Lead.lua).
+-- Capability "bankrecords" (2026-12-23): on with the guild lead setting and with GuildKeeper_Bank, dormant otherwise.
 local ADDON, GK = ...
 local L = GK.L
 
-local BankWatch = GK.NewModule("BankWatch", "lead")
+local BankWatch = GK.NewModule("BankWatch", "bankrecords")
 
 BankWatch.SLOTS = 98            -- MAX_GUILDBANK_SLOTS_PER_TAB, Blizzard_GuildBankUI.lua 1
 BankWatch.TABS = 8              -- MAX_GUILDBANK_TABS

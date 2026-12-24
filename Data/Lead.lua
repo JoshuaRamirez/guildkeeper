@@ -7,7 +7,7 @@ select(2, ...).Loaded[#select(2, ...).Loaded + 1] = "Data/Lead.lua" -- stamp
 -- addon's persistence mechanism". So the gold ledger, the guild records, the message of the day, the Discord claims
 -- and the exact join times are the core's modules of capability "lead" (Core/Core.lua GK.CAPABILITIES), dormant like
 -- every other feature, and one account-wide setting switches them on: `lead.on` in GuildKeeperDB, a checkbox on the
--- Interface page. The capability brings recruiting, welcoming, kick, promote and demote too, so the lead never loses
+-- Interface page. The capability brings recruiting, welcoming, kick, promote, demote and the bank too, so the lead never loses
 -- a feature to an unticked plugin box (his requirement of 2026-11-28, which GuildKeeper_GM's Keeper.lua met until
 -- now). The setting is read when the store loads, before OnInit (Core/Init.lua Start), so a change applies at the
 -- next /reload.

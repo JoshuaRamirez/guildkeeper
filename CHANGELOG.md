@@ -9,6 +9,64 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
 
 ## [Unreleased]
 
+### Added
+
+- **GuildKeeper Bank, a new plugin: the guild bank's stock.** Keep lists of what the guild bank should hold, each item
+  with how many and, if you want, the most one may cost. The Bank Stock page (`/gkeeper bank`, and a button on the
+  auction house and the guild bank) shows what is short, counting what you have bought and not put in yet. At the
+  auction house a Buy button says what the click costs, and nothing is bought without a click. What you spend is kept,
+  and one click at the guild bank takes that gold back. Guild lead mode switches it on too.
+
+### Fixed
+
+- **People who wanted a guild were filed as having said no.** "I've never been in a guild", "I was in a guild but it
+  died", "I want to be in a guild" and "tired of playing solo" now stay questions for you to answer. Nobody read as a
+  no is heard again, so each of these was a person lost.
+- **"Still waiting for an invite" from somebody who had said yes was taken for a no.** It counts as one only as a first
+  answer, where it means another guild's invite.
+
+## [0.18.0]
+
+### Added
+
+- **Roster rules know their ranks by name.** GuildKeeper saves the rank order with the rules. A rank added, removed,
+  renamed or moved is recognised, the rules keep acting on the same named ranks, and the guild master is told once.
+  A change that cannot be read for certain (two ranks that exchanged names, a removed rank) holds the rules it touches:
+  they propose nobody until their rank is chosen again. The "this rank and above" settings, the ranks never removed,
+  exception rules and the rank filters of the roster tabs follow as well.
+- **A repair for rules written before this version.** When the guild's records show that the ranks changed after the
+  rules were written, the Roster Rules page (and `/gkeeper rules ranks`) shows for each rule which rank it was written
+  for and which one it would act on now. One press repairs them all; nobody is proposed before that. Rules already set
+  right by hand are recognised when each names its ranks in its own title, and are not asked about.
+  Where the records do not show the ranks before, each rule can be corrected on its own.
+- **`/gkeeper sync status` and `/gk diag` say who has not taken a push, and why:** Take is off, refused, an error, an
+  older version, a rule that waits for its rank, on its way, or not online since.
+
+### Fixed
+
+- **Adding a guild rank moved every roster rule one rank up.** A rule to remove inactive Familiars then proposed
+  Neophytes, because rules held rank numbers only.
+- **Settings pushed while an officer was offline did not arrive.** They waited behind thousands of shared contacts, prices
+  and member numbers, at one message a second, and while any of those waited the settings were not compared at all. They
+  now go ahead of them: seven settings arrive in about half a minute (measured on a simulated guild), where none had
+  after an hour.
+- **An officer who recruits never got the guild master's roster rules.** A GuildKeeper with contacts of its own refused
+  them and reported them as taken. The guild master's roster rules are now taken; the officer's own come back when the
+  push is withdrawn. Recruiting and welcoming setups are still refused.
+- **An officer's GuildKeeper never uses roster rules sent by rank number.** Rules from a guild master on 0.17.0 or older
+  wait, and the page says so. Rules sent by name are used only where the officer's client shows the same rank order.
+- **Adding a guild rank was recorded as a change of rank for every member,** and dated. A rank that only gets another
+  number is no longer a change. The false dates become "at least since", and the false lines leave the rank history.
+- **Somebody removed with the kick macro could be recruited again until your next login.** The guild's event log, which
+  blocks removed people from being whispered, is now read right after each kick batch.
+- **A helper's results left out what the roster macros did.** Removals, promotions and demotions made with a macro are
+  now in the results for the guild lead, and every rank change says which rank it was to.
+- **"Joined: last 7 days" showed people who had joined long before.** A member shown as "before" a date was already in
+  the guild when GuildKeeper first looked, so the filter no longer takes that date for the day they joined.
+- **Promote, demote and kick macros: a later batch follows the roster.** Somebody who has left, or whose rank an officer
+  changed by hand, since the run was planned is left out and named in chat. Such a member was promoted or demoted one
+  step too far, and somebody gone from a kick batch made the rest of it count as refused.
+
 ## [0.17.0]
 
 ### Added

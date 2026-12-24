@@ -81,7 +81,7 @@ member as "in the guild at least since today".
 facts, the watch list, the settings panel, setup strings, recruiting, the roster rules and standings, the Remove,
 Promote and Demote pages, and the chat recorder. Each feature is **off until a plugin switches it on**:
 `GuildKeeper_Recruiter` (recruiting), `GuildKeeper_Welcomer` (greeting the people who join and the Welcomes page;
-everyone who joins, whoever invited them; with Recruiter its recruits are greeted once, through Recruiter), `GuildKeeper_Kicker` (the Remove page), `GuildKeeper_Promoter` (the Promote and
+everyone who joins, whoever invited them; with Recruiter its recruits are greeted once, through Recruiter), `GuildKeeper_Kicker` (the Remove page), `GuildKeeper_Bank` (the Bank Stock page: what the guild bank should hold, buying what is short, and the gold the bank owes for it), `GuildKeeper_Promoter` (the Promote and
 Demote pages; Kicker and Promoter both bring Roster Rules and Standings, once) and `GuildKeeper_Chat` (the chat
 recorder, in its own saved file). **Guild lead mode**, a checkbox on GuildKeeper's Interface page (off by default, for
 the whole account, applied at the next `/reload`), switches on every feature but chat, and also the guild lead's own pages:
@@ -203,6 +203,7 @@ and its Info button becomes **Flyer**, a one-whisper "take my flyer anyway" you 
 | `/gkeeper promoter` | open the Roster window on Promote: pick members, promote each one rank with one press; "Tick the due" picks who your promote rules propose |
 | `/gkeeper remover` | open the Roster window on Remove: pick members, remove each with one press; "Tick the inactive" picks who the inactive check proposes; the Kick list row marks people by hand (a name, or the ticked rows) and "Tick the marked" picks them (2.12.0) |
 | `/gkeeper kickqueue [add\|remove\|list\|log\|clear] [First Last -- reason]` (also `/gkeeper kq`) | open the Kick Queue tab on Remove (or list it in combat): queue or remove members in FIFO order with reasons, inspect completed kicks, or work the queue one click per kick |
+| `/gkeeper bank` | open the guild bank's stock: the lists, what is short, buying it at the auction house, and the gold the bank owes you (GuildKeeper Bank) |
 | `/gkeeper gold` (also `/gold`, `/goldledger`) | open the gold ledger for the guild bank tab (was GoldLedger) |
 | `/gkeeper gold letters [name or word]` (also `/gold letters`) | every letter your mailbox has shown, gold or not: the day first seen, sender, subject and what came with it, newest first (2.10.0) |
 | `/gkeeper gold bank [name or item]` (also `/gold bank`) | every deposit into the guild bank its logs have shown, gold and items: about when, who, and how much or what, newest first (2.11.0) |

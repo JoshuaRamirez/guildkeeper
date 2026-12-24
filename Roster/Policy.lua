@@ -128,6 +128,7 @@ function Policy.SetExempt(kind, value, exempt, guildKey, detail)
 	if kind == "ranks" then
 		if type(value) ~= "number" then return false end
 		rules.exemptRanks[value] = exempt and true or nil
+		rules.sent = nil
 		if GK.Roster and GK.Roster.InvalidateReadyCounts then GK.Roster.InvalidateReadyCounts() end
 		return true
 	end
@@ -135,6 +136,7 @@ function Policy.SetExempt(kind, value, exempt, guildKey, detail)
 	if type(value) ~= "string" or value == "" then return false end
 	local short = GK.SplitFullName(value)
 	if not short then return false end
+	rules.sent = nil
 	if not exempt then
 		rules.exemptNames[short:lower()] = nil
 		if GK.Roster and GK.Roster.InvalidateReadyCounts then GK.Roster.InvalidateReadyCounts() end
@@ -430,6 +432,9 @@ function Policy.Context(guildKey, now)
 		canDemote = GK.API.CanGuildDemote() and true or false,
 		canRemove = GK.API.CanGuildRemove() and true or false,
 		rules = Policy.Rules(guildKey),
+		-- the guild's ranks by number and by name: a census record read before the ranks changed is not judged (Matches)
+		rankNames = GK.RankOrder.Live(),
+		rankIndexes = GK.RankOrder.Index(GK.RankOrder.Live()),
 		-- Sampled once, alongside the permissions, and for the same reason: a
 		-- pass that re-read the rules per member could produce a verdict list
 		-- that was never true all at once.
@@ -716,6 +721,12 @@ local CHECKS = { LevelFits, PresenceFits, TimeServedFits, Policy.Outside, RepFit
 --- treats both the same -- nothing acts -- but the operator does not, and the
 --- standing (held versus quiet) is decided from this flag.
 function Policy.Matches(rule, record, context)
+	-- A record whose number does not have its name in the guild was read before the ranks changed: which rank its member
+	-- holds is known at the next roster read, not now.
+	local names, name = context.rankNames, record.rankName
+	if names and name and name ~= "" and names[record.rankIndex or -1] ~= name then
+		return false, L["RULE_RANK_STALE"], true
+	end
 	-- Source ranks. A nil set means every rank.
 	if (rule.ranks and not rule.ranks[record.rankIndex or -1]) or PastTarget(rule, record.rankIndex or 0) then
 		return false, L["RULE_WRONG_RANK"]
@@ -1180,6 +1191,7 @@ function Policy.EmptyCause(plan, action, guildKey)
 	-- management sliders stopped standing in for a remove rule.
 	if all == 0 then return L["EMPTY_NO_RULES"] end
 	if all > 0 and on == 0 then return L["EMPTY_RULES_OFF"] end
+	if #GK.Rules.For(action, guildKey) == 0 then return L["EMPTY_RANKS"] end
 
 	local counts = plan.counts[action] or {}
 	local held, excluded = counts[HELD] or 0, counts[EXCLUDED] or 0

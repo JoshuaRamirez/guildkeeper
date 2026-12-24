@@ -69,14 +69,18 @@ end
 --- his ladder as rules (2026-11-21), the sliders were taken off the panel and
 --- this path retired. The three on/off switches stay.
 
---- Every enabled rule for one action, in order.
+--- Every enabled rule for one action, in order. None while the rules' rank numbers do not mean the guild's ranks as they
+--- are now, and never a rule held for a rank that is gone (Roster/RankOrder.lua); no removal while a rank that is never
+--- removed from is gone.
 function Rules.For(action, guildKey)
-	local list = Rules.All(guildKey)
-	if not list then return {} end
+	local list, store = Rules.All(guildKey)
+	if not list or not store or #list == 0 or not GK.RankOrder.Stands(store, guildKey) then return {} end
+	if action == KICK and store.exemptLost then return {} end
+	list = store.list
 	local out = {}
 	for i = 1, #list do
 		local rule = list[i]
-		if rule.action == action and rule.enabled ~= false then out[#out + 1] = rule end
+		if rule.action == action and rule.enabled ~= false and not rule.lost then out[#out + 1] = rule end
 	end
 	return out
 end
@@ -181,7 +185,7 @@ end
 --- A false alarm costs one line of explanation; a missed conflict costs a
 --- silent first-match-wins, which is the failure this exists to prevent.
 function Rules.Overlap(a, b)
-	if a.action ~= b.action then return false end
+	if a.action ~= b.action or a.lost or b.lost then return false end
 	if a.toRank == b.toRank then return false end   -- same outcome, no conflict
 
 	-- Rank sets. A nil set means "every rank", which overlaps anything.
@@ -231,7 +235,10 @@ function Rules.Add(rule, guildKey)
 
 	local ok, why = Rules.Check(rule)
 	if not ok then return false, why end
+	local may, wait = GK.RankOrder.MayWrite(store, guildKey)
+	if not may then return false, wait end
 
+	store.sent = nil   -- changed here: no longer the set another computer sent
 	rule.id = store.nextId
 	store.nextId = store.nextId + 1
 	if rule.enabled == nil then rule.enabled = true end
@@ -294,18 +301,25 @@ end
 function Rules.Update(id, changes, guildKey)
 	local rule, index = Rules.Get(id, guildKey)
 	if not rule or not index then return false, L["RULE_NOT_FOUND"] end
+	local _, store = Rules.All(guildKey)
+	local may, wait = GK.RankOrder.MayWrite(store, guildKey)
+	if not may then return false, wait end
 
 	local candidate = GK.Schema.Copy(rule)
 	for key, value in pairs(changes) do
 		if value == Rules.CLEAR then candidate[key] = nil else candidate[key] = value end
 	end
 
-	local ok, why = Rules.Check(candidate)
+	-- (a held rule first gets the ranks it is given: until then its numbers are stand-ins, and only what is not a rank
+	-- can be checked)
+	candidate = GK.RankOrder.Rewrite(candidate, changes)
+	local ok, why = Rules.Check(GK.RankOrder.Probe(candidate))
 	if not ok then return false, why end
 
 	local list = Rules.All(guildKey)
 	if not list then return false, L["ROSTER_NO_GUILD"] end
 	list[index] = candidate
+	store.sent = nil
 	Rules.Changed(candidate.action)
 	return candidate
 end
@@ -317,9 +331,10 @@ Rules.CLEAR = setmetatable({}, { __tostring = function() return "<clear>" end })
 function Rules.Remove(id, guildKey)
 	local rule, index = Rules.Get(id, guildKey)
 	if not rule or not index then return false, L["RULE_NOT_FOUND"] end
-	local list = Rules.All(guildKey)
+	local list, store = Rules.All(guildKey)
 	if not list then return false, L["ROSTER_NO_GUILD"] end
 	table.remove(list, index)
+	store.sent = nil
 	Rules.Changed(rule.action)
 	return true
 end
@@ -328,6 +343,8 @@ function Rules.SetEnabled(id, enabled, guildKey)
 	local rule = Rules.Get(id, guildKey)
 	if not rule then return false, L["RULE_NOT_FOUND"] end
 	rule.enabled = enabled and true or false
+	local _, store = Rules.All(guildKey)
+	store.sent = nil
 	Rules.Changed(rule.action)
 	return rule
 end
@@ -407,10 +424,16 @@ end
 --- One line describing a rule, for chat and for the rule list.
 function Rules.Describe(rule)
 	local parts = {}
-	if rule.toRank then
+	if rule.lost then
+		-- held: the ranks it was written for, by name, one of which the guild no longer has
+		if rule.lost.to then parts[1] = format(L["RULE_TO_RANK"], rule.lost.to) end
+		if rule.lost.from then parts[#parts + 1] = format(L["RULE_FROM_RANKS"], table.concat(rule.lost.from, ", ")) end
+		parts[#parts + 1] = #rule.lost.missing > 0
+			and format(L["RULE_RANK_GONE"], table.concat(rule.lost.missing, ", ")) or L["RULE_RANK_DOUBT"]
+	elseif rule.toRank then
 		parts[#parts + 1] = format(L["RULE_TO_RANK"], Rules.RankName(rule.toRank))
 	end
-	if rule.ranks and next(rule.ranks) then
+	if not rule.lost and rule.ranks and next(rule.ranks) then
 		local from = {}
 		for rankIndex in pairs(rule.ranks) do from[#from + 1] = rankIndex end
 		table.sort(from)
@@ -540,6 +563,8 @@ function Rules.InstallLadder(guildKey, now)
 	if store.ladder then return false, L["LADDER_ALREADY"] end
 	local wanted, missing = Rules.LadderRules()
 	if not wanted then return false, format(L["LADDER_NO_RANK"], missing) end
+	local may, wait = GK.RankOrder.MayWrite(store, guildKey)
+	if not may then return false, wait end
 	for _, rule in ipairs(wanted) do
 		local ok, why = Rules.Check(rule)
 		if not ok then return false, why end
@@ -570,6 +595,7 @@ function Rules.InstallLadder(guildKey, now)
 			made = made + 1
 		end
 	end
+	store.sent = nil
 	store.ladder = { version = Rules.LADDER_VERSION, at = now or GK.Now(), before = before,
 	                 made = made, kept = kept }
 	Rules.Changed(KICK)
@@ -582,10 +608,12 @@ function Rules.UndoLadder(guildKey)
 	local list, store = Rules.All(guildKey)
 	if not list or not store then return false, L["ROSTER_NO_GUILD"] end
 	if not store.ladder then return false, L["LADDER_NOT_INSTALLED"] end
+	local may, wait = GK.RankOrder.MayWrite(store, guildKey)
+	if not may then return false, wait end
 	local before = store.ladder.before or {}
 	for i = #list, 1, -1 do list[i] = nil end
 	for i = 1, #before do list[i] = GK.Schema.Copy(before[i]) end
-	store.ladder = nil
+	store.ladder, store.sent = nil, nil
 	-- every action: the copy put back holds demote rules too, and a rule written since is gone (round 2)
 	Rules.Changed(KICK)
 	Rules.Changed(PROMOTE)

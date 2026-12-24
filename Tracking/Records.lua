@@ -20,11 +20,10 @@ select(2, ...).Loaded[#select(2, ...).Loaded + 1] = "Tracking/Records.lua" -- st
 -- remembers the newest time it dropped (its floor), so a dropped line still in
 -- the server's log is not read back in.
 
--- The guild lead's (capability "lead", 2026-12-21; a file of GuildKeeper_GM until then): its module is dormant, and
--- registers nothing, unless the lead setting is on (Data/Lead.lua).
+-- Capability "bankrecords" (2026-12-23): on with the guild lead setting and with GuildKeeper_Bank, dormant otherwise.
 local ADDON, GK = ...
 
-local Records = GK.NewModule("Records", "lead")
+local Records = GK.NewModule("Records", "bankrecords")
 
 local HOUR, DAY = 3600, 86400
 

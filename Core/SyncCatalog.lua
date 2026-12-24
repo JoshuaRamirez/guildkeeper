@@ -269,7 +269,22 @@ Sync.SETUP_LEAF = { roster = "rosterSetup", kicker = "kickerSetup", promoter = "
 --- whole-setup features, applied by the same code a pasted setup string is, without the private lists.
 local function RoleFeature(role)
 	local leaf = Sync.SETUP_LEAF[role.key] or "setup"
+	--- Whether the guild master's roster rules are coming in: an officer who recruits has contacts of his own, and those
+	--- say nothing about whose roster rules hold. Until 0.18.0 they kept every push of the rules out (Share.MayTakeSetup),
+	--- so an officer with one contact never had the guild master's rules. His own come back when the push is withdrawn.
+	--- (`from` nil: the courier puts this GuildKeeper's own setup back.)
+	local function GuildMastersRules(from)
+		if not Sync.SETUP_LEAF[role.key] then return false end
+		if from == nil then return true end
+		local m = GK.Net.Member(from)
+		return m ~= nil and m ~= false and tonumber(m.rankIndex) == 0
+	end
 	return {
+		-- what stands between the rules taken and their use here, for the pusher's Sync page (Courier: ScanAcks)
+		state = Sync.SETUP_LEAF[role.key] and function() return GK.RankOrder and GK.RankOrder.State() end or nil,
+		byName = Sync.SETUP_LEAF[role.key] ~= nil or nil,   -- needs 0.18.0 on the taker's side
+		-- not between a change of the guild's ranks and the look at it, nor before the ranks are known (Courier: Ready)
+		ready = Sync.SETUP_LEAF[role.key] and function() return GK.RankOrder == nil or GK.RankOrder.Settled() end or nil,
 		id = "gk.setup." .. role.key, addon = "GuildKeeper", title = role.title, group = "setup",
 		-- a pin on either name holds against a push under either (a pin made on 0.2.0 is saved under "setup")
 		samePin = leaf ~= "setup" and { setup = true, [leaf] = true } or nil,
@@ -281,18 +296,19 @@ local function RoleFeature(role)
 			-- F6 (the sync wiring diagram, 9 Dec 2026): a pushed setup passes the same history check as a pasted
 			-- one (Share.MayTakeSetup), so a push cannot replace the settings of a GuildKeeper with years of its own
 			-- contacts. A refusal is an answer: the push stays taken and is not tried again; the Sync log says why.
-			local may = GK.Share.MayTakeSetup(GK.db)
+			local may = GuildMastersRules(from) or GK.Share.MayTakeSetup(GK.db)
 			if not may then
 				local log = GK.SyncLog and GK.SyncLog.live
 				if log and log.on then log.Add("refused", nil, "E", "settings", "setup-history", "gk.setup." .. role.key) end
-				return false
+				return false, "history"
 			end
 			-- a raise goes on to the courier, which then does not mark the push taken (tried again next time).
 			-- The lists are dropped here too: a 3.2.0 pusher's record still carries them; and the level bands, which
 			-- a pusher before 0.10.3 still sends.
 			local settings, hadBands = Settings(value)
 			if hadBands then LogLocalOnly(from) end
-			role.apply(GK.db, settings)
+			local put = from == nil and role.restore or role.apply
+			put(GK.db, settings)
 			GK.Bus.Changed()
 			return true
 		end,

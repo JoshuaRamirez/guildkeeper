@@ -13,7 +13,8 @@ local Diagnostics = GK.NewModule("Diagnostics")
 --- The capabilities in a fixed order, for the lines and the tests.
 -- "messages" and "welcoming" (2026-11-30, GuildKeeper_Welcomer) at the end, so the lines before them keep their order.
 -- "lead" (2026-12-21, the guild lead setting: Data/Lead.lua) after them, for the same reason.
-Diagnostics.ORDER = { "recruiting", "roster", "kick", "promote", "demote", "chat", "messages", "welcoming", "lead" }
+Diagnostics.ORDER = { "recruiting", "roster", "kick", "promote", "demote", "chat", "messages", "welcoming", "lead",
+	"bankrecords", "bank" }
 
 -- ---------------------------------------------------------------------------
 -- Timings (3.1.0-build.6): what the sync and the Roster bar spend, and the slowest of it
@@ -98,6 +99,10 @@ function Diagnostics.SyncLines()
 		local p = peers[i]
 		lines[#lines + 1] = format(L["DIAG_SYNC_PEER"], tostring(p.name), tostring(p.version or "?"),
 			tonumber(p.rankIndex) or -1, math.floor(math.max(0, now - (p.lastSeen or now))))
+	end
+	-- per setting pushed from here: who took it, and who did not and why
+	for _, line in ipairs(GK.SyncFrame and GK.SyncFrame.PushLines and GK.SyncFrame.PushLines() or {}) do
+		lines[#lines + 1] = line
 	end
 	return lines
 end

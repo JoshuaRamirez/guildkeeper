@@ -38,12 +38,13 @@ select(2, ...).Loaded[#select(2, ...).Loaded + 1] = "Tracking/GoldLedger.lua" --
 --
 -- Guides/AddonDevelopment.md §1n and Guides/GuildBank.md have the sources.
 
--- The guild lead's (capability "lead", 2026-12-21; a file of GuildKeeper_GM until then): its module is dormant, and
--- registers nothing, unless the lead setting is on (Data/Lead.lua).
+-- Capability "bankrecords" (2026-12-23): on with the guild lead setting and with GuildKeeper_Bank, dormant otherwise.
+-- The mailbox and trade half (gifts, letters) is the guild lead's alone: with the bank's addon only, nothing of the
+-- mailbox is read (Ledger.GiftsOn).
 local ADDON, GK = ...
 local L = GK.L
 
-local Ledger = GK.NewModule("GoldLedger", "lead")
+local Ledger = GK.NewModule("GoldLedger", "bankrecords")
 
 -- The client, through GK.API; the suite swaps in a fake (Tests/gold.lua).
 GK.BindAPI("GetMoney", { "GetMoney" }, function() return 0 end)
@@ -743,6 +744,18 @@ end
 
 local function readable(v) return Records().Readable(v) end
 
+--- Runs `record`, which hands each record it makes to the function it is given, then publishes each on the bus
+--- ("bankline"): after the whole read, when every record has its time.
+local function announced(record)
+	local made = {}
+	local added = record(function(r)
+		made[#made + 1] = r
+		return r
+	end)
+	for _, r in ipairs(made) do GK.Bus.Publish("bankline", r) end
+	return added
+end
+
 -- lines: a list of log lines read now, each { kind, who, amount | item, count,
 -- tab, age, slack }. Records each deposit not recorded yet; returns how many
 -- were new. Lines of any other type are left to RecordBankLog.
@@ -751,10 +764,12 @@ function Ledger.RecordDeposits(lines, now)
 	for _, x in ipairs(lines) do
 		if (x.type or "deposit") == "deposit" then deposits[#deposits + 1] = x end
 	end
-	return Records().RecordLog(Ledger.db, "bankDeposits", "bankFloor", Ledger.BANK_MAX, deposits, now, depositKey,
-		function(x)
-			return { kind = x.kind, who = x.who, amount = x.amount, item = x.item, count = x.count, tab = x.tab }
-		end)
+	return announced(function(new)
+		return Records().RecordLog(Ledger.db, "bankDeposits", "bankFloor", Ledger.BANK_MAX, deposits, now, depositKey,
+			function(x)
+				return new({ kind = x.kind, who = x.who, amount = x.amount, item = x.item, count = x.count, tab = x.tab })
+			end)
+	end)
 end
 
 -- ---------------------------------------------------------------------------
@@ -799,11 +814,13 @@ function Ledger.RecordBankLog(lines, now)
 	for _, x in ipairs(lines) do
 		if x.type and x.type ~= "deposit" then rest[#rest + 1] = x end
 	end
-	return Records().RecordLog(Ledger.db, "bankLog", "bankLogFloor", Ledger.BANK_LOG_MAX, rest, now, logKey,
-		function(x)
-			return { type = x.type, kind = x.kind, who = x.who, amount = x.amount, item = x.item, count = x.count,
-				tab = x.tab, tab2 = x.tab2 }
-		end, LOG_NAMES)
+	return announced(function(new)
+		return Records().RecordLog(Ledger.db, "bankLog", "bankLogFloor", Ledger.BANK_LOG_MAX, rest, now, logKey,
+			function(x)
+				return new({ type = x.type, kind = x.kind, who = x.who, amount = x.amount, item = x.item, count = x.count,
+					tab = x.tab, tab2 = x.tab2 })
+			end, LOG_NAMES)
+	end)
 end
 
 -- Every line the logs hold now. A log the server has not sent reads as empty.
@@ -1201,7 +1218,7 @@ end
 
 function Ledger.CheckTabCost()
 	local a = api()
-	if not (a.GetGuildBankTabCost and a.GetNumGuildBankTabs) then return end
+	if not (Ledger.GiftsOn() and a.GetGuildBankTabCost and a.GetNumGuildBankTabs) then return end
 	local cost, n = a.GetGuildBankTabCost(), a.GetNumGuildBankTabs()
 	if Ledger.AdoptClientTabCost(cost, n) then
 		GK.Print(L["GOLD_GOAL_FROM_BANK"], Ledger.FormatMoney(cost))
@@ -1209,9 +1226,12 @@ function Ledger.CheckTabCost()
 	end
 end
 
-Ledger.EVENTS = {
+--- The mailbox and the trade window: the guild lead's only.
+Ledger.GIFT_EVENTS = {
 	"PLAYER_ENTERING_WORLD", "PLAYER_MONEY", "MAIL_INBOX_UPDATE",
 	"TRADE_SHOW", "TRADE_UPDATE", "TRADE_MONEY_CHANGED", "TRADE_ACCEPT_UPDATE", "TRADE_CLOSED",
+}
+Ledger.EVENTS = {
 	"GUILDBANK_UPDATE_TABS", "GUILDBANKLOG_UPDATE", "GUILDBANK_UPDATE_MONEY", "GUILDBANKBAGSLOTS_CHANGED",
 }
 
@@ -1251,6 +1271,9 @@ function Ledger.HandleEvent(event)
 		Ledger.QueryBankLogs(false, false)
 	end
 end
+
+--- Whether the gifts and letters are kept: the guild lead's install, not one with the bank's addon alone.
+function Ledger.GiftsOn() return GK.IsActive("lead") end
 
 function Ledger.InstallHooks()
 	local a = api()
@@ -1306,8 +1329,12 @@ function Ledger:OnEnable()
 	for _, event in ipairs(Ledger.EVENTS) do
 		GK.On(event, function() Ledger.HandleEvent(event) end)
 	end
-	GK.OnWindow("MailInfo", function() Ledger.HandleEvent("MAIL_SHOW") end)
 	GK.OnWindow("GuildBanker", function() Ledger.HandleEvent("GUILDBANKFRAME_OPENED") end,
 		function() Ledger.HandleEvent("GUILDBANKFRAME_CLOSED") end)
+	if not Ledger.GiftsOn() then return end
+	for _, event in ipairs(Ledger.GIFT_EVENTS) do
+		GK.On(event, function() Ledger.HandleEvent(event) end)
+	end
+	GK.OnWindow("MailInfo", function() Ledger.HandleEvent("MAIL_SHOW") end)
 	Ledger.InstallHooks()
 end

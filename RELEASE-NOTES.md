@@ -1,27 +1,22 @@
-## 0.17.0: large setups reach the guild, and quicker confirmations
+## 0.18.0: roster rules stay with their ranks, and pushed settings arrive
 
 ### New features
 
-- **Watch is a button on the person.** In the Candidate Queue, right-click a row, or press Watch in that person's whispers. A plain click only opens the whispers.
-- **Escape closes more windows.** The Candidate Queue, a person's whispers and the "New in GuildKeeper" window. Words typed and not sent are kept.
-- **Guild Records, Bank, is shorter.** With all tabs shown, each tab is one line with how much it holds, and a click opens it. The search box also finds what the bank holds now.
-- **Up to 120,000 people can be remembered,** where it was 80,000. Older contacts are saved in a compact form.
-- **Sync status says more.** Type /gkeeper sync status to see the size of each setup you push and how many records were confirmed in how many messages.
+- **Roster rules know their ranks by name.** Add, remove, rename or move a guild rank and your rules keep acting on the same named ranks. If a change can't be read for certain, the rule is held and proposes nobody until you choose its rank.
+- **Repair older rules with one press.** If your guild's ranks changed after your rules were written, the Roster Rules page shows which rank each rule was written for and which one it would act on now. Nobody is proposed until you decide. Rules you have already set right are not asked about.
+- **See who has not taken your settings, and why.** Type /gkeeper sync status.
 
 ### Bug fixes
 
-- **A large Welcomer setup never reached anybody.** With about 100 lines and as many retired ones it was too large to send. It now goes in parts, and a guildmate's GuildKeeper takes it only when all of it has arrived. Both sides need this version.
-- **Confirming member numbers could take three quarters of an hour,** one message a second. Many are now confirmed in one message.
-- **The Sync log named a guildmate for a setup that was too large to send.** It now names the setup, its size and the limit.
-- **A pushed Recruiter setup emptied your list of retired welcome lines.** It leaves them alone now.
-- **A helper's results no longer close a newer reply.** When somebody told a helper no and later asked you a question, that question was closed unseen.
-- **The guild bank was not watched.** Its gold, its contents and its logs were never recorded on this game client. All of it is recorded from the next visit on.
-- **The Kick Queue could queue the wrong member** when a name was typed with a reason after it.
-- **Asking not to be kicked is read more exactly.** "Until after Christmas" counts; "24/7" is no longer read as a date.
-- **Guild Finder applications that no longer wait were announced as new** at each login. Only those that wait for an answer are shown.
-- **A /who of your own could be taken for GuildKeeper's,** so a lead was dropped as "not found". Such an answer is left alone.
+- **Adding a guild rank moved every roster rule one rank up,** so a rule to remove one rank proposed the rank above it. Rules now follow the rank they name.
+- **Settings pushed while an officer was offline did not arrive.** They waited behind thousands of other records. They now arrive soon after both are online.
+- **An officer who recruits never got the guild master's roster rules.** They are taken now. The officer's own rules come back when the push is withdrawn.
+- **Adding a guild rank was recorded as a change of rank for every member.** It no longer is, and the false dates are marked as uncertain.
+- **Somebody removed with the kick macro could be recruited again** until your next login. They are blocked right after the batch now.
+- **"Joined: last 7 days" showed people who had joined long before.**
+- **Promote, demote and kick macros follow the roster.** Somebody who has left, or whose rank was changed by hand since the run was planned, is left out and named in chat.
 
 ### Known issues
 
-- Guildmates on an older GuildKeeper do not receive a setup sent in parts, and their member numbers are still confirmed one at a time, until they update.
-- Guild lead mode has been tested outside the game only. If a page is missing after /reload, tell an officer.
+- Every officer needs this version to use the guild master's roster rules. Rules from a guild master on an older version wait, and an officer on an older version gets none.
+- After a repair, dates of rank changes from before the repair are "at least since" and may be later than the real date.

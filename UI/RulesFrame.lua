@@ -69,6 +69,7 @@ local COLOUR_CAN    = "|cff40ff40"
 local COLOUR_CANNOT = "|cff808080"
 
 local frame, rows, slider, status, perms, form, moreBody, list, deleteButton, defaultsButton, ladderButton
+local repairButton, keepButton   -- the offer to repair the rules' ranks (Roster/RankOrder.lua)
 local compactFormHeight, fullFormHeight = 0, 0
 local listTop = 0           -- how far below the page's top the list starts
 local heights = {}          -- each rendered row's height, from its last paint
@@ -119,6 +120,18 @@ function UI.Rows(guildKey)
 	local rankCounts = GK.Census and GK.Census.RankCounts and GK.Census.RankCounts(guildKey) or {}
 	local out = {}
 
+	-- The guild's ranks changed before the rules knew their names (Roster/RankOrder.lua): what each rule was written
+	-- for, what it would do now, and nothing else until he has said which is right.
+	local offer = GK.RankOrder.Offer(guildKey)
+	if offer then
+		out[1] = { kind = "notice", text = L[offer.sure and "RANKS_OFFER" or "RANKS_OFFER_UNSURE"] }
+		for _, line in ipairs(offer.lines) do
+			out[#out + 1] = { kind = "notice", text = format(L[line.was and "RANKS_LINE" or "RANKS_LINE_UNSURE"],
+				line.name, line.was or line.now, line.now) }
+		end
+		return out
+	end
+
 	local function RuleRow(rule)
 		out[#out + 1] = {
 			kind = "rule", id = rule.id, rule = rule,
@@ -139,6 +152,16 @@ function UI.Rows(guildKey)
 		if here then
 			RuleRow(pending)
 			return true
+		end
+	end
+
+	-- Held for a rank that is gone: first, because each waits for him.
+	local gone = false
+	for i = 1, #rules do
+		if rules[i].lost then
+			if not gone then out[#out + 1] = { kind = "notice", text = L["RANKS_HELD_HEADER"] } end
+			gone = true
+			RuleRow(rules[i])
 		end
 	end
 
@@ -408,6 +431,23 @@ function UI.ToggleLadder()
 	return true
 end
 
+--- Answers the offer to repair the rules' ranks: `fix` writes them again for the ranks they were written for, or, where
+--- those are not known, holds each until its ranks are chosen; else they stay as they are.
+function UI.AnswerRanks(fix)
+	local offer = GK.RankOrder.Offer()
+	local ok, why
+	if fix then ok, why = GK.RankOrder.Repair() else ok, why = GK.RankOrder.Keep() end
+	if ok == false then
+		if SetStatus then SetStatus({ ok = false, text = tostring(why) }) end
+		return false, why
+	end
+	if fix and offer and not offer.sure then GK.Print(L["RANKS_HELD_ALL"])
+	elseif fix then GK.Print(L["RANKS_REPAIRED"], ok) end
+	if Refresh then Refresh() end
+	GK.Bus.Changed()
+	return true
+end
+
 -- The pushes that carry the rules (Roster/RosterSetup.lua, Core/SyncCatalog.lua RoleFeature).
 UI.RULE_SETUPS = { "gk.setup.roster", "gk.setup.kicker", "gk.setup.promoter" }
 
@@ -421,6 +461,9 @@ function UI.SourceLine(live, takeOn)
 	local mine = live.MyRank and live.MyRank()
 	if mine == nil or mine == 0 then return nil end
 	local from = live.state and live.state.appliedFrom
+	local _, store = GK.Rules.All()
+	if store and store.unlabelled then return format(L["RANKS_UNLABELLED"], store.unlabelled) end
+	if store and store.pending then return format(L["RANKS_PENDING"], store.pending) end
 	for _, id in ipairs(UI.RULE_SETUPS) do
 		if from and from[id] then return format(L["RULES_SOURCE_TAKEN"], tostring(from[id])) end
 	end
@@ -606,7 +649,17 @@ local loadedRule = nil
 
 --- A saved rule that changed elsewhere while its form is open and untouched: the form follows it. It used to keep
 --- the old values, and Save wrote them back over the change. Edits in progress are never replaced.
+--- And when the guild's ranks changed under an open form, its ranks are numbers of the order before: the form is filled
+--- again, edits or not, and says so. Returns true then.
 local function FollowSaved()
+	local live = selectedId and GK.RankOrder.Live()
+	if live and not GK.RankOrder.Same(draft.order, live) then
+		dirty, pending = false, nil
+		local saved = selectedId ~= DRAFT_ID and GK.Rules.Get(selectedId) or nil
+		if saved then UI.LoadForm(saved) else UI.Clear() end
+		SetStatus({ ok = false, text = L["RANKS_FORM_AGAIN"] })
+		return true
+	end
 	if dirty or not loadedRule or not selectedId or selectedId == DRAFT_ID then return end
 	local saved = GK.Rules.Get(selectedId)
 	if saved == loadedRule then return end
@@ -616,15 +669,17 @@ end
 --- Loads a saved rule into the draft, and the draft into the widgets.
 function UI.LoadForm(rule)
 	loadedRule = rule
-	draft = { action = rule.action or "promote", name = rule.name, toRank = rule.toRank,
+	-- a held rule shows the ranks the guild still has; the others are for him to pick
+	local ranks, toRank = GK.RankOrder.FormRanks(rule)
+	draft = { action = rule.action or "promote", name = rule.name, toRank = toRank,
 	          enabled = rule.enabled ~= false, ranks = {}, use = {},
-	          ranksMode = "all", levelsMode = "all" }
+	          ranksMode = "all", levelsMode = "all", order = GK.RankOrder.Live() }
 	if not draft.name then
 		draft.name = DefaultName(draft.action)
 		draft.autoName = true
 	end
-	for index in pairs(rule.ranks or {}) do draft.ranks[index] = true end
-	if next(draft.ranks) then draft.ranksMode = "selected" end
+	for index in pairs(ranks or {}) do draft.ranks[index] = true end
+	if next(draft.ranks) or (rule.lost and rule.lost.from) then draft.ranksMode = "selected" end
 	for _, clock in ipairs(CLOCKS) do
 		if rule[clock] then
 			draft[clock] = { value = rule[clock].value, unit = rule[clock].unit or "day" }
@@ -728,6 +783,7 @@ end
 --- warning, because the reason belongs next to the fields it is about.
 function UI.Save()
 	if not selectedId then SyncStatus() return false end
+	if FollowSaved() then return false end
 	local rule = UI.Draft()
 	local result = DraftStatus()
 	if not result.ok then SetStatus(result) return false end
@@ -919,7 +975,19 @@ local function Paint(row, item, nameWidth, rowWidth)
 	row.add:SetPoint("RIGHT", row, "RIGHT", -2, 0)
 	local height = ROW_HEIGHT
 
-	if item.kind == "rank" then
+	if item.kind == "notice" then
+		row.add:Hide()
+		row.toggle:Hide()
+		row:UnlockHighlight()
+		row.text:SetText("")
+		row.fullDetail = nil
+		row.detail:SetPoint("TOPLEFT", row, "TOPLEFT", 0, -5)
+		row.detail:SetWidth(math.max(120, rowWidth - 6))
+		row.detail:SetText(item.text)
+		row.detail:SetTextColor(unpack(COLOUR_BAD))
+		local tall = row.detail.GetStringHeight and row.detail:GetStringHeight() or 0
+		if type(tall) == "number" and tall > 0 then height = math.max(ROW_HEIGHT, math.ceil(tall) + LINE_PAD) end
+	elseif item.kind == "rank" then
 		row.addFor = item.addFor
 		row.add:Show()
 		row.toggle:Hide()
@@ -1046,6 +1114,7 @@ end
 
 Refresh = function()
 	if not frame or not frame:IsVisible() then return end
+	local offer = GK.RankOrder.Offer()
 	rendered = UI.Rows()
 	perms:SetText(UI.PermissionLine())
 	if fields.actionEnabled then
@@ -1069,7 +1138,13 @@ Refresh = function()
 		local installed = GK.Rules.Ladder() ~= nil
 		ladderButton:SetText(installed and L["LADDER_UNDO"] or L["LADDER_INSTALL"])
 		FitButtonWidth(ladderButton, 140, 16)
-		ladderButton:SetShown(not selectedId and (installed or GK.Rules.LadderFits()))
+		ladderButton:SetShown(not selectedId and not offer and (installed or GK.Rules.LadderFits()))
+	end
+	if repairButton and keepButton then
+		repairButton:SetText(L[offer and not offer.sure and "RANKS_ONE_BY_ONE" or "RANKS_FIX"])
+		FitButtonWidth(repairButton, 140, 16)
+		repairButton:SetShown(not selectedId and offer ~= nil)
+		keepButton:SetShown(not selectedId and offer ~= nil)
 	end
 	if not selectedId then SyncStatus() end
 	UI.Layout()
@@ -1559,7 +1634,11 @@ local function Build()
 	FitButtonWidth(defaultsButton, 140, 16)
 	ladderButton = Button(L["LADDER_INSTALL"], defaultsButton, function() UI.ToggleLadder() end)
 	FitButtonWidth(ladderButton, 140, 16)
-	frame.buttons = { save, cancel, deleteButton, defaultsButton, ladderButton }
+	repairButton = Button(L["RANKS_FIX"], ladderButton, function() UI.AnswerRanks(true) end)
+	keepButton = Button(L["RANKS_KEEP"], repairButton, function() UI.AnswerRanks(false) end)
+	repairButton:Hide()
+	keepButton:Hide()
+	frame.buttons = { save, cancel, deleteButton, defaultsButton, ladderButton, repairButton, keepButton }
 
 	status = GK.Style.Text(frame, "WARN")
 	status:SetHeight(StatusHeight())

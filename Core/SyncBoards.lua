@@ -255,7 +255,7 @@ Board.MAKERS = {
 				{ "Take box ticked", "Core/Courier.lua: elseif win and not c.TakeOn(f.id) then" },
 				{ "guild master's settings: only from him", "Core/Courier.lua: local kept, gone = WithoutGmOnlyNamed(f, win.v)" },
 				{ "not pinned here", "Core/Courier.lua: if PinnedPath(f, path) then" },
-				{ "setup: no years of history here", "Core/SyncCatalog.lua: local may = GK.Share.MayTakeSetup(GK.db)" },
+				{ "setup: no years of history here", "Core/SyncCatalog.lua: local may = GuildMastersRules(from) or GK.Share.MayTakeSetup(GK.db)" },
 			} })
 		d.Wire("Resolve:revert", "Feature:restore", "own values back", {}, { call = "Core/Courier.lua: local function Revert(f)",
 			checks = { { "still the pushed value", "Core/Courier.lua: local function Revert(f)" } } })

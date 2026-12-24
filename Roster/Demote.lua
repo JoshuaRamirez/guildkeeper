@@ -267,6 +267,25 @@ function Demote.FilterActive(filter)
 	return Demote.FormatFilter(filter) ~= ""
 end
 
+--- Whether a join date passes the filter's "Joined" choice. A floor (`since`: already there when GuildKeeper first
+--- looked, shown as "before <date>") only says they joined by then: it can show that somebody joined long enough ago,
+--- never that they joined today, this month or after a day.
+local function JoinedMatches(rec, filter, now)
+	local joined, at = filter.joined or "any", rec.joinedAt
+	if joined == "any" then return true end
+	if type(at) ~= "number" then return false end
+	if joined == "older30" then return at < now - 30 * DAY end
+	local floored = rec.joinGrade == "since"
+	if joined == "range" then
+		local day = date("%Y-%m-%d", at)
+		if filter.from ~= "" and (floored or day < filter.from) then return false end
+		return filter.to == "" or day <= filter.to
+	end
+	if floored then return false end
+	if joined == "today" then return at >= GK.DayStart(now) end
+	return at >= now - (joined == "7d" and 7 or 30) * DAY
+end
+
 --- Whether a roster record passes the filter. A filter on a date leaves out
 --- anyone whose date is unknown. `nextOrder` is read as the Promote page set
 --- it (Demote.NextText): 0 due, 1 held, nil no rule.
@@ -274,20 +293,7 @@ function Demote.Matches(rec, filter, now)
 	if not filter then return true end
 	if filter.online and not rec.online then return false end
 	if next(filter.ranks or {}) ~= nil and not filter.ranks[rec.rankIndex] then return false end
-	local joined = filter.joined or "any"
-	if joined ~= "any" then
-		local at = rec.joinedAt
-		if type(at) ~= "number" then return false end
-		if joined == "today" and at < GK.DayStart(now) then return false end
-		if joined == "7d" and at < now - 7 * DAY then return false end
-		if joined == "30d" and at < now - 30 * DAY then return false end
-		if joined == "older30" and at >= now - 30 * DAY then return false end
-		if joined == "range" then
-			local day = date("%Y-%m-%d", at)
-			if filter.from ~= "" and day < filter.from then return false end
-			if filter.to ~= "" and day > filter.to then return false end
-		end
-	end
+	if not JoinedMatches(rec, filter, now) then return false end
 	local need = LASTON_DAYS[filter.laston]
 	if need then
 		local days = rec.online and 0 or rec.offlineDays
@@ -552,7 +558,7 @@ local function NewList(action)
 		if action == "promote" then
 			if rec and rec.rankIndex < p.fromIndex then
 				Drop()
-				if GK.Helper then GK.Helper.Note("promoted", p.name, { rank = rec.rankName }) end
+				if GK.Helper then GK.Helper.Note("promoted", p.name, { rank = rec.rank }) end
 				if GK.Roster and GK.Roster.InvalidateReadyCounts then GK.Roster.InvalidateReadyCounts() end
 				return "done", rec
 			end
@@ -565,7 +571,7 @@ local function NewList(action)
 		end
 		if rec and rec.rankIndex > p.fromIndex then
 			Drop()
-			if GK.Helper then GK.Helper.Note("demoted", p.name, { rank = rec.rankName }) end
+			if GK.Helper then GK.Helper.Note("demoted", p.name, { rank = rec.rank }) end
 			if GK.Roster and GK.Roster.InvalidateReadyCounts then GK.Roster.InvalidateReadyCounts() end
 			return "done", rec
 		end
