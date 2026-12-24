@@ -29,8 +29,7 @@ local categoryID
 --- The setter deliberately re-reads on refusal. If the store rejects a value
 --- -- an invariant violation, say -- the control must snap back to reality
 --- rather than displaying a number the addon is not using.
-local function Bind(category, path, kind, label, tooltip, options)
-	local after = type(options) == "table" and options.after or nil
+local function Bind(category, path, kind, label, tooltip)
 	local Settings = _G.Settings
 	if not Settings or not Settings.RegisterProxySetting then return nil end
 
@@ -48,7 +47,6 @@ local function Bind(category, path, kind, label, tooltip, options)
 			if not ok and reason then
 				GK.Warn(reason)
 			end
-			if after then after() end
 		end)
 
 	return setting
@@ -87,14 +85,14 @@ end
 --- Every widget call is guarded. Dropdown construction is the part of the
 --- Settings API most likely to be restructured, and losing the whole panel to
 --- it would take every other control with it.
-local function BindChoice(category, path, label, tooltip, labelKey, options)
+local function BindChoice(category, path, label, tooltip, labelKey)
 	local Settings = _G.Settings
 	if not Settings or not Settings.CreateDropdown then return end
 
 	local rule = GK.Config.RULES[path]
 	if not rule or not rule.oneOf then return end
 
-	local setting = Bind(category, path, Settings.VarType.String, label, tooltip, options)
+	local setting = Bind(category, path, Settings.VarType.String, label, tooltip)
 	if not setting then return end
 
 	local function Options()

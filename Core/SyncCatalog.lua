@@ -826,7 +826,7 @@ function Sync.Start()
 		ep = {
 			clock = Clock, stats = net.stats, Drop = net.Drop, log = net.log,
 			Send = function(...) return GK.Net.Send(...) end,
-			Pending = function(target, prio) return net.Pending and net.Pending(target, prio) or 0 end,
+			Pending = function(target, prio, kind) return net.Pending and net.Pending(target, prio, kind) or 0 end,
 			online = function(name) return GK.Net.Online(name) end,
 			Subscribe = function(kind, fn)
 				kinds[#kinds + 1] = kind
@@ -941,7 +941,13 @@ end
 --- A settings feature's Push box (off withdraws my push).
 function Sync.SetPush(id, on)
 	Set("push", id, on and true or false)
-	if live then live.ScanSettings() end
+	-- a job, not in the click: a large setup is several records, and each is sealed (0.1 s and more apiece)
+	if live then
+		Runner().Add(function()
+			if live then live.ScanSettings() end
+			GK.Bus.Publish("sync")
+		end, "scan:settings")
+	end
 end
 --- A settings feature's Take box.
 function Sync.SetTake(id, on)

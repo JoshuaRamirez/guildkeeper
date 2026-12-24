@@ -45,6 +45,14 @@ local function RequestType()
 	return enum and enum.Guild or 1
 end
 
+--- Whether an application still waits for an answer. The client's list keeps the others too, each with its status
+--- (Enum.PlayerClubRequestStatus: approved, declined, joined, joined another, canceled), and its own window writes that
+--- beside the name (ClubFinderApplicantList.lua). A client that gives no status: waiting.
+local function IsWaiting(status)
+	local enum = _G.Enum and _G.Enum.PlayerClubRequestStatus
+	return status == nil or status == (enum and enum.None or 0) or status == (enum and enum.Pending or 1)
+end
+
 -- ---------------------------------------------------------------------------
 -- Reading
 -- ---------------------------------------------------------------------------
@@ -81,6 +89,17 @@ local function ToCandidate(info)
 	}
 end
 
+--- An application that no longer waits (withdrawn, answered elsewhere, joined another guild): its row leaves the queue,
+--- unless the person is there for another reason, and a later application of theirs is announced again.
+local function Settle(candidate)
+	local id = candidate.playerGUID or candidate.fullName
+	if id then seen[id] = nil end
+	local key = GK.Ledger.ResolveKey(candidate.guid, candidate.name, candidate.realm)
+	local row = key and GK.Queue.Get(key)
+	if row and row.source == "guildfinder" then return GK.Queue.Remove(key) end
+	return false
+end
+
 --- Reads the applicant list and surfaces anyone new.
 ---
 --- Reading is free, so this may be called on any event without weighing the
@@ -94,11 +113,13 @@ function Finder.Refresh()
 	if type(list) ~= "table" then return 0 end
 
 	applicants = {}
-	local fresh = 0
+	local fresh, settled = 0, false
 
 	for i = 1, #list do
 		local candidate = ToCandidate(list[i])
-		if candidate then
+		if candidate and not IsWaiting(list[i].requestStatus) then
+			settled = Settle(candidate) or settled
+		elseif candidate then
 			applicants[#applicants + 1] = candidate
 
 			local id = candidate.playerGUID or candidate.fullName
@@ -109,6 +130,7 @@ function Finder.Refresh()
 			end
 		end
 	end
+	if settled then GK.Controller.Notify() end
 
 	return fresh
 end

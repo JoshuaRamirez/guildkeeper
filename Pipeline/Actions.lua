@@ -281,7 +281,7 @@ Actions.Invite = Invite
 ---
 --- @return boolean ok, string|nil message
 function Actions.InviteNamed(input)
-	-- No invites on Forever (2.5.11); nothing there calls this any more.
+	-- where the client offers no guild invites (GK.InvitesOffered), nothing is sent
 	if not GK.InvitesOffered() then return false, nil end
 	if type(input) ~= "string" then return false, L["INVITE_USAGE"] end
 

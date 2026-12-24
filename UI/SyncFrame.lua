@@ -105,7 +105,27 @@ function UI.StatusLines()
 	local peers = 0
 	for _ in pairs(c.peers or {}) do peers = peers + 1 end
 	lines[2] = format(L["SYNC_STATUS_ON"], peers, UI.RecordCount(), c.pending or 0, c.relays or 0)
+	lines[3] = UI.AsksLine(c.asks)
 	return lines
+end
+
+--- What the confirmations cost this session: the records asked about and the messages it took, those that came from
+--- their writer first, and what was answered for others. Nil before there were any.
+function UI.AsksLine(a)
+	if not a or a.records + a.spared + a.answered == 0 then return nil end
+	return format(L["SYNC_ASKS"], a.records, a.frames, a.records / math.max(1, a.sent), a.spared, a.answered, a.answers)
+end
+
+--- The size of each setup I push against the limit, for /gkeeper sync status, or nil when I push none.
+function UI.SetupSizes()
+	local live = GK.Sync.Live()
+	local parts = {}
+	for _, spec in ipairs(GK.Sync.catalog.Features()) do
+		local size = spec.group == "setup" and live and live.sizes and live.sizes[spec.id]
+		if size then parts[#parts + 1] = format(L["SYNC_SETUP_SIZE"], GK.Sync.Title(spec), size) end
+	end
+	if #parts == 0 then return nil end
+	return format(L["SYNC_SETUP_SIZES"], GK.Courier.SETUP_MAX, table.concat(parts, "; "))
 end
 
 --- A data row's second line: its records and how many guildmates have it, and who may see it.
@@ -122,7 +142,7 @@ UI.PUSH_NAMES = 3   -- names a push's line lists before it only counts
 function UI.PushLine(spec)
 	local report = GK.Sync.PushReport and GK.Sync.PushReport(spec.id)
 	if not report then return nil end
-	if report.tooLarge then return format(L["SYNC_PUSH_TOO_LARGE"], report.tooLarge, GK.Courier.RECORD_MAX) end
+	if report.tooLarge then return format(L["SYNC_PUSH_TOO_LARGE"], report.tooLarge, GK.Courier.SETUP_MAX) end
 	local when = report.at and date("%Y-%m-%d %H:%M", report.at) or "?"
 	if report.took == 0 then return format(L["SYNC_PUSHED_NONE"], when) end
 	local names = {}
@@ -403,6 +423,8 @@ local function Words()
 		local word = (rest or ""):lower():match("^%s*(%a+)")
 		if word == "status" then
 			for _, line in ipairs(UI.StatusLines()) do GK.Print(line) end
+			local sizes = UI.SetupSizes()
+			if sizes then GK.Print(sizes) end
 			return
 		end
 		-- the sync log (2026-12-09): /gkeeper sync log opens it (log on / log off: the Keep logging box);

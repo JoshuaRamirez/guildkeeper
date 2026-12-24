@@ -26,6 +26,18 @@ GK.Clock = Clock
 
 Clock.MAX_AHEAD = 600   -- seconds a heard stamp may be ahead of my clock and still move it (the sync drops beyond that)
 
+-- The most digits a stamp's seconds and counter may have. A counter of twenty digits is past what a number holds
+-- exactly: one more is the same number, so every change made after hearing it would have had the same stamp.
+Clock.SECONDS_DIGITS = 11
+Clock.COUNTER_DIGITS = 9
+Clock.COUNTER_MAX = 10 ^ Clock.COUNTER_DIGITS - 1
+
+--- A counter past its longest goes on in the next second, which is later still: what this clock writes is always a
+--- stamp that every other clock takes.
+local function Carry(state)
+	if state.c > Clock.COUNTER_MAX then state.l, state.c = state.l + 1, 0 end
+end
+
 --- Orders two stamps: -1 when `a` is earlier, 1 when later, 0 when the same. A missing stamp is earliest.
 function Clock.Compare(a, b)
 	if a == nil and b == nil then return 0 end
@@ -47,9 +59,8 @@ end
 function Clock.Decode(text)
 	if type(text) ~= "string" or #text > 64 then return nil end
 	local t, c, w = text:match("^(%d+)%.(%d+)%.([^%.]+)$")
-	t, c = tonumber(t), tonumber(c)
-	if not t or not c or w == "" then return nil end
-	return { t = t, c = c, w = w }
+	if not t or #t > Clock.SECONDS_DIGITS or #c > Clock.COUNTER_DIGITS then return nil end
+	return { t = tonumber(t), c = tonumber(c), w = w }
 end
 
 --- Compares two wire stamps (strings) the same way.
@@ -75,6 +86,7 @@ function Clock.New(o)
 			state.l, state.c = pt, 0
 		else
 			state.c = state.c + 1
+			Carry(state)
 		end
 		state.seq = state.seq + 1
 		return { t = state.l, c = state.c, w = clock.writer }, state.seq
@@ -106,6 +118,7 @@ function Clock.New(o)
 			state.c = 0
 		end
 		state.l = l
+		Carry(state)
 		return true
 	end
 

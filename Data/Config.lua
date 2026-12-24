@@ -481,9 +481,9 @@ end
 
 --- Writes a setting, refusing anything that breaks a rule or an invariant.
 ---
---- The write is trialled on a shallow overlay first: invariants need a
---- complete candidate state to judge, and applying-then-reverting would leave
---- the store briefly invalid for anything reading concurrently.
+--- Invariants need a complete state to judge, so the value is written, judged
+--- and put back when one breaks. Nothing else runs in between: watchers are
+--- told only after the write is accepted.
 ---
 --- @return boolean ok
 --- @return string? reason -- localized and suitable for display
@@ -528,6 +528,27 @@ function Config.Set(path, value)
 	return true
 end
 
+--- Writes several settings, `{ [path] = value }`, each through Config.Set. One refused is tried again once others are
+--- in: two that limit each other (a shortest and a longest wait) are each checked against the other's present value,
+--- so 30-60 over 5-20 is refused or taken by which comes first. Ends when a pass writes nothing more.
+--- @return integer written
+--- @return table refused the paths refused, sorted
+function Config.SetMany(values)
+	local again, written = {}, 0
+	for path in pairs(values) do again[#again + 1] = path end
+	table.sort(again)
+	local before
+	repeat
+		before = written
+		local refused = {}
+		for _, path in ipairs(again) do
+			if Config.Set(path, values[path]) then written = written + 1 else refused[#refused + 1] = path end
+		end
+		again = refused
+	until #again == 0 or written == before
+	return written, again
+end
+
 --- Runs `fn(value, previous)` after every write that changes `path`, from any writer (round 2, 2026-12-05). The
 --- minimap button's switch was followed only at login, and the Roster bar's only from the panel's dropdown, so
 --- unticking one or typing /gk set left what was on screen as it was until a /reload. Once per `fn`.
@@ -539,8 +560,8 @@ function Config.Watch(path, fn)
 	list[#list + 1] = fn
 end
 
---- Restores one setting to its shipped default. Always succeeds for a known
---- path, since the defaults satisfy every invariant by construction.
+--- Restores one setting to its shipped default. Refused, as any write is, when the default breaks a check against
+--- another setting's present value (the longest wait's default is under a shortest wait raised past it).
 function Config.Reset(path)
 	local default = GetIn(GK.Schema.DEFAULTS, Split(path))
 	if default == nil then return false, format(L["CFG_UNKNOWN"], path) end

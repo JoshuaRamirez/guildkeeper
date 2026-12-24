@@ -816,7 +816,8 @@ end
 --- "Marked by Blades of Law on 2026-11-25." and the reason, for a row's tooltip.
 function Demote.MarkText(entry)
 	if not entry then return nil end
-	local day = type(entry.at) == "number" and date("%Y-%m-%d", entry.at) or "?"
+	local at = GK.KickQueue and GK.KickQueue.AddedAt(entry) or entry.at
+	local day = type(at) == "number" and date("%Y-%m-%d", at) or "?"
 	local text = format(L["KICKLIST_TIP_MARKED"], entry.by or "?", day)
 	if entry.reason then text = text .. " " .. format(L["KICKLIST_TIP_REASON"], entry.reason) end
 	return text

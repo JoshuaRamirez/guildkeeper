@@ -42,12 +42,13 @@ end
 --- Takes a Welcomer setup in: each setting through the settings store (a value its rules refuse is refused here
 --- too), each pool whole. Anything that is not a welcome setting is ignored. Returns the lines saying what changed.
 function Setup.Apply(db, data)
-	local refused, settings = {}, 0
+	local values = {}
 	for k, v in pairs(type(data.pipeline) == "table" and data.pipeline or {}) do
 		if IsWelcomeKey(k) and type(v) ~= "table" then
-			if GK.Config.Set("pipeline." .. k, v) then settings = settings + 1 else refused[#refused + 1] = "pipeline." .. k end
+			values["pipeline." .. k] = v
 		end
 	end
+	local settings, refused = GK.Config.SetMany(values)
 	local greetings = 0
 	for _, pool in ipairs(POOLS) do
 		local list = type(data.pools) == "table" and data.pools[pool.key]

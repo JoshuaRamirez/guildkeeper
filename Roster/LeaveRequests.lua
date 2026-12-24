@@ -44,6 +44,9 @@ Leave.DEFAULT_DAYS = 14
 Leave.MEDICAL_DAYS = 30
 --- A stated return further away than this is not believed (a typo, a year).
 Leave.MAX_AHEAD_DAYS = 365
+--- Two numbers with a slash and nothing before them that makes them a date ("10/10 guild", "cleared 9/10"): a date only
+--- this near.
+Leave.BARE_AHEAD_DAYS = 60
 --- Confidence: an ask with an absence; no ask, but a stated time with a strong absence, or in a letter with any absence
 --- of the writer's own ("im gonna be gone a few days"): nobody pays postage to say "brb" (a member's letter, 2026-12-22).
 Leave.HIGH, Leave.MEDIUM = 0.9, 0.6
@@ -61,6 +64,12 @@ local KICK = {
 local NEGATION = {
 	["don't"] = true, dont = true, ["do'nt"] = true, dnt = true, ["not"] = true, never = true, no = true,
 	["won't"] = true, ["shouldn't"] = true,
+}
+-- After a negation these make it consent, not an ask: "no problem if you kick me", "no worries, kick me", "I don't mind
+-- being kicked", "not a problem".
+local AT_EASE = {
+	problem = true, problems = true, prob = true, probs = true, worry = true, worries = true, issue = true, issues = true,
+	mind = true, biggie = true, ["matter"] = true,
 }
 local SELF_OBJECT = { me = true, us = true, myself = true, ourselves = true, my = true, our = true }
 local OTHER_OBJECT = { him = true, her = true, them = true, his = true, their = true }
@@ -101,6 +110,23 @@ local COUNTS = {
 }
 local UNITS = {
 	day = 1, days = 1, week = 7, weeks = 7, wk = 7, wks = 7, month = 30, months = 30, fortnight = 14,
+	year = 365, years = 365,
+}
+-- "my 6 month old", "once a year": a time, and none anybody is gone for.
+local AGE = { old = true, olds = true, yo = true }
+local HOW_OFTEN = { once = true, twice = true, times = true }
+-- A word before "6/15" that makes it a date however far off, and one before "christmas" that makes it a return.
+local DATE_LEAD = {
+	on = true, ["until"] = true, till = true, til = true, by = true, after = true, before = true, from = true, to = true,
+	through = true, thru = true, back = true, ["return"] = true, returning = true, around = true, about = true,
+	between = true, ["and"] = true,
+}
+local HOLIDAY_LEAD = {
+	["until"] = true, till = true, til = true, by = true, after = true, through = true, thru = true, over = true,
+	["for"] = true, past = true, around = true,
+}
+local HOLIDAYS = {
+	{ "christmas", 12, 25 }, { "xmas", 12, 25 }, { "new year", 1, 1 }, { "new years", 1, 1 }, { "new year's", 1, 1 },
 }
 local ORDINAL = { [""] = true, st = true, nd = true, rd = true, th = true }
 
@@ -151,6 +177,14 @@ local function Tokens(text)
 	return out
 end
 
+--- Whether the word at `i` denies what follows ("don't", "not"), and is not the start of "no problem", "not a problem".
+local function Negates(words, i)
+	if not NEGATION[words[i]] then return false end
+	local after = words[i + 1]
+	if after == "a" or after == "an" or after == "really" then after = words[i + 2] end
+	return not AT_EASE[after or ""]
+end
+
 --- The ask: "don't kick", "do not boot us", "not to be removed", "keep my spot". Returns true and "self" | "other" |
 --- nil (whom it asks for, when the words after the verb say: "me"/"us", or "him"/"her"/a name in `others`).
 function Leave.Ask(text, others)
@@ -160,7 +194,7 @@ function Leave.Ask(text, others)
 		if KICK[word] then
 			local negated = false
 			for j = math.max(1, i - 4), i - 1 do
-				if NEGATION[words[j]] then negated = true end
+				if Negates(words, j) then negated = true end
 			end
 			if negated then
 				asked = true
@@ -226,6 +260,38 @@ local function PastTense(text, s, e)
 	return text:sub(e + 1, e + 5):match("^%s*ago") ~= nil
 end
 
+--- 12/20, 12/20/26, 12/20/2026: each date like these goes to `Add`.
+local function SlashDates(text, base, Add)
+	-- Month first, as the client's English; a first number over 12 is a day. "24/7" is
+	-- "all the time", and was read as 24 July: an exception of seven months for somebody away three days (2026-12-23)
+	for s, a, b, y in text:gmatch("()%f[%d](%d%d?)/(%d%d?)/?(%d*)") do
+		local m, d = tonumber(a), tonumber(b)
+		if m > 12 and d <= 12 then m, d = d, m end
+		local year = tonumber(y)
+		if year and year < 100 then year = 2000 + year end
+		if year then
+			Add(EndOfDay(year, m, d))
+		elseif not (a == "24" and b == "7") then
+			local t, before = NearestYear(m, d, base), text:sub(1, s - 1)
+			local led = DATE_LEAD[before:match("(%a+)%s+$") or ""] or before:find("%d%s*%-%s*$")
+			if t and (led or t <= base + Leave.BARE_AHEAD_DAYS * DAY) then Add(t) end
+		end
+	end
+end
+
+--- Until christmas, after the new year.
+local function HolidayDates(text, base, Add)
+	-- not "merry christmas"
+	for _, holiday in ipairs(HOLIDAYS) do
+		local s, e = FindWord(text, holiday[1])
+		while s do
+			local before = text:sub(1, s - 1):gsub("%f[%a]the%s+$", "")
+			if HOLIDAY_LEAD[before:match("(%a+)%s+$") or ""] then Add(NearestYear(holiday[2], holiday[3], base)) end
+			s, e = FindWord(text, holiday[1], e + 1)
+		end
+	end
+end
+
 --- Every calendar date the text names, as the end of that day, from `base` (for the year and the weekday).
 local function DatesIn(text, base)
 	local dates = {}
@@ -234,14 +300,7 @@ local function DatesIn(text, base)
 	for y, m, d in text:gmatch("(%d%d%d%d)%-(%d%d?)%-(%d%d?)") do
 		Add(EndOfDay(tonumber(y), tonumber(m), tonumber(d)))
 	end
-	-- 12/20, 12/20/26, 12/20/2026 (month first, as the client's English; a first number over 12 is a day)
-	for a, b, y in text:gmatch("%f[%d](%d%d?)/(%d%d?)/?(%d*)") do
-		local m, d = tonumber(a), tonumber(b)
-		if m > 12 and d <= 12 then m, d = d, m end
-		local year = tonumber(y)
-		if year and year < 100 then year = 2000 + year end
-		Add(year and EndOfDay(year, m, d) or NearestYear(m, d, base))
-	end
+	SlashDates(text, base, Add)
 	-- Dec 20, December 20th
 	for word, d, suffix in text:gmatch("(%a+)%.?%s+(%d%d?)(%a*)") do
 		if MONTHS[word] and ORDINAL[suffix] then Add(NearestYear(MONTHS[word], tonumber(d), base)) end
@@ -250,9 +309,9 @@ local function DatesIn(text, base)
 	for d, suffix, word in text:gmatch("%f[%d](%d%d?)(%a*)%s+o?f?%s*(%a+)") do
 		if MONTHS[word] and ORDINAL[suffix] then Add(NearestYear(MONTHS[word], tonumber(d), base)) end
 	end
-	-- the 20th: the next one there is (this month's unless it is past; "the 31st" skips a month without one)
-	for d, suffix in text:gmatch("the%s+(%d%d?)(%a%a)%f[%A]") do
-		if ORDINAL[suffix] and suffix ~= "" then
+	-- the 20th: the next one there is (this month's unless it is past; "the 31st" skips a month without one); not "the 1st time"
+	for d, suffix, e in text:gmatch("the%s+(%d%d?)(%a%a)%f[%A]()") do
+		if ORDINAL[suffix] and suffix ~= "" and not text:find("^%s+time%f[%A]", e) then
 			local now = date("*t", base)
 			for later = 0, 2 do
 				local month = now.month + later
@@ -272,6 +331,7 @@ local function DatesIn(text, base)
 			Add(GK.DayStart(base, ahead + 1))
 		end
 	end
+	HolidayDates(text, base, Add)
 	if FindWord(text, "tomorrow") then Add(GK.DayStart(base, 2)) end
 	if text:find("next week", 1, true) then Add(base + 7 * DAY) end
 	if text:find("next month", 1, true) then Add(base + 30 * DAY) end
@@ -300,7 +360,10 @@ local function LongestIn(text)
 			unit = nxt
 		end
 		local days = n and unit and UNITS[unit] and n * UNITS[unit]
-		if days and days > 0 and not PastTense(text, tok.s, toks[j].e) and (not longest or days > longest) then
+		-- more than a year is no absence ("I am 45 years old, gone for a week"), and must not hide the one beside it
+		local other = days and (days > Leave.MAX_AHEAD_DAYS or AGE[toks[j + 1] and toks[j + 1].w or ""]
+			or HOW_OFTEN[toks[i - 1] and toks[i - 1].w or ""])
+		if days and days > 0 and not other and not PastTense(text, tok.s, toks[j].e) and (not longest or days > longest) then
 			longest = days
 		end
 	end
@@ -317,7 +380,7 @@ function Leave.ParseReturn(text, base)
 	if best then return best, "date" end
 
 	local longest = LongestIn(text)
-	if longest and longest <= Leave.MAX_AHEAD_DAYS then return base + longest * DAY, "duration" end
+	if longest then return base + longest * DAY, "duration" end
 	return nil
 end
 

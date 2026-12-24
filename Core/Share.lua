@@ -432,8 +432,11 @@ function Share.Import(text)
 	if not role then return false, { format(L["SHARE_PART_MISSING"], kind) } end
 	local may, why = Share.MayTakeSetup(db)
 	if not may then return false, { why } end
+	-- Begun first: what a role applies (its lists, its exceptions' time) is kept in the state Begin prepares.
+	local before = GK.Helper and GK.Helper.Keep()
 	if GK.Helper then GK.Helper.Begin(kind, payload) end
 	local ok, lines = pcall(role.apply, db, type(payload.role) == "table" and payload.role or {})
+	if not ok and GK.Helper then GK.Helper.Restore(before) end
 	if not ok then return false, { format(L["SHARE_APPLY_FAILED"], tostring(lines)) } end
 	local out = { format(L["SHARE_IMPORTED"], L[role.title] or kind, tostring(payload.from)) }
 	for _, line in ipairs(type(lines) == "table" and lines or {}) do out[#out + 1] = line end

@@ -345,6 +345,7 @@ local function BuildView(host, width, isShown, top)
 				v.rows[i]:Hide()
 			end
 		end
+		GK.Widgets.RenewTip(v.rows)
 
 		if selected then
 			v.toggle:Enable()
@@ -465,6 +466,6 @@ function UI.Dialogs() return BuildDialogs() end
 function UI:OnEnable()
 	GK.Bus.Subscribe("changed", RefreshAll)
 	UI.AttachLaunchers()
-	GK.On("MAIL_SHOW", UI.AttachLaunchers)
+	GK.OnWindow("MailInfo", UI.AttachLaunchers)
 	GK.On("TRADE_SHOW", UI.AttachLaunchers)
 end

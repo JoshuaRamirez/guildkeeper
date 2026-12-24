@@ -73,6 +73,22 @@ select(2, ...).Loaded[#select(2, ...).Loaded + 1] = "Core/Courier.lua" -- stamp
 -- removal of a record not held here, which is never asked for either (StaleVersion). The topic's saved state counts
 -- what went (`expired`, `expiredAt`) for the Data page.
 --
+-- A PUSH TOO LARGE FOR ONE RECORD (23 Dec 2026). The guild master's Welcomer setup had grown to 20,706 bytes, over
+-- RECORD_MAX, and was never sent. A push over RECORD_MAX now goes as PARTS: its encoded bytes cut into slices of
+-- SETUP_PART, each a record of the settings topic ("<feature>#<i>@<me>"), and a HEAD ("<feature>#set@<me>") that says
+-- how many there are, the hash of each and of the whole. A feature id holds no "#", so a GuildKeeper before this one
+-- reads none of these as a push (Winner there looks for "<feature>@"): it keeps and relays them unchanged, as it does
+-- the acknowledgements. Of a writer's two heads (the whole push "<feature>@<me>" and the set) the newer stamp counts
+-- (c.Head); a push that fits again goes back to the one record, and the set's head then says n = 0. A set is taken
+-- only when every part its head names is here, believed and exact; until then what was taken before stays. The seal,
+-- the acknowledgement (of the head's stamp) and the withdrawal work on these records as on any other.
+--
+-- ASKING MANY AT ONCE (23 Dec 2026). Confirming a pending record took one message each way, at one message a second:
+-- 47 minutes for 2,820 member numbers. Now the questions to one writer wait VERIFY_WAIT seconds, those the writer
+-- sends itself meanwhile are not asked, and the rest go many to a message (`l`, Courier.PackAsks), answered in one
+-- ("1" or "0" for each, in order). Only a writer whose GuildKeeper reads such lists gets one: every courier message
+-- says so (`vb`), and one not heard from yet is asked about a single record first, which every version answers.
+--
 -- CARRYING. A GuildKeeper keeps and passes on the topics of addons it does not have (Courier.CARRY_*: bounded), so an
 -- officer's GuildPolls results reach a member who has GuildPolls even when the only one online in between does not.
 
@@ -90,6 +106,23 @@ Courier.ANSWER_TURN = 300        -- realm seconds the same few answer a guildmat
                                  -- record only some guildmates hold reaches everyone on a lossy night
 Courier.VERIFY_GAP = 60          -- seconds before asking a writer about the same record again
 Courier.RECORD_MAX = 12000       -- bytes one record's encoded value may take (Net.MAX_CHUNKS caps a payload at ~15 KB)
+Courier.SETUP_PART = 4000        -- bytes of one part of a push over RECORD_MAX: one lost message costs one part
+Courier.SETUP_MAX = 60000        -- bytes a push may take in parts; past this it is not sent, and the Sync log names it
+Courier.VERIFY_WAIT = 2          -- seconds questions to a writer gather before they are sent
+Courier.VERIFY_DIRECT = 20       -- seconds after a writer's own message about a topic during which nothing is asked
+Courier.VERIFY_LATEST = 60       -- seconds a question waits on the writer's own sending at most (a small catch-up is over
+                                 -- by then; in a long one a list of questions is four times shorter than the records)
+Courier.VERIFY_FEW = 10          -- so few questions wait VERIFY_DIRECT at most: a push or a poll is believed soon
+Courier.VERIFY_PROBE = 10        -- seconds between looks at the questions still open to a writer
+Courier.VERIFY_SINGLES = 10      -- questions per look to a GuildKeeper that reads no lists: the game's one a second
+Courier.VERIFY_TRIES = 3         -- questions a writer leaves unanswered before waiting for their next hello
+Courier.VERIFY_PAGE = 2000       -- bytes one list of questions keeps under
+Courier.VERIFY_ITEMS = 200       -- records one list may ask about
+Courier.VERIFY_WINDOW = 4        -- lists out to one writer at a time: what the writer sends meanwhile is not asked
+Courier.VERIFY_OPEN = 8          -- lists out to all writers together
+Courier.VERIFY_TIMEOUT = 120     -- seconds after a list left this computer before it is asked again
+Courier.VERIFY_LATE = 64         -- lists given up on whose answer is still read when it comes
+Courier.SETUP_GAP = 20           -- seconds per part between two versions of a push in parts: what sending it takes
 Courier.CARRY_TOPICS = 24        -- topics of addons I do not have that I carry
 Courier.CARRY_RECORDS = 4000     -- records per carried topic
 Courier.BROADCAST_MAX = 24       -- a change of more records than this goes by hello and catch-up, not to the guild
@@ -115,6 +148,10 @@ function Courier.SealText(key, rec)
 	return "GKS1\n" .. tostring(key) .. "\n" .. tostring(rec.h) .. "\n" .. tostring(GK.Net.NameKey(rec.o)) .. "\n"
 		.. (rec.d and "x" or (GK.Share.Encode(rec.v) or ""))
 end
+
+--- The keys of a push sent in parts: its head, and part `i`.
+function Courier.SetKey(fid, writerKey) return fid .. "#set@" .. writerKey end
+function Courier.PartKey(fid, i, writerKey) return fid .. "#" .. i .. "@" .. writerKey end
 
 local Clock = GK.Clock
 
@@ -184,10 +221,55 @@ function Courier.Replaces(a, b)
 	return (b.p and not a.p) and true or false
 end
 
+--- Questions to one writer about one topic as one text: per record its key, stamp (without the writer, who is the one
+--- asked; the second left out when it is the last record's) and value hash. `items` { key, h, x }; takes them in
+--- order from `from` until the page is full. Returns the text, the items in it, and the index of the next one; a
+--- record that cannot be written so ends the page (alone, it returns nil: it is asked by itself).
+function Courier.PackAsks(items, writerKey, from)
+	local out, taken, size, lastT = {}, {}, 0, nil
+	local i = from or 1
+	while items[i] and #taken < Courier.VERIFY_ITEMS do
+		local item = items[i]
+		local s = Clock.Decode(item.h)
+		if not s or s.w ~= writerKey or Clock.Encode(s) ~= item.h or item.key:find("\n", 1, true)
+			or not (item.x == nil or (item.x ~= "" and item.x:match("^%w+$"))) then
+			break
+		end
+		local text = item.key .. "\n" .. (s.t == lastT and "" or string.format("%d", s.t)) .. "." .. s.c .. "\n"
+			.. (item.x or "") .. "\n"
+		if size > 0 and size + #text > Courier.VERIFY_PAGE then break end
+		out[#out + 1], taken[#taken + 1] = text, item
+		size, lastT = size + #text, s.t
+		i = i + 1
+	end
+	if #taken == 0 then return nil, nil, i end
+	return table.concat(out), taken, i
+end
+
+--- The questions of such a text back: { key, h, x } in order, or nil when it is not one (or asks about too many).
+function Courier.UnpackAsks(text, writerKey)
+	if type(text) ~= "string" or #text > Courier.VERIFY_PAGE * 2 then return nil end
+	local items, at, lastT = {}, 1, nil
+	while at <= #text do
+		local _, stop, key, t, n, x = text:find("^([^\n]*)\n(%d*)%.(%d+)\n(%w*)\n", at)
+		if not stop then return nil end
+		if t == "" then t = lastT end
+		if not t or #items >= Courier.VERIFY_ITEMS then return nil end
+		lastT = t
+		items[#items + 1] = { key = key, h = t .. "." .. n .. "." .. writerKey, x = x ~= "" and x or nil }
+		at = stop + 1
+	end
+	if #items == 0 then return nil end
+	return items
+end
+
 local function NewStats()
 	local s = { sent = {}, heard = {}, dropped = {}, topics = {}, peers = {}, relays = 0, maxHops = 0, taken = 0,
 		applied = 0, tombstones = 0, gced = 0, zombies = 0, pending = 0, verified = 0, forged = 0, settingsApplied = 0,
-		settingsRank = 0, settingsBox = 0, pinsKept = 0, scans = 0, stamped = 0, bytesOut = 0, expired = 0 }
+		settingsRank = 0, settingsBox = 0, pinsKept = 0, scans = 0, stamped = 0, bytesOut = 0, expired = 0,
+		-- the confirmations: questions sent (payloads, game messages, records), records in lists, those a list confirmed,
+		-- those that came another way before they were asked; and the answers given (records, payloads)
+		asks = { sent = 0, frames = 0, records = 0, listed = 0, confirmed = 0, spared = 0, answered = 0, answers = 0 } }
 	for _, kind in pairs(Courier.KINDS) do s.sent[kind] = 0; s.heard[kind] = 0 end
 	for _, reason in ipairs(Courier.DROPS) do s.dropped[reason] = 0 end
 	return s
@@ -235,6 +317,14 @@ function Courier.New(o)
 		able = {},        -- topic -> whether its addon could write records in when last asked, this session
 		raised = {},      -- feature .. "#" .. push stamp -> how often its apply raised this session
 		tooLarge = {},    -- feature -> the bytes of a push too large to send, as last collected
+		sizes = {},       -- feature -> the bytes of my push as last collected (/gkeeper sync status)
+		owned = {},       -- topic .. "\n" .. name -> the size already logged as too large to send (OwnDrop)
+		sets = {},        -- feature .. "@" .. writer -> { h, v }: a push in parts put together, by its head's stamp
+		asks = {},        -- writer's name key -> the questions to them still open (AskWriter)
+		late = {},        -- lists given up on, oldest first: { who, tag, list } (an answer still counts)
+		partsAt = {},     -- feature -> when its parts were last written (Courier.SETUP_GAP)
+		lists = {},       -- name key -> whether their GuildKeeper reads lists of questions (nil: not heard yet)
+		direct = {},      -- name key .. "\n" .. topic -> when they last sent me something about it themselves
 		lost = {},        -- topic .. "\n" .. key .. "\n" .. stamp -> true: an edit that lost, logged once (NoteLoss)
 	}
 	local stats = c.stats
@@ -316,6 +406,18 @@ function Courier.New(o)
 		return false, reason
 	end
 	c.Drop = Drop
+
+	--- Something of my own that is too large to send: no guildmate had a part in it, so the sync log names the thing and
+	--- its size and nobody else (Drop names whoever's message was handled last). Logged once per size, counted always.
+	local function OwnDrop(reason, topic, name, size)
+		Count(stats.dropped, "too-large")
+		TopicStats(topic).drops = TopicStats(topic).drops + 1
+		local tag = topic .. "\n" .. name
+		local log = c.ep.log
+		if c.owned[tag] == size or not (log and log.on) then return end   -- a log switched on later still gets its line
+		c.owned[tag] = size
+		log.Add("dropped", nil, Courier.KINDS.DELTA, topic, reason, name, size)
+	end
 
 	-- -----------------------------------------------------------------------
 	-- Topic state and digests
@@ -505,6 +607,7 @@ function Courier.New(o)
 	local function Envelope(extra)
 		extra.v = Courier.PROTOCOL
 		extra.g = o.guildKey()
+		extra.vb = 1   -- this GuildKeeper reads and answers lists of questions (an older one ignores the field)
 		return extra
 	end
 
@@ -536,7 +639,7 @@ function Courier.New(o)
 				stats.bytesOut = stats.bytesOut + (n or 1) * 240
 			end
 		end
-		return ok
+		return ok, n
 	end
 
 	local function Wire(key, rec)
@@ -700,6 +803,10 @@ function Courier.New(o)
 		if st.stale and floor > 0 and floor <= (st.away or 0) then st.stale = nil end
 	end
 
+	--- A catch-up about a topic is under way between this guildmate and me, or they sent records of their own: what they
+	--- wrote may be on its way, so nothing is asked of them for a moment (AskReady).
+	local function Direct(id, sender) c.direct[GK.Net.NameKey(sender) .. "\n" .. id] = c.ep.clock() end
+
 	local function MayAnswer(key)
 		local last = c.lastAnswer[key]
 		if last and c.ep.clock() - last < Courier.ANSWER_GAP then return false end
@@ -771,6 +878,7 @@ function Courier.New(o)
 						elseif (payload.w == 1 or Answerer(peerKey, id)) and MayHear(id, member) and not Busy(sender)
 							and MayAnswer(peerKey .. "#" .. id) then
 							SendBuckets(id, sender)
+							Direct(id, sender)
 						end
 					end
 				end
@@ -840,6 +948,7 @@ function Courier.New(o)
 			if payload.b[b] == same.buckets[b] and same.lists[b] then Confirm(st, same.lists[b]) end
 		end
 		NoteFloor(st, payload.f, id)
+		Direct(id, sender)
 		if Busy(sender) then return true end
 		local d = Digest(id)
 		FollowUp(id, sender, payload.b)
@@ -926,6 +1035,7 @@ function Courier.New(o)
 		end
 		Confirm(st, same)
 		NoteFloor(st, payload.f, id)
+		Direct(id, sender)
 		local newer, theyHaveNewer = CompareKeys(id, st, payload)
 		SendRecords(id, newer, "WHISPER", sender, GK.Net.PRIORITY.BULK)
 		if theyHaveNewer and not payload.rep then SendKeys(id, b, sender, true) end
@@ -1134,15 +1244,212 @@ function Courier.New(o)
 	end
 	c.NotePending = NotePending
 
+	-- a question about a record: a list of them only to a GuildKeeper that reads one (OnVerify)
+	local function Asked(item) c.lastVerify[item.id .. "#" .. item.key .. "#" .. item.h] = c.ep.clock() end
+
+	local function AskOne(item, q)
+		Asked(item)
+		local ok, n = Send(Courier.KINDS.VERIFY, { tp = item.id, k = item.key, h = item.h, x = item.x, q = 1 }, "WHISPER",
+			q.name, GK.Net.PRIORITY.NOW, item.id)
+		if ok then
+			local a = stats.asks
+			a.sent, a.frames, a.records = a.sent + 1, a.frames + (n or 1), a.records + 1
+		end
+	end
+
+	--- Whether another list may go to this writer: a few to each (one, while the last round went unanswered: a silent
+	--- writer does not keep the others waiting), and to all together.
+	local function RoomToAsk(q)
+		if q.out >= (q.tries > 0 and 1 or Courier.VERIFY_WINDOW) then return false end
+		local all = 0
+		for _, other in pairs(c.asks) do all = all + other.out end
+		return all < Courier.VERIFY_OPEN
+	end
+
+	--- Stops waiting for a list: asked again by whoever calls, but its answer still counts when it comes (the records
+	--- in it are compared again then, as for any answer).
+	local function GiveUp(who, q, tag)
+		c.late[#c.late + 1] = { who = who, tag = tag, list = q.lists[tag] }
+		if #c.late > Courier.VERIFY_LATE then table.remove(c.late, 1) end
+		q.lists[tag], q.out = nil, q.out - 1
+	end
+
+	--- Forgets the questions to a writer until their next hello (pendingBy).
+	local function StopAsking(who, q)
+		for tag in pairs(q.lists) do GiveUp(who, q, tag) end
+		c.asks[who] = nil
+	end
+
+	--- Asks again what was not answered in time. The time runs from when the last list left this computer: in combat
+	--- and in battlegrounds they wait in the queue (Net.hold), and behind other writers' lists too. A round of them is
+	--- one try, however many there were.
+	local function Overdue(who, q, now)
+		if q.out == 0 then return end
+		local queued = c.ep.Pending and c.ep.Pending(q.name, nil, Courier.KINDS.VERIFY) > 0
+		local again = false
+		for tag, list in pairs(q.lists) do
+			if queued then
+				list.at = now
+			elseif now - list.at > Courier.VERIFY_TIMEOUT then
+				again = true
+				for _, item in ipairs(list.items) do
+					local key = item.id .. "\n" .. item.key
+					q.items[key] = q.items[key] or item
+				end
+				GiveUp(who, q, tag)
+			end
+		end
+		if again then q.tries = q.tries + 1 end
+	end
+
+	--- Sends lists of questions about one topic while there is room for them (RoomToAsk). At HELLO's place in the
+	--- queue: behind a change made now, ahead of the catch-ups. The last buckets first: a catch-up sends the first ones
+	--- first, so what the writer is sending and what is asked meet in the middle, and little is both sent and asked.
+	local function AskLists(id, ready, who, q)
+		local at = {}
+		for _, item in ipairs(ready) do at[item] = Clock.Decode(item.h) or { t = 0, c = 0, w = "" } end
+		table.sort(ready, function(x, y)
+			local bx, by = Courier.Bucket(x.key), Courier.Bucket(y.key)
+			if bx ~= by then return bx > by end
+			local cmp = Clock.Compare(at[x], at[y])
+			if cmp ~= 0 then return cmp < 0 end
+			return x.key < y.key
+		end)
+		local i = 1
+		while ready[i] and RoomToAsk(q) do
+			local text, items, after = Courier.PackAsks(ready, who, i)
+			if not text or not items or #items == 1 then
+				AskOne(ready[i], q)
+				q.items[id .. "\n" .. ready[i].key] = nil
+				i = i + 1
+			else
+				c.askNumber = (c.askNumber or 0) + 1
+				local tag = string.format("%d.%d", o.now(), c.askNumber)
+				local ok, n = Send(Courier.KINDS.VERIFY, { tp = id, q = 1, b = tag, l = text }, "WHISPER", q.name,
+					GK.Net.PRIORITY.HELLO, id)
+				if not ok then return end
+				local a = stats.asks
+				a.sent, a.frames, a.records, a.listed = a.sent + 1, a.frames + (n or 1), a.records + #items, a.listed + #items
+				q.lists[tag] = { id = id, items = items, at = c.ep.clock() }
+				q.out = q.out + 1
+				for _, item in ipairs(items) do
+					q.items[id .. "\n" .. item.key] = nil
+					Asked(item)
+				end
+				i = after
+			end
+		end
+	end
+
+	--- What is still worth asking of what waits: by topic, without what is settled or replaced meanwhile, and without
+	--- what the writer may be sending me now (they sent something about the topic themselves a moment ago).
+	local function AskReady(who, q)
+		local open, ready, now = {}, {}, c.ep.clock()
+		for tag, item in pairs(q.items) do
+			local st = Topic(item.id)
+			local rec = st and st.rep[item.key]
+			if not (rec and rec.p and rec.h == item.h and rec.x == item.x) then
+				q.items[tag] = nil
+				if rec and not rec.p then stats.asks.spared = stats.asks.spared + 1 end
+			else
+				open[item.id] = open[item.id] or {}
+				table.insert(open[item.id], item)
+			end
+		end
+		for id, items in pairs(open) do
+			local direct = c.direct[who .. "\n" .. id]
+			local sending = direct and now - direct < Courier.VERIFY_DIRECT
+			local latest = #items <= Courier.VERIFY_FEW and Courier.VERIFY_DIRECT or Courier.VERIFY_LATEST
+			for _, item in ipairs(items) do
+				if not sending or now - item.at >= latest then
+					ready[id] = ready[id] or {}
+					table.insert(ready[id], item)
+				end
+			end
+		end
+		return ready
+	end
+
+	local AskLater
+
+	--- Sends what may be asked of one writer now, and looks again later while anything is open.
+	local function AskNow(who)
+		local q = c.asks[who]
+		if not q then return end
+		-- gone, or nothing answered for a while: asked again when they next say hello (pendingBy)
+		if not o.guildKey() or (c.ep.online and c.ep.online(q.name) == false) then
+			StopAsking(who, q)
+			return
+		end
+		local now = c.ep.clock()
+		Overdue(who, q, now)
+		if q.tries >= Courier.VERIFY_TRIES then
+			StopAsking(who, q)
+			return
+		end
+		-- (nothing can go now: what waits is not gone through)
+		if c.lists[who] == true and not RoomToAsk(q) then
+			AskLater(who, q, Courier.VERIFY_PROBE)
+			return
+		end
+		local singles = Courier.VERIFY_SINGLES
+		for id, ready in pairs(AskReady(who, q)) do
+			if c.lists[who] == true then
+				AskLists(id, ready, who, q)
+			elseif c.lists[who] == false then
+				for i = 1, math.min(#ready, singles) do
+					AskOne(ready[i], q)
+					q.items[id .. "\n" .. ready[i].key] = nil
+				end
+				singles = math.max(0, singles - #ready)
+			elseif not q.probed or now - q.probed >= Courier.VERIFY_PROBE then
+				-- not heard from yet: one question, which every version answers; what they send says the rest
+				q.probed, q.tries = now, q.tries + 1
+				AskOne(ready[1], q)
+				q.items[id .. "\n" .. ready[1].key] = nil
+			end
+		end
+		if next(q.items) == nil and q.out == 0 then
+			c.asks[who] = nil
+			return
+		end
+		AskLater(who, q, Courier.VERIFY_PROBE)
+	end
+	c.AskNow = AskNow
+
+	function AskLater(who, q, delay)
+		local after = o.after or c.ep.schedule
+		if q.timer or not after then return end
+		q.timer = true
+		after(delay, function()
+			q.timer = nil
+			if not c.stopped and c.asks[who] == q then AskNow(who) end
+		end)
+	end
+
+	--- Asks a pending record's writer whether they wrote it, when they are online: with the others waiting for them, a
+	--- moment later (at once where there is no timer).
 	local function AskWriter(id, key, rec, originMember)
-		if not (originMember and originMember.online) or GK.Net.NameKey(rec.o) == meKey then return end
+		local who = GK.Net.NameKey(rec.o)
+		if not (originMember and originMember.online) or not who or who == meKey then return end
 		local ask = id .. "#" .. key .. "#" .. rec.h
 		local last = c.lastVerify[ask]
 		if last and c.ep.clock() - last < Courier.VERIFY_GAP then return end
-		c.lastVerify[ask] = c.ep.clock()
-		Send(Courier.KINDS.VERIFY, { tp = id, k = key, h = rec.h, x = rec.x, q = 1 }, "WHISPER",
-			originMember.name or rec.o,
-			GK.Net.PRIORITY.NOW, id)
+		local item = { id = id, key = key, h = rec.h, x = rec.x, at = c.ep.clock() }
+		local q = c.asks[who]
+		if not (o.after or c.ep.schedule) then
+			AskOne(item, { name = originMember.name or rec.o })
+			return
+		end
+		if not q then
+			q = { items = {}, lists = {}, out = 0, tries = 0 }
+			c.asks[who] = q
+		end
+		q.name = originMember.name or rec.o
+		local waiting = q.items[id .. "\n" .. key]
+		if waiting and waiting.h == item.h and waiting.x == item.x then item.at = waiting.at end
+		q.items[id .. "\n" .. key] = item
+		AskLater(who, q, Courier.VERIFY_WAIT)
 	end
 	c.AskWriter = AskWriter
 
@@ -1249,7 +1556,10 @@ function Courier.New(o)
 		local spec = Spec(id)
 		local started = ms()
 		local taken = 0
+		local from = GK.Net.NameKey(sender)
 		for _, w in ipairs(payload.r) do
+			-- the writer sends its records itself: nothing about this topic is asked of them just now
+			if type(w) == "table" and GK.Net.NameKey(w.o) == from then Direct(id, sender) end
 			local result, why = Take(id, spec, st, w, sender, member)
 			if result == "taken" then taken = taken + 1 elseif why then Drop(why, id) end
 		end
@@ -1268,38 +1578,126 @@ function Courier.New(o)
 	-- VERIFY
 	-- -----------------------------------------------------------------------
 
+	--- Whether I wrote exactly this stamp and this value under this key.
+	local function Mine(st, key, h, x)
+		local rec = st and st.rep[key]
+		return rec ~= nil and rec.h == h and rec.x == x and GK.Net.NameKey(rec.o) == meKey and not rec.p
+	end
+
+	--- The writer's answer (the game vouches for who sent it) about one record I hold pending: believed from now on, or
+	--- taken out. Nothing when the record changed since. Returns whether it was settled as theirs.
+	local function Settle(id, key, h, x, from, yes)
+		local st = Topic(id)
+		if not st then return false end
+		local rec = st.rep[key]
+		if not (rec and rec.p and rec.h == h and rec.x == x and from == GK.Net.NameKey(rec.o)) then return false end
+		if yes then
+			rec.p, rec.z = nil, nil
+			Dirty(id, key)
+			stats.verified = stats.verified + 1
+			ApplyData(id, Spec(id), key, rec)
+			return true
+		end
+		st.rep[key] = nil
+		Dirty(id, key)
+		stats.forged = stats.forged + 1
+		Drop("forged", id)
+		return false
+	end
+
+	--- A list of questions, asked of me as the writer: one answer for all of them, "1" where I wrote exactly that
+	--- stamp and value and "0" where not; and of those, my own newer versions follow.
+	local function AnswerList(payload, sender)
+		local id = payload.tp
+		local items = Courier.UnpackAsks(payload.l, meKey)
+		if not items or type(payload.b) ~= "string" or #payload.b > 32 then return Drop("malformed") end
+		local st = Topic(id)
+		local answer, newer = {}, {}
+		for i, item in ipairs(items) do
+			local yes = Mine(st, item.key, item.h, item.x)
+			answer[i] = yes and "1" or "0"
+			local rec = st and st.rep[item.key]
+			if not yes and rec and not rec.p and GK.Net.NameKey(rec.o) == meKey then newer[#newer + 1] = item.key end
+		end
+		Send(Courier.KINDS.VERIFY, { tp = id, b = payload.b, a = table.concat(answer) }, "WHISPER", sender,
+			GK.Net.PRIORITY.NOW, id)
+		stats.asks.answered, stats.asks.answers = stats.asks.answered + #items, stats.asks.answers + 1
+		SendRecords(id, newer, "WHISPER", sender, GK.Net.PRIORITY.BULK)
+		return true
+	end
+
+	--- The list this answers: one still open to them, or one given up on. Returns it, and closes it when `close`.
+	local function ListOf(from, tag, close)
+		local q = c.asks[from]
+		if q and q.lists[tag] then
+			local list = q.lists[tag]
+			if close then q.lists[tag], q.out, q.tries = nil, q.out - 1, 0 end
+			return list
+		end
+		for i, late in ipairs(c.late) do
+			if late.who == from and late.tag == tag then
+				if close then
+					table.remove(c.late, i)
+					if q then q.tries = 0 end
+				end
+				return late.list
+			end
+		end
+	end
+
+	--- The answer to a list I sent: taken only from the one I asked, once, and only when it answers every record of it.
+	local function ListAnswered(payload, sender)
+		local from = GK.Net.NameKey(sender)
+		local list = ListOf(from, payload.b, false)
+		if not list or list.id ~= payload.tp then return true end   -- not asked, or answered before
+		if type(payload.a) ~= "string" or #payload.a ~= #list.items or payload.a:find("[^01]") then return Drop("malformed") end
+		ListOf(from, payload.b, true)
+		local yes = 0
+		for i, item in ipairs(list.items) do
+			if Settle(list.id, item.key, item.h, item.x, from, payload.a:sub(i, i) == "1") then yes = yes + 1 end
+		end
+		stats.asks.confirmed = stats.asks.confirmed + yes
+		local log = c.ep.log
+		if log and log.on and not log.cur.dropped then
+			log.cur.dropped = true   -- logged here, with its numbers, instead of as a plain message received
+			log.Add("received", sender, Courier.KINDS.VERIFY, list.id, "confirmed", yes, #list.items, log.cur.ver)
+		end
+		local spec = Spec(list.id)
+		if yes > 0 and spec and spec.kind == "settings" then c.ResolveSettings() end
+		c.AskNow(from)
+		return true
+	end
+
 	local function OnVerify(payload, sender, member)
 		local id, key, h, x = payload.tp, payload.k, payload.h, payload.x
+		local started = ms()
+		if type(id) == "string" and payload.b ~= nil then
+			if payload.q and not MayHear(id, member) then return Drop("private", id) end
+			local ok, why = (payload.q and AnswerList or ListAnswered)(payload, sender)
+			note("courier.verify", ms() - started)
+			return ok, why
+		end
 		if type(id) ~= "string" or type(key) ~= "string" or type(h) ~= "string" then return Drop("malformed") end
 		if x ~= nil and type(x) ~= "string" then return Drop("malformed") end
-		local st = Topic(id)
-		local rec = st and st.rep[key]
-		local started = ms()
 		if payload.q then
 			-- asked: I am the writer. Only someone who may see the topic is answered at all; yes when I wrote exactly
 			-- this stamp AND this value; otherwise no, and my own newer version follows.
 			if not MayHear(id, member) then return Drop("private", id) end
-			local mineToo = rec and rec.h == h and rec.x == x and GK.Net.NameKey(rec.o) == meKey and not rec.p
-			Send(Courier.KINDS.VERIFY, { tp = id, k = key, h = h, x = x, a = mineToo and 1 or 0 }, "WHISPER", sender,
+			local st = Topic(id)
+			local rec = st and st.rep[key]
+			local yes = Mine(st, key, h, x)
+			Send(Courier.KINDS.VERIFY, { tp = id, k = key, h = h, x = x, a = yes and 1 or 0 }, "WHISPER", sender,
 				GK.Net.PRIORITY.NOW, id)
-			if not mineToo and rec and not rec.p and GK.Net.NameKey(rec.o) == meKey then
+			stats.asks.answered, stats.asks.answers = stats.asks.answered + 1, stats.asks.answers + 1
+			if not yes and rec and not rec.p and GK.Net.NameKey(rec.o) == meKey then
 				SendRecords(id, { key }, "WHISPER", sender, GK.Net.PRIORITY.NOW)
 			end
-		elseif st and rec and rec.p and rec.h == h and rec.x == x and GK.Net.NameKey(sender) == GK.Net.NameKey(rec.o) then
-			-- answered, by the writer itself (the game vouches for who sent it)
-			if payload.a == 1 then
-				rec.p, rec.z = nil, nil
-				Dirty(id, key)
-				stats.verified = stats.verified + 1
-				local spec = Spec(id)
-				ApplyData(id, spec, key, rec)
-				if spec and spec.kind == "settings" then c.ResolveSettings() end
-			else
-				st.rep[key] = nil
-				Dirty(id, key)
-				stats.forged = stats.forged + 1
-				Drop("forged", id)
-			end
+		else
+			local from = GK.Net.NameKey(sender)
+			local q = c.asks[from]
+			if q then q.tries = 0 end
+			local spec = Spec(id)
+			if Settle(id, key, h, x, from, payload.a == 1) and spec and spec.kind == "settings" then c.ResolveSettings() end
 		end
 		note("courier.verify", ms() - started)
 		return true
@@ -1376,7 +1774,7 @@ function Courier.New(o)
 	local function DiffOne(id, spec, st, key, v, x, size, bytes, changed)
 		local rec = st.rep[key]
 		if not x or size > Courier.RECORD_MAX then
-			Drop("too-large", id)
+			OwnDrop(x and "record-too-large" or "not-data", id, key, size)
 		elseif rec and rec.k and not rec.d and rec.x ~= x then
 			-- kept before: the addon's own value is the one it kept (nothing to do), or it changed it since,
 			-- which is a change of mine like any other
@@ -1602,50 +2000,184 @@ function Courier.New(o)
 		return kept
 	end
 
-	--- My push records: one per settings feature whose Push box is on (key "<feature>@<me>"); a box switched off
-	--- withdraws mine (a removal). Then my acknowledgements of the pushes I took (ScanAcks). Returns how many were
-	--- stamped.
+	--- The record that speaks for a writer's push of a feature: the whole push or the head of one in parts, whichever
+	--- was stamped later (a withdrawal among them). Returns it, and whether it is the head of a set.
+	function c.Head(st, fid, writerKey)
+		local whole, set = st.rep[fid .. "@" .. writerKey], st.rep[Courier.SetKey(fid, writerKey)]
+		if not set then return whole, false end
+		if whole and Clock.CompareText(whole.h, set.h) > 0 then return whole, false end
+		return set, true
+	end
+
+	--- Whether what a set's head says can be a set: a whole count of parts, one hash each, a size within the limit.
+	local function SetHead(v)
+		return type(v) == "table" and type(v.n) == "number" and v.n >= 1 and v.n % 1 == 0
+			and v.n <= math.ceil(Courier.SETUP_MAX / Courier.SETUP_PART) and type(v.p) == "table"
+			and type(v.s) == "number" and v.s <= Courier.SETUP_MAX
+	end
+
+	--- The settings of a push in parts, or nil while a part is missing, not believed, or not the one the head names.
+	--- Kept by the head's stamp, so parts of a newer push arriving do not take the present one apart.
+	local function Assemble(st, fid, writerKey, head)
+		local tag = fid .. "@" .. writerKey
+		local kept = c.sets[tag]
+		if kept and kept.h == head.h then return kept.v or nil end
+		if not SetHead(head.v) then return nil end
+		local text = {}
+		for i = 1, head.v.n do
+			local rec = st.rep[Courier.PartKey(fid, i, writerKey)]
+			if not rec or rec.d or rec.p or type(rec.v) ~= "string" or rec.x ~= head.v.p[i] then return nil end
+			text[i] = rec.v
+		end
+		local bytes = table.concat(text)
+		local leaves = #bytes == head.v.s and Hash(bytes) == head.v.x and GK.Share.Decode(bytes) or nil
+		if type(leaves) ~= "table" then leaves = nil end
+		c.sets[tag] = { h = head.h, v = leaves or false }   -- false: every part is here and it is still not a push
+		return leaves
+	end
+
+	--- One scan's writing of my push of one feature. `Put` stamps a record of mine when its value differs (or `force`),
+	--- seals it, and notes it as changed; `Gone` withdraws one.
+	local function PushWriter(st, changed)
+		local w = {}
+		local function Seal(key, stamped)
+			if c.SealOwn(st, key, stamped) and not stamped then changed[#changed + 1] = key end
+		end
+		w.Seal = Seal
+		function w.Put(key, v, x, force)
+			local rec = st.rep[key]
+			local new = force or not rec or rec.d or rec.x ~= x
+			if new then
+				Stamp(st, key, Copy(v), x)
+				changed[#changed + 1] = key
+			end
+			Seal(key, new and true or false)
+		end
+		function w.Gone(key)
+			local rec = st.rep[key]
+			if not rec then return end
+			local live = not rec.d
+			if live then
+				Stamp(st, key, nil)
+				changed[#changed + 1] = key
+			end
+			Seal(key, live)
+		end
+		--- Withdraws my parts from number `from` on.
+		function w.PartsGone(fid, from)
+			for i = from, math.ceil(Courier.SETUP_MAX / Courier.SETUP_PART) do w.Gone(Courier.PartKey(fid, i, meKey)) end
+		end
+		return w
+	end
+
+	--- Whether a changed push in parts waits: the parts of the version before may still be in the queue, and each edit
+	--- would add its own behind them. Looked at again when the wait is over.
+	local function PartsWait(st, fid, x)
+		local set = st.rep[Courier.SetKey(fid, meKey)]
+		local at = c.partsAt[fid]
+		if not at or not set or set.d or type(set.v) ~= "table" or set.v.n == 0 or set.v.x == x then return false end
+		local left = Courier.SETUP_GAP * set.v.n - (c.ep.clock() - at)
+		if left <= 0 then return false end
+		if not c.partsTimer and o.after then
+			c.partsTimer = true
+			o.after(left, function()
+				c.partsTimer = nil
+				if not c.stopped then c.ScanSettings() end
+			end)
+		end
+		return true
+	end
+
+	--- Writes my push of a feature: whole when it fits one record, in parts when not. What does not speak for the push
+	--- is written first and the head last, so the head is the later stamp and whoever hears part of it waits.
+	local function WritePush(st, f, leaves, x, size, w)
+		local whole, setKey = f.id .. "@" .. meKey, Courier.SetKey(f.id, meKey)
+		if size <= Courier.RECORD_MAX then
+			local set = st.rep[setKey]
+			if set then
+				local empty = { n = 0 }
+				if set.d or type(set.v) ~= "table" or set.v.n ~= 0 then
+					-- (a withdrawn one too: pushed again whole, the set must not read as the withdrawal of it)
+					if not set.d then w.Put(setKey, empty, (Courier.ValueHash(empty))) end
+				else
+					w.Seal(setKey, false)
+				end
+				w.PartsGone(f.id, 1)
+			end
+			local _, isSet = c.Head(st, f.id, meKey)
+			w.Put(whole, leaves, x, isSet)
+			return
+		end
+		-- (the last push that fitted one record stays as it is, for guildmates whose GuildKeeper reads no parts)
+		if st.rep[whole] then w.Seal(whole, false) end
+		if PartsWait(st, f.id, x) then return end
+		local before = st.rep[setKey] and st.rep[setKey].h
+		local bytes = GK.Share.Encode(leaves)
+		local head = { n = math.ceil(size / Courier.SETUP_PART), s = size, x = x, p = {} }
+		for i = 1, head.n do
+			local part = bytes:sub((i - 1) * Courier.SETUP_PART + 1, i * Courier.SETUP_PART)
+			head.p[i] = (Courier.ValueHash(part))
+			w.Put(Courier.PartKey(f.id, i, meKey), part, head.p[i])
+		end
+		w.PartsGone(f.id, head.n + 1)
+		local rec, isSet = c.Head(st, f.id, meKey)
+		w.Put(setKey, head, (Courier.ValueHash(head)), rec ~= nil and not isSet)
+		if st.rep[setKey].h ~= before then c.partsAt[f.id] = c.ep.clock() end
+	end
+
+	--- Sends the settings records changed: the parts of a large push behind everything else, so nothing else waits.
+	local function SendSettings(changed)
+		local first, parts = {}, {}
+		for _, key in ipairs(changed) do
+			local list = key:match("#%d+@") and parts or first
+			list[#list + 1] = key
+		end
+		SendRecords("settings", first, "GUILD", nil, GK.Net.PRIORITY.NOW)
+		SendRecords("settings", parts, "GUILD", nil, GK.Net.PRIORITY.BULK)
+	end
+
+	--- My push of one settings feature, as its Push box stands: written, or withdrawn.
+	local function ScanFeature(st, f, w)
+		-- nil while my rank is not known yet: a default push neither goes out nor is withdrawn
+		local on = c.PushState(f.id)
+		if on == false then
+			w.Gone(Courier.SetKey(f.id, meKey))
+			w.PartsGone(f.id, 1)
+			w.Gone(f.id .. "@" .. meKey)
+			c.sizes[f.id], c.tooLarge[f.id] = nil, nil
+		end
+		if on ~= true then return end
+		local ok, leaves = pcall(f.collect)
+		if not ok or type(leaves) ~= "table" then return end
+		if MyRank() ~= 0 then leaves = WithoutGmOnly(f, leaves) end
+		local x, size = Courier.ValueHash(leaves)
+		c.tooLarge[f.id] = nil
+		c.sizes[f.id] = size
+		if x and size > Courier.SETUP_MAX then
+			-- every guildmate would refuse it: never sent, and the Sync page and the Sync log say which and how large
+			OwnDrop("setup-too-large", "settings", f.id, size)
+			c.tooLarge[f.id] = size
+		elseif x then
+			c.owned["settings\n" .. f.id] = nil
+			WritePush(st, f, leaves, x, size, w)
+		end
+	end
+
+	--- My push records: per settings feature whose Push box is on, one ("<feature>@<me>") or, too large for that, its
+	--- parts and their head; a box switched off withdraws mine (a removal). Then my acknowledgements of the pushes I
+	--- took (ScanAcks). Returns how many were stamped.
 	function c.ScanSettings()
 		if not o.guildKey() then return 0 end
-		local spec = Spec("settings")
-		if not spec then return 0 end
+		if not Spec("settings") then return 0 end
 		local st = Topic("settings", true)
 		if not st then return 0 end
 		local changed = {}
-		local stamped
-		for _, f in ipairs(o.catalog.Features()) do
-			local key = f.id .. "@" .. meKey
-			local rec = st.rep[key]
-			-- nil while my rank is not known yet: a default push neither goes out nor is withdrawn
-			local on = c.PushState(f.id)
-			if on == true then
-				local ok, leaves = pcall(f.collect)
-				if ok and type(leaves) == "table" and MyRank() ~= 0 then leaves = WithoutGmOnly(f, leaves) end
-				local x, size = nil, 0
-				if ok and type(leaves) == "table" then x, size = Courier.ValueHash(leaves) end
-				c.tooLarge[f.id] = nil
-				if x and size > Courier.RECORD_MAX then
-					-- every guildmate would refuse it: counted here, never sent, and the Sync screen says so
-					Drop("too-large", "settings")
-					c.tooLarge[f.id] = size
-					x = nil
-				end
-				if x and (not rec or rec.d or rec.x ~= x) then
-					Stamp(st, key, Copy(leaves), x)
-					changed[#changed + 1] = key
-					stamped = key
-				end
-			elseif on == false and rec and not rec.d then
-				Stamp(st, key, nil)
-				changed[#changed + 1] = key
-				stamped = key
-			end
-			if c.SealOwn(st, key, stamped == key) and stamped ~= key then changed[#changed + 1] = key end
-		end
+		local w = PushWriter(st, changed)
+		for _, f in ipairs(o.catalog.Features()) do ScanFeature(st, f, w) end
 		c.ScanAcks(changed)
 		if #changed > 0 then
 			Dirty("settings")
-			SendRecords("settings", changed, "GUILD", nil, GK.Net.PRIORITY.NOW)
+			SendSettings(changed)
 		end
 		return #changed
 	end
@@ -1686,12 +2218,12 @@ function Courier.New(o)
 
 	--- What became of my push of a feature: { at = when I last pushed it (realm seconds), took = how many guildmates
 	--- acknowledged taking exactly that push, names = theirs (sorted) }, { tooLarge = bytes } when Push is on and it is
-	--- over Courier.RECORD_MAX, or nil when I have no push of it out.
+	--- over Courier.SETUP_MAX, or nil when I have no push of it out.
 	function c.PushReport(fid)
 		if c.tooLarge[fid] and c.PushOn(fid) then return { tooLarge = c.tooLarge[fid], took = 0, names = {} } end
 		local st = Topic("settings")
 		if not st then return nil end
-		local mine = st.rep[fid .. "@" .. meKey]
+		local mine = c.Head(st, fid, meKey)
 		if not mine or mine.d then return nil end
 		local stamp = Clock.Decode(mine.h)
 		local names = {}
@@ -1725,6 +2257,8 @@ function Courier.New(o)
 	--- of the same rank, takers keep the first push until it is withdrawn"): the one this taker took already, while it
 	--- stands; else the one pushed first (the older stamp). Before, the newest won, so two officers editing in turn
 	--- flipped every taker between their values.
+	--- A push in parts comes back put together ({ h, o, r, v, parts }), or with `waiting` while it is not all here: it
+	--- keeps its place, so a taker neither falls back to an older push nor takes a lower rank's for a minute.
 	function c.Winner(fid)
 		local st = Topic("settings")
 		if not st then return nil, "none" end
@@ -1737,8 +2271,11 @@ function Courier.New(o)
 			if recHeld ~= otherHeld then return recHeld end
 			return Clock.CompareText(rec.h, other.h) < 0
 		end
+		local setPrefix = fid .. "#set@"
 		for key, rec in pairs(st.rep) do
-			if key:sub(1, #prefix) == prefix and not rec.d and not rec.p and type(rec.v) == "table" then
+			local writer = key:sub(1, #prefix) == prefix and key:sub(#prefix + 1)
+				or key:sub(1, #setPrefix) == setPrefix and key:sub(#setPrefix + 1) or nil
+			if writer and c.Head(st, fid, writer) == rec and not rec.d and not rec.p and type(rec.v) == "table" then
 				local m = o.member(rec.o)
 				local rank = m and tonumber(m.rankIndex)
 				if rank and rank < mine then
@@ -1748,6 +2285,14 @@ function Courier.New(o)
 				elseif rank then
 					why = "rank"
 				end
+			end
+		end
+		if best then
+			local writer = GK.Net.NameKey(best.o)
+			local _, isSet = c.Head(st, fid, writer)
+			if isSet then
+				local leaves = Assemble(st, fid, writer, best)
+				best = { h = best.h, o = best.o, r = best.r, v = leaves, parts = best.v.n, waiting = leaves == nil }
 			end
 		end
 		return best, best and "ok" or why
@@ -1774,7 +2319,8 @@ function Courier.New(o)
 		-- a push taken before own values were kept (an older GuildKeeper): what is here now is that push's, not mine
 		local untracked = own == nil and state.applied[f.id] ~= nil
 		if not own then own = {}; state.own[f.id] = own end
-		local mine = untracked and false or nil
+		local mine -- what is here now: nil not read yet, false not to be had (every value then counts as the default)
+		if untracked then mine = false end
 		for path, value in pairs(leaves) do
 			if not PinnedPath(f, path) then
 				if own[path] == nil then
@@ -1802,7 +2348,7 @@ function Courier.New(o)
 		local from = state.appliedFrom and state.appliedFrom[fid]
 		if type(state.applied[fid]) ~= "string" or not from then return false end
 		local st = Topic("settings")
-		local rec = st and st.rep[fid .. "@" .. tostring(GK.Net.NameKey(from))]
+		local rec = st and c.Head(st, fid, tostring(GK.Net.NameKey(from)))
 		if not rec then return false end
 		if rec.d or rec.z then return true end   -- withdrawn, or let in by a key found false (SealedRelay)
 		-- two keys relayed for its writer: nothing of theirs is believed until they are heard themselves
@@ -1867,7 +2413,7 @@ function Courier.New(o)
 		local applied = 0
 		for _, f in ipairs(o.catalog.Features()) do
 			local win, why = c.Winner(f.id)
-			if win and state.applied[f.id] == win.h then AdoptUntracked(f, win) end
+			if win and win.v and state.applied[f.id] == win.h then AdoptUntracked(f, win) end
 			-- the push taken here is gone: undone FIRST, whether or not another push now wins (11 Dec 2026). Before,
 			-- it was undone only when no push won, so a push that won in its place kept what it does not set (the
 			-- guild master's trusted ranks under an officer's push) when it arrived before the withdrawal, and lost
@@ -1881,6 +2427,8 @@ function Courier.New(o)
 				if not gone and why == "rank" then stats.settingsRank = stats.settingsRank + 1 end
 			elseif win and not c.TakeOn(f.id) then
 				stats.settingsBox = stats.settingsBox + 1
+			elseif win and win.waiting then
+				stats.settingsWaiting = (stats.settingsWaiting or 0) + 1   -- taken whole or not at all
 			elseif win and state.applied[f.id] ~= win.h
 				and (c.raised[f.id .. "#" .. win.h] or 0) < Courier.SETTINGS_TRIES then
 				-- marked taken BEFORE its apply runs: an apply that announces its change (a setup's, on the bus)
@@ -1908,6 +2456,10 @@ function Courier.New(o)
 					state.appliedFrom = state.appliedFrom or {}
 					state.appliedFrom[f.id] = win.o
 					applied = applied + 1
+					local log = c.ep.log
+					if win.parts and log and log.on then
+						log.Add("received", win.o, Courier.KINDS.DELTA, "settings", "setup-taken", f.id, win.parts)
+					end
 				end
 			end
 		end
@@ -2022,7 +2574,12 @@ function Courier.New(o)
 			if type(payload.tp) == "string" then TopicStats(payload.tp).inn = TopicStats(payload.tp).inn + 1 end
 			local from = (type(member) == "table" and type(member.name) == "string" and member.name ~= "") and member.name
 				or sender
+			local who = GK.Net.NameKey(from)
+			local lists = tonumber(payload.vb) == 1
+			local news = who and c.lists[who] ~= lists
+			if who then c.lists[who] = lists end
 			local ok, why = fn(payload, from, member)
+			if news and c.asks[who] and c.asks[who].probed then c.AskNow(who) end   -- how they may be asked is known now
 			if ok == false then return true end   -- counted here already; the transport need not count it again
 			return ok, why
 		end

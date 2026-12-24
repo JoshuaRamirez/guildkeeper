@@ -192,14 +192,18 @@ function RN.History()
 		{ version = "0.16.4", sections = {
 			{ heading = L["WN_GK_H_FIND"], items = { L["WN_GK_FIND_BOX"], L["WN_GK_FIND_QUEUE"] } },
 		} },
+		{ version = "0.16.5", sections = {
+			{ heading = L["WN_GK_H_LISTS"], items = { L["WN_GK_LISTS_SYNC"], L["WN_GK_LISTS_RECORDS"] } },
+		} },
 	}
 end
 
 --- Each addon's notes, in the order the window shows them.
 function RN.Entries()
 	return {
-		{ key = "GuildKeeper", name = "GuildKeeper", version = "0.16.5", history = RN.History(), sections = {
-			{ heading = L["WN_GK_H_LISTS"], items = { L["WN_GK_LISTS_SYNC"], L["WN_GK_LISTS_RECORDS"] } },
+		{ key = "GuildKeeper", name = "GuildKeeper", version = "0.17.0", history = RN.History(), sections = {
+			{ heading = L["WN_GK_H_PARTS"], items = { L["WN_GK_PARTS_SETUP"], L["WN_GK_PARTS_NUMBERS"] } },
+			{ heading = L["WN_GK_H_QUEUEKEYS"], items = { L["WN_GK_QUEUEKEYS_WATCH"], L["WN_GK_QUEUEKEYS_ESC"] } },
 		} },
 		{ key = "recruiting", name = "GuildKeeper Recruiter", version = "0.2.0",
 			shown = RN.On("recruiting"), sections = {

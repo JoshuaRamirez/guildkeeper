@@ -219,6 +219,45 @@ function GK.OnIfPresent(event, fn)
 	return ok
 end
 
+--- The client's windows an addon waits for: their number in Enum.PlayerInteractionType
+--- (PlayerInteractionManagerConstantsDocumentation.lua) and the older events for each.
+local WINDOWS = {
+	GuildBanker = { 10, "GUILDBANKFRAME_OPENED", "GUILDBANKFRAME_CLOSED" },
+	MailInfo = { 17, "MAIL_SHOW", "MAIL_CLOSED" },
+}
+
+--- Calls `opened` when the client opens a window of WINDOWS and `closed` when it closes. This client opens them through
+--- PLAYER_INTERACTION_MANAGER_FRAME_SHOW (Blizzard_GuildBankUI_Bootstrap.lua, MailFrame.lua); the older events are
+--- documented, but on the guild lead's client the bank's never came (2026-12-23: its logs were read, its gold never).
+--- Both are listened for, and an opening that comes both ways is one. Returns a function that stops listening.
+function GK.OnWindow(kind, opened, closed)
+	local spec = WINDOWS[kind]
+	local types = _G.Enum and _G.Enum.PlayerInteractionType
+	local wanted = types and types[kind] or spec[1]
+	local openAt
+	local function show()
+		local now = GK.API.GetTime()
+		if openAt and now - openAt < 1 then return end
+		openAt = now
+		opened()
+	end
+	local function hide()
+		if not openAt then return end
+		openAt = nil
+		if closed then closed() end
+	end
+	local events = {
+		[spec[2]] = show,
+		[spec[3]] = hide,
+		PLAYER_INTERACTION_MANAGER_FRAME_SHOW = function(shown) if shown == wanted then show() end end,
+		PLAYER_INTERACTION_MANAGER_FRAME_HIDE = function(hidden) if hidden == wanted then hide() end end,
+	}
+	for event, fn in pairs(events) do GK.OnIfPresent(event, fn) end
+	return function()
+		for event, fn in pairs(events) do GK.Off(event, fn) end
+	end
+end
+
 --- How many events the core listens for and how many handlers it holds, for /gk diag.
 function GK.HandlerCounts()
 	local events, handlers = 0, 0

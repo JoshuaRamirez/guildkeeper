@@ -737,7 +737,7 @@ function Ledger.LogAge(years, months, days, hours)
 end
 
 local function depositKey(d)
-	return table.concat({ d.kind, key(d.who), tostring(d.amount or 0), d.item or "", tostring(d.count or 0),
+	return table.concat({ d.kind, key(d.who), tostring(d.amount or 0), Records().LinkKey(d.item), tostring(d.count or 0),
 		tostring(d.tab or 0) }, "|")
 end
 
@@ -784,7 +784,7 @@ Ledger.TAKEN_TYPES = { withdraw = true, withdrawForTab = true, buyTab = true, bu
 local LOG_NAMES = { "who" }
 
 local function logKey(d, bare)
-	return table.concat({ d.type or "", d.kind, bare and "" or key(d.who), tostring(d.amount or 0), d.item or "",
+	return table.concat({ d.type or "", d.kind, bare and "" or key(d.who), tostring(d.amount or 0), Records().LinkKey(d.item),
 		tostring(d.count or 0), tostring(d.tab or 0), tostring(d.tab2 or 0) }, "|")
 end
 
@@ -847,7 +847,7 @@ function Ledger.ReadBankLogs()
 					local dup = false
 					if kind == "move" then
 						line.tab, line.tab2 = tab1 or tab, tab2
-						local k = table.concat({ tostring(w), tostring(link), tostring(count), tostring(line.tab),
+						local k = table.concat({ tostring(w), Records().LinkKey(link), tostring(count), tostring(line.tab),
 							tostring(tab2), tostring(age) }, "|")
 						-- tabs are read in order: a move first listed in an earlier tab's log is a copy here
 						moves[k] = moves[k] or tab
@@ -873,6 +873,23 @@ function Ledger.ScanBankLogs()
 	return added
 end
 
+local askLater -- { items }: what is asked for once BANK_QUERY_SECONDS are over, or nil
+local tabsAsked = 0 -- how many tabs' logs this visit has asked for
+
+--- A change inside BANK_QUERY_SECONDS is asked for when they are over: a log keeps only its newest lines, and the
+--- last thing done in a visit used to wait for the next.
+local function queryLater(moneyOnly, wait)
+	if askLater then
+		askLater.items = askLater.items or not moneyOnly
+		return
+	end
+	local mine = { items = not moneyOnly }
+	askLater = mine
+	GK.After(wait, function()
+		if askLater == mine then Ledger.QueryBankLogs(not mine.items, true) end
+	end)
+end
+
 -- Asks the server for the logs: every tab's and the money log, or the money
 -- log alone. Not more often than BANK_QUERY_SECONDS unless the bank just opened.
 function Ledger.QueryBankLogs(moneyOnly, force)
@@ -880,12 +897,15 @@ function Ledger.QueryBankLogs(moneyOnly, force)
 	if not (Ledger.bankOpen and a.QueryGuildBankLog) then return false end
 	local now = Clock()
 	if not force and Ledger.lastBankQuery and now - Ledger.lastBankQuery < Ledger.BANK_QUERY_SECONDS then
+		queryLater(moneyOnly, Ledger.BANK_QUERY_SECONDS - (now - Ledger.lastBankQuery))
 		return false
 	end
 	Ledger.lastBankQuery = now
+	if askLater and not (moneyOnly and askLater.items) then askLater = nil end
 	if not moneyOnly then
 		local tabs = math.min(a.GetNumGuildBankTabs and a.GetNumGuildBankTabs() or 0, Ledger.BANK_TABS)
 		for tab = 1, tabs do a.QueryGuildBankLog(tab) end
+		tabsAsked = tabs
 	end
 	a.QueryGuildBankLog(Ledger.BANK_TABS + 1)
 	return true
@@ -1190,10 +1210,9 @@ function Ledger.CheckTabCost()
 end
 
 Ledger.EVENTS = {
-	"PLAYER_ENTERING_WORLD", "PLAYER_MONEY", "MAIL_SHOW", "MAIL_INBOX_UPDATE",
+	"PLAYER_ENTERING_WORLD", "PLAYER_MONEY", "MAIL_INBOX_UPDATE",
 	"TRADE_SHOW", "TRADE_UPDATE", "TRADE_MONEY_CHANGED", "TRADE_ACCEPT_UPDATE", "TRADE_CLOSED",
-	"GUILDBANKFRAME_OPENED", "GUILDBANK_UPDATE_TABS",
-	"GUILDBANKFRAME_CLOSED", "GUILDBANKLOG_UPDATE", "GUILDBANK_UPDATE_MONEY", "GUILDBANKBAGSLOTS_CHANGED",
+	"GUILDBANK_UPDATE_TABS", "GUILDBANKLOG_UPDATE", "GUILDBANK_UPDATE_MONEY", "GUILDBANKBAGSLOTS_CHANGED",
 }
 
 function Ledger.HandleEvent(event)
@@ -1215,10 +1234,12 @@ function Ledger.HandleEvent(event)
 		if Ledger.trade and not Ledger.trade.closedAt then Ledger.trade.closedAt = Clock() end
 	elseif event == "GUILDBANKFRAME_OPENED" then
 		Ledger.CheckTabCost()
-		Ledger.bankOpen = true
+		Ledger.bankOpen, tabsAsked = true, 0
 		Ledger.QueryBankLogs(false, true)
 	elseif event == "GUILDBANK_UPDATE_TABS" then
 		Ledger.CheckTabCost()
+		-- at the first opening of a session the tabs are not known yet, and only the money log was asked for
+		if Ledger.bankOpen and (api().GetNumGuildBankTabs() or 0) > tabsAsked then Ledger.QueryBankLogs(false, true) end
 	elseif event == "GUILDBANKFRAME_CLOSED" then
 		Ledger.bankOpen = false
 	elseif event == "GUILDBANKLOG_UPDATE" then
@@ -1285,5 +1306,8 @@ function Ledger:OnEnable()
 	for _, event in ipairs(Ledger.EVENTS) do
 		GK.On(event, function() Ledger.HandleEvent(event) end)
 	end
+	GK.OnWindow("MailInfo", function() Ledger.HandleEvent("MAIL_SHOW") end)
+	GK.OnWindow("GuildBanker", function() Ledger.HandleEvent("GUILDBANKFRAME_OPENED") end,
+		function() Ledger.HandleEvent("GUILDBANKFRAME_CLOSED") end)
 	Ledger.InstallHooks()
 end

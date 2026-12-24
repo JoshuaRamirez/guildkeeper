@@ -3232,7 +3232,7 @@ function Schema.Load(saved)
 	end
 	local db, reached = saved, found
 	if found > 0 and found < Schema.VERSION then
-		local migrated, _, upTo = GK.Lib.Store.Migrate(Copy(saved), Schema.MIGRATIONS, Schema.VERSION)
+		local migrated, _, upTo = GK.Lib.Store.Migrate(GK.Ledger.UnpackSaved(Copy(saved)), Schema.MIGRATIONS, Schema.VERSION)
 		if not migrated or upTo < Schema.VERSION then
 			GK.Warn(L["CONFIG_MIGRATION_FAILED"], found, upTo or found, Schema.VERSION)
 			return nil
@@ -3243,6 +3243,7 @@ function Schema.Load(saved)
 		GK.Print(L["CONFIG_MIGRATED"], found, reached)
 	end
 
+	GK.Ledger.UnpackSaved(db)   -- before the repair, and only once the data is known to be ours to use
 	local repaired, losses, fills = Reconcile(db, defaults)
 	if type(repaired.ui) == "table" then
 		if type(repaired.ui.queueWidth) == "number" then

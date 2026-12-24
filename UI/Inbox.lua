@@ -66,6 +66,13 @@ local function Kept(rules, who)
 	return short ~= nil and GK.Policy.Exemption(rules, short) ~= nil
 end
 
+--- The entry itself, lapsed or not: every keep that is set writes a new one, so the same entry means the word changed
+--- nothing.
+local function EntryOf(rules, who)
+	local short = GK.SplitFullName(who)
+	return short and rules.exemptNames[short:lower()]
+end
+
 --- verb -> { word = the /gkeeper word it runs through, apply = fn(args, rules) -> result }.
 Inbox.VERBS = {
 	keep = {
@@ -74,7 +81,11 @@ Inbox.VERBS = {
 			local who, given = Inbox.NameOf(args)
 			if not who then return "refused: no name" end
 			if not given then return "refused: no span or reason (a bare keep toggles)" end
+			local before = EntryOf(rules, who)
 			GK.SlashCommands.Run("keep", Trim(args))
+			-- somebody kept already stays kept when the word refuses (a span or a date it cannot read): not this entry's
+			-- doing, and its new end or reason was not taken
+			if EntryOf(rules, who) == before then return "failed: not changed" end
 			return Kept(rules, who) and "kept" or "failed: not kept"
 		end,
 	},

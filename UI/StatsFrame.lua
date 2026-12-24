@@ -122,15 +122,18 @@ local function UpdateLines()
 	end
 end
 
-local function Refresh()
+local function Visible()
 	-- IsVisible, not IsShown. This page lives inside the settings panel, and
 	-- closing the panel hides the PANEL: the page keeps IsShown() true, so an
 	-- IsShown guard rebuilt the whole stats view (a pass over every ledger
 	-- entry) on every Notify for the rest of the session once the page had been
 	-- opened once. OnShow still fires when the panel brings it back.
-	if not frame or not frame:IsVisible() then return end
+	return frame ~= nil and frame:IsVisible() == true
+end
 
-	rendered = GK.StatsView.Rows()
+--- Fits the rows already computed to the list as it is now. All that a new size needs: the figures are the same.
+local function Lay()
+	if not Visible() then return end
 	visibleLines = Fit()
 
 	local overflow = math.max(0, #rendered - visibleLines)
@@ -140,6 +143,12 @@ local function Refresh()
 	if overflow > 0 then slider:Show() else slider:Hide() end
 
 	UpdateLines()
+end
+
+local function Refresh()
+	if not Visible() then return end
+	rendered = GK.StatsView.Rows()
+	Lay()
 end
 
 UI.Refresh = Refresh
@@ -180,7 +189,7 @@ local function Build()
 	end)
 
 	frame:SetScript("OnShow", Refresh)
-	frame:SetScript("OnSizeChanged", Refresh)
+	frame:SetScript("OnSizeChanged", Lay)
 end
 
 -- ---------------------------------------------------------------------------

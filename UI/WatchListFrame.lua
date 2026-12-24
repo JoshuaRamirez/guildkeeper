@@ -271,6 +271,7 @@ local function RefreshList()
 			rows[i]:Hide()
 		end
 	end
+	GK.Widgets.RenewTip(rows)
 end
 
 local function AlignLabels()

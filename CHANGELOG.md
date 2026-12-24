@@ -9,6 +9,86 @@ The version is the CurseForge release tag's, never written by hand. Builds befor
 
 ## [Unreleased]
 
+## [0.17.0]
+
+### Added
+
+- **`/gkeeper sync status` says what the confirmations cost and how large each setup is.** How many records were asked
+  about in how many messages, how many came from their writer first, and the bytes of each setup you push against the
+  limit.
+- **Escape also closes a person's whispers and the "New in GuildKeeper" window.** Words typed and not sent are kept, as
+  with the X.
+- **Watch is a button on the person, no longer a tick.** The tick in the Candidate Queue turned every later click into
+  "put on the watch list". Now you right-click a row, or press Watch in that person's whispers. A plain click only
+  opens the whispers.
+- **Escape closes the Candidate Queue.** While you type in its reply bar, the first press closes the bar and the next
+  one the window.
+- **Guild Records, Bank:** with all tabs shown, each tab is one line with how much it holds, and a click opens it. The
+  search box also finds what the bank holds now, and in which tab. Pointing at a line about an item shows the item.
+- **Older contacts take far less room in the saved file.** People last contacted more than 60 days ago are saved in a
+  compact form and are ordinary contacts again at login, so nobody is forgotten for lack of room: up to 120,000 people
+  can be remembered, where it was 80,000.
+
+### Fixed
+
+- **A large setup never reached anybody.** A Welcomer setup with about 100 lines and as many retired ones was over the
+  12,000 bytes that one record may hold, so guildmates never got it. A larger one (up to 60,000 bytes) now goes in parts, and a guildmate's
+  GuildKeeper takes it only when every part has arrived. Both sides need this version; a guildmate on an older one keeps
+  the last setup that fitted.
+- **Confirming member numbers could take three quarters of an hour.** Each one was asked about in a message of its own,
+  one a second. Many now go in one message, and those that their writer is already sending are not asked about: 444
+  messages in 7 minutes for 2,820 numbers of one writer (measured on a simulated guild), where it was 5,640 in 46.
+- **The Sync log blamed a guildmate for a setup that was too large to send.** It now names the setup, its size and the
+  limit, once, and no guildmate.
+- **A Recruiter setup emptied the list of retired welcome lines** of whoever took it.
+- **A helper's results no longer close a newer reply.** When somebody told a helper no and later asked you a question,
+  taking in the helper's results closed the question, and nobody saw it again. What the person said last now stands.
+- `/gk help` says that `/gk` alone opens the options; it said "show or hide the window".
+- **Kick Queue: the wrong member could be queued.** `/gk kq add Bob Smith inactive`, with a Bob in the guild and no Bob
+  Smith, queued Bob for "Smith inactive". One name is now taken alone only when a reason clearly follows it.
+- Kick Queue: Skip changed the day somebody was added to today, on the queue and in the log.
+- A letter or whisper that asks not to be kicked is read more exactly: "until after Christmas", "after the new year"
+  and "for a year" count; "my 6 month old", "once a year" and a raid's "10/10" no longer do.
+- **A tooltip follows its line.** With the pointer resting on a line of Standings, the Watch List, Guild Records or the
+  guild gold page, turning the mouse wheel put another person on the line while the tooltip still described the first.
+- **Standings: a second click on a member's line closes it.** An opened line could only be replaced by opening another.
+- **Settings pushed to a member:** a push taken by a GuildKeeper from before 9 December was remembered as the member's own
+  choice, so withdrawing it changed nothing back. It now counts as taken over the defaults, as was intended.
+- **A guild bank tab that answers slowly is asked for once more in the same visit.** Until now it was passed over, and its
+  changes were noticed only at the next visit.
+- **A setup that could not be applied no longer leaves helper mode on,** nor is it recorded as taken.
+- **Records, Bank:** a tab's line lights up under the pointer, as other lines that can be clicked do.
+- **"24/7" in a letter or whisper is no longer read as 24 July.** "I can't be on 24/7, away for 3 days" protected its
+  writer for seven months. "The 1st time" is not a date either, and "no problem if you kick me" is not a request to stay.
+- **"Wolf guild" is no longer taken for somebody looking for a guild.** The phrase "lf guild" was found inside it.
+- **Kick macro in combat:** when a second person becomes protected during the same combat, chat now warns about them too.
+- **A /who of your own, or of another addon, could be taken for GuildKeeper's.** When its answer arrived while GuildKeeper
+  waited for one, a chat lead could be dropped as "not found", and a search recorded players it had not asked for. Such
+  an answer is now left alone, and GuildKeeper waits for its own.
+- **A Welcomer setup could leave one of the two guild-chat waits as it was.** The shortest and the longest wait limit
+  each other, so a new pair was sometimes half refused. Both are taken now.
+- **The recruiting button follows a change of rank at once.** When your right to invite came or went, the button kept
+  its old words until something else happened.
+- **An exception queued while the game was closed was logged as set when it was not**, if the person already had one and
+  the new date could not be read.
+- **The guild bank was not watched.** This game client announces the bank's opening in a way that GuildKeeper did not
+  listen for, so its gold, what each tab holds and how that changes were never recorded, the bank's logs were only read
+  when you opened them yourself, and the Records button never appeared. All of it is recorded from the next visit on.
+- **Guild Finder applications that no longer wait were announced as new** at each login: people who had withdrawn, been
+  declined or joined another guild. Only those that wait for an answer are shown now, a person who withdraws leaves the
+  queue, and one who applies again is announced again.
+- **Guild sync:** a damaged time stamp from a guildmate's GuildKeeper could give all your changes of the next minutes the
+  same stamp, so a later one could lose to an earlier one. Such a stamp is refused now.
+- **Lists on a client without the game's own scrolling list** could jump to another row when rows above were removed.
+- **A bank log line could be recorded twice** when it was read again by a character of another level.
+- **Guild bank, details of a visit:** taking the last item out of a tab is recorded in the same visit, where it waited for
+  the next one; a balance of nothing is not recorded until the server has had time to send the real one; and a changed tab
+  note is recorded even when only the note was known before.
+- **The bank's item logs could be missed** at the first visit after logging in, when the game does not know the tabs yet,
+  and for something done within ten seconds of the last look at the logs. Both are read in the same visit now.
+- **Guild Records says what changed on a bank tab or for a rank in your language** ("may look into it (tab 3)"), where
+  it showed internal English words.
+
 ## [0.16.5]
 
 ### Fixed

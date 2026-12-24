@@ -26,7 +26,8 @@ select(2, ...).Loaded[#select(2, ...).Loaded + 1] = "UI/WhisperWindow.lua" -- st
 -- sources are shown once.
 --
 -- One window, for one person at a time: a click on another row turns it to
--- that person. Small, movable, closed with its X or Escape in the box.
+-- that person. Small, movable, closed with its X or Escape (the first press
+-- leaves the box, when the cursor is in it).
 --
 -- 2.7.1. The guild lead, 2026-11-21, of this window: "plus an minus buttons, and
 -- selectable messages supporting copy, with select all and none buttons on top
@@ -53,7 +54,7 @@ WhisperWindow.LINES = LINES
 WhisperWindow.KEEP = 200   -- how many whispers back the window reads
 
 local frame, titleText, body, inputWell, input, sendButton, emptyText
-local allButton, noneButton, biggerButton, smallerButton, hintText, copyBox, copyLabel
+local allButton, noneButton, biggerButton, smallerButton, watchButton, hintText, copyBox, copyLabel
 local lineButtons = {}
 local selected = {}        -- whisper id -> true (2.7.1)
 local selection = {}       -- the RowSelect state over `selected`
@@ -340,6 +341,9 @@ function WhisperWindow.Refresh()
 		tfs:SetPoint("CENTER", titleButton, "CENTER", 0, 0)
 		if tfs.SetWidth then tfs:SetWidth(math.ceil(tw) + 2) end
 	end
+	-- Watch: for a person who can go on the watch list and is not on it.
+	watchButton:SetEnabled(GK.WatchList ~= nil and target.source ~= "welcome"
+		and not GK.WatchList.Listed(target.name, target.realm, target.guid))
 	local lines = CurrentLines()
 	if scrollAnchorId then
 		for i = #lines, 1, -1 do
@@ -615,6 +619,8 @@ local function StopDrag()
 	GK.RosterWindow.SavePosition(frame, POSITION)
 end
 
+local OnClosed
+
 local function Build()
 	if frame then return end
 	frame = GK.CreateFrame("Frame", "GuildKeeperWhisperWindow", UIParent, "BasicFrameTemplateWithInset")
@@ -629,6 +635,8 @@ local function Build()
 	frame:SetScript("OnDragStart", function(self) self:StartMoving() end)
 	frame:SetScript("OnDragStop", StopDrag)
 	frame:Hide()
+	frame:SetScript("OnHide", function() OnClosed() end)
+	GK.CloseOnEscape("GuildKeeperWhisperWindow")
 
 	titleText = frame.TitleText
 		or (frame.TitleContainer and frame.TitleContainer.TitleText)
@@ -687,11 +695,23 @@ local function Build()
 	noneButton = StripButton(L["WHISPER_NONE"], 40, allButton, function() WhisperWindow.SelectNone() end)
 	biggerButton = StripButton("+", 24, noneButton, function() WhisperWindow.ChangeFontSize(1) end, SizeTip)
 	smallerButton = StripButton("-", 24, biggerButton, function() WhisperWindow.ChangeFontSize(-1) end, SizeTip)
+	-- Watch, on the other side: it is about the person, not about the lines.
+	watchButton = StripButton(L["QUEUE_BTN_WATCH"], 56, nil, function()
+		if target and GK.QueueFrame then GK.QueueFrame.WatchPerson(target) end
+	end, function()
+		if target and GK.WatchList and GK.WatchList.Listed(target.name, target.realm, target.guid) then
+			return format(L["WATCH_ALREADY"], target.name)
+		end
+		return L["QUEUE_WATCH_TIP"]
+	end)
+	watchButton:ClearAllPoints()
+	watchButton:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -10, STRIP_TOP)
+	if watchButton.SetMotionScriptsWhileDisabled then watchButton:SetMotionScriptsWhileDisabled(true) end
 	-- Two short lines at most, inside the window in every language.
 	hintText = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 	hintText:SetPoint("LEFT", smallerButton, "RIGHT", 8, 0)
 	local stripUsed = 10 + allButton:GetWidth() + 4 + noneButton:GetWidth() + 4
-		+ biggerButton:GetWidth() + 4 + smallerButton:GetWidth() + 8
+		+ biggerButton:GetWidth() + 4 + smallerButton:GetWidth() + 8 + watchButton:GetWidth() + 6
 	hintText:SetWidth(math.max(80, WIDTH - stripUsed - 12))
 	hintText:SetHeight(24)
 	hintText:SetJustifyH("LEFT")
@@ -893,7 +913,8 @@ function WhisperWindow.Open(who)
 	Build()
 	local same = target and Lower(target.name) == Lower(who.name)
 	if not same then KeepDraft() end
-	target = { key = who.key, name = who.name, realm = who.realm, fullName = who.fullName, reply = who.reply }
+	target = { key = who.key, name = who.name, realm = who.realm, fullName = who.fullName, reply = who.reply,
+		guid = who.guid or who.playerGUID, source = who.source }
 	if not same then
 		scroll = 0
 		scrollAnchorId = nil
@@ -912,11 +933,12 @@ function WhisperWindow.Open(who)
 	return true
 end
 
-function WhisperWindow.Close()
-	if not frame then return false end
+--- What closing ends, whichever way it was closed: the X, or Escape, for which the game hides the frame itself.
+--- Hidden with the whole interface (Alt+Z) it is still open, and stays as it is.
+OnClosed = function()
+	if frame:IsShown() then return end
 	KeepDraft()
 	if input and input.ClearFocus then input:ClearFocus() end
-	frame:Hide()
 	target = nil
 	scroll = 0
 	scrollAnchorId = nil
@@ -925,6 +947,11 @@ function WhisperWindow.Close()
 	copyValue = nil
 	if copyBox then copyBox:Hide() end
 	if copyLabel then copyLabel:Hide() end
+end
+
+function WhisperWindow.Close()
+	if not frame then return false end
+	frame:Hide()
 	return true
 end
 
@@ -943,6 +970,7 @@ function WhisperWindow.Widgets()
 	return { frame = frame, titleText = titleText, body = body, lines = lineButtons,
 		input = input, inputWell = inputWell, send = sendButton, empty = emptyText,
 		all = allButton, none = noneButton, bigger = biggerButton, smaller = smallerButton,
+		watch = watchButton,
 		hint = hintText, copy = copyBox, copyLabel = copyLabel, title = titleButton }
 end
 

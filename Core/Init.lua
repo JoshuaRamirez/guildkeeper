@@ -238,6 +238,8 @@ GK.Lifecycle.PLAYER_LOGIN = function()
 	GK.CatchUp()   -- a module declared after OnInit whose folder sent no ADDON_LOADED of its own
 	GK.RunPhase("OnEnable")
 	if GK.Members then GK.Members.Enable() end
+	-- after every module's own logout work, some of which reads or trims the contacts: handlers run in this order
+	GK.On("PLAYER_LOGOUT", GK.Ledger.Save)
 
 	GK.Print(L["LOADED"], GK.version)
 

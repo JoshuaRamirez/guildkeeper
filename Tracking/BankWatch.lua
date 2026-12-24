@@ -51,7 +51,8 @@ local BankWatch = GK.NewModule("BankWatch", "lead")
 
 BankWatch.SLOTS = 98            -- MAX_GUILDBANK_SLOTS_PER_TAB, Blizzard_GuildBankUI.lua 1
 BankWatch.TABS = 8              -- MAX_GUILDBANK_TABS
-BankWatch.WAIT_SECONDS = 3      -- a tab the server has not answered within this long is skipped
+BankWatch.WAIT_SECONDS = 3      -- a tab the server has not answered within this long is passed over, and asked once more
+BankWatch.RECHECK_SECONDS = 1   -- a tab in view that read empty, or without a link, is read again after this long
 BankWatch.TEXT_SPACING = 0.5    -- seconds between asking for one tab's note and the next
 BankWatch.CHANGES_MAX = 2000
 BankWatch.MONEY_MAX = 1000
@@ -63,6 +64,7 @@ BankWatch.waiting = nil
 BankWatch.loaded = {}
 BankWatch.pendingEmpty = {}
 BankWatch.retried = {}
+local rechecking = {}
 local token = 0
 local watchingControl = false
 
@@ -124,10 +126,11 @@ function BankWatch.ReadTabs(now)
 		local name, icon, view, deposit, withdrawals, remaining = a.GetGuildBankTabInfo(tab)
 		if name ~= nil and readable(name) then
 			local prev = b.tabs[tab]
-			-- a record made only by a note read (ReadText) is not a tab read before
+			local note = prev and prev.text
+			-- a record made only by a note read (ReadText) is not a tab read before; its note is kept
 			if prev and prev.name == nil then prev = nil end
 			local cur = { name = name, icon = icon, view = view and true or false, deposit = deposit and true or false,
-				withdrawals = withdrawals, remaining = remaining, text = prev and prev.text }
+				withdrawals = withdrawals, remaining = remaining, text = note }
 			if prev then
 				for _, field in ipairs({ "name", "icon", "view", "deposit", "withdrawals" }) do
 					if prev[field] ~= cur[field] then
@@ -147,7 +150,8 @@ function BankWatch.ReadTabs(now)
 end
 
 --- The bank's gold, kept when it moved; and what he may still take today. Returns true when a balance was kept.
-function BankWatch.ReadMoney(now)
+--- At the opening a balance of nothing may only mean that the server has not said it yet: it is read again later.
+function BankWatch.ReadMoney(now, opening)
 	local b = BankWatch.Bucket()
 	local a = api()
 	if not b then return false end
@@ -158,6 +162,12 @@ function BankWatch.ReadMoney(now)
 	end
 	local c = a.GetGuildBankMoney and a.GetGuildBankMoney()
 	if type(c) ~= "number" then return false end
+	if opening and c == 0 then
+		GK.After(BankWatch.WAIT_SECONDS, function()
+			if BankWatch.open and BankWatch.ReadMoney() then BankWatch.Changed() end
+		end)
+		return false
+	end
 	local last = b.money[#b.money]
 	if last and last.c == c then return false end
 	Records().Push(b.money, { at = now, c = c }, BankWatch.MONEY_MAX)
@@ -165,7 +175,7 @@ function BankWatch.ReadMoney(now)
 end
 
 --- One tab's contents, compared with the last read. Returns how many item changes were logged,
---- or nil when the read was not believed (empty where the tab held something, first time).
+--- or nil when the read was not believed (empty where the tab held something, first time, or an item without its link).
 function BankWatch.ReadContents(tab, now)
 	local b = BankWatch.Bucket()
 	local a = api()
@@ -176,13 +186,13 @@ function BankWatch.ReadContents(tab, now)
 		local texture, count = a.GetGuildBankItemInfo(tab, slot)
 		if texture then
 			local link = a.GetGuildBankItemLink(tab, slot)
-			if readable(link) then
-				local k = Records().ItemKey(link)
-				local it = items[k] or { l = link, n = 0 }
-				it.n = it.n + (count or 1)
-				items[k] = it
-				any = true
-			end
+			-- An item whose link has not arrived: the read is not whole, and would say the item was taken out.
+			if not readable(link) then return nil end
+			local k = Records().ItemKey(link)
+			local it = items[k] or { l = link, n = 0 }
+			it.n = it.n + (count or 1)
+			items[k] = it
+			any = true
 		end
 	end
 	local prev = b.contents[tab]
@@ -286,6 +296,14 @@ local function queryTexts(tabs)
 	nextText(1)
 end
 
+--- Puts a tab at the end of the queue, once a visit: one that read empty where it should not be, or that was not
+--- answered in time (a slow answer was lost for the whole visit until 2026-12-23).
+local function askAgain(tab)
+	if BankWatch.retried[tab] then return end
+	BankWatch.retried[tab] = true
+	BankWatch.queue[#BankWatch.queue + 1] = tab
+end
+
 --- Asks for the next tab in the queue; when none is left, for the notes.
 function BankWatch.Next()
 	if not BankWatch.open then return end
@@ -303,6 +321,7 @@ function BankWatch.Next()
 	GK.After(BankWatch.WAIT_SECONDS, function()
 		if BankWatch.waiting == tab and token == mine then
 			BankWatch.waiting = nil
+			askAgain(tab)
 			BankWatch.Next()
 		end
 	end)
@@ -314,7 +333,7 @@ function BankWatch.Open()
 	BankWatch.open = true
 	local now = Now()
 	BankWatch.ReadTabs(now)
-	BankWatch.ReadMoney(now)
+	BankWatch.ReadMoney(now, true)
 	BankWatch.queue, BankWatch.viewable, BankWatch.loaded, BankWatch.retried = {}, {}, {}, {}
 	BankWatch.pendingEmpty = {}
 	for tab = 1, numTabs() do
@@ -331,7 +350,24 @@ end
 function BankWatch.Close()
 	BankWatch.open = false
 	BankWatch.queue, BankWatch.waiting, BankWatch.loaded = {}, nil, {}
+	rechecking = {}
 	token = token + 1
+end
+
+--- Reads a tab whose contents are here already. A read not believed (the last item taken out, or a link that has not
+--- arrived) is made again a moment later: no further event need come, and the change waited for the next visit.
+local function readLoaded(tab)
+	local logged = BankWatch.ReadContents(tab)
+	if logged == nil and not rechecking[tab] then
+		local mine = {}
+		rechecking[tab] = mine
+		GK.After(BankWatch.RECHECK_SECONDS, function()
+			if rechecking[tab] ~= mine then return end -- the bank closed since
+			rechecking[tab] = nil
+			if (BankWatch.ReadContents(tab) or 0) > 0 then BankWatch.Changed() end
+		end)
+	end
+	if (logged or 0) > 0 then BankWatch.Changed() end
 end
 
 --- GUILDBANKBAGSLOTS_CHANGED: the tab asked for has answered, or an item moved in a tab already read.
@@ -341,20 +377,14 @@ function BankWatch.OnSlots()
 	if tab then
 		BankWatch.waiting = nil
 		BankWatch.loaded[tab] = true
-		if BankWatch.ReadContents(tab) == nil and not BankWatch.retried[tab] then
-			-- empty where it should not be: asked once more, after the others
-			BankWatch.retried[tab] = true
-			BankWatch.queue[#BankWatch.queue + 1] = tab
-		end
+		if BankWatch.ReadContents(tab) == nil then askAgain(tab) end
 		BankWatch.Changed()
 		BankWatch.Next()
 		return
 	end
 	local a = api()
 	local cur = a.GetCurrentGuildBankTab and a.GetCurrentGuildBankTab()
-	if cur and BankWatch.loaded[cur] then
-		if (BankWatch.ReadContents(cur) or 0) > 0 then BankWatch.Changed() end
-	end
+	if cur and BankWatch.loaded[cur] then readLoaded(cur) end
 end
 
 --- While the guild control window shows a rank: read its permissions every second until it closes.
@@ -417,6 +447,17 @@ function BankWatch.ChangeText(c)
 		math.abs(c.d or 0), c.n or 0)
 end
 
+--- What changed on a tab or for a rank, in words; a rank's right to one tab ("view3") names the tab.
+local FIELDS = { name = "RECORDS_FIELD_NAME", icon = "RECORDS_FIELD_ICON", view = "RECORDS_FIELD_VIEW",
+	deposit = "RECORDS_FIELD_DEPOSIT", withdrawals = "RECORDS_FIELD_WITHDRAWALS", text = "RECORDS_FIELD_NOTE",
+	gold = "RECORDS_FIELD_GOLD" }
+local function fieldText(field)
+	local word, tab = tostring(field or "?"):match("^(%a+)(%d*)$")
+	local text = FIELDS[word] and L[FIELDS[word]] or tostring(field or "?")
+	if tab and tab ~= "" then text = text .. " " .. format(L["BANK_TAB"], tonumber(tab)) end
+	return text
+end
+
 local function show(v)
 	if v == nil then return "-" end
 	if v == true then return L["RECORDS_YES"] end
@@ -438,11 +479,11 @@ end
 function BankWatch.HistoryText(h)
 	local when = date("%Y-%m-%d %H:%M", h.at or 0)
 	if h.k == "rank" then
-		return format(L["RECORDS_RANK_CHANGE"], when, h.rankName or tostring(h.rank), h.what or "?", show(h.from), show(h.to))
+		return format(L["RECORDS_RANK_CHANGE"], when, h.rankName or tostring(h.rank), fieldText(h.what), show(h.from), show(h.to))
 	elseif h.k == "newtab" then
 		return format(L["RECORDS_TAB_NEW"], when, h.tab or 0, show(h.to))
 	end
-	return format(L["RECORDS_TAB_CHANGE"], when, BankWatch.TabName(h.tab), h.k or "?", show(h.from), show(h.to))
+	return format(L["RECORDS_TAB_CHANGE"], when, BankWatch.TabName(h.tab), fieldText(h.k), show(h.from), show(h.to))
 end
 
 --- The bank's gold over time, newest first.
@@ -463,7 +504,7 @@ function BankWatch.Changed()
 end
 
 BankWatch.EVENTS = {
-	"GUILDBANKFRAME_OPENED", "GUILDBANKFRAME_CLOSED", "GUILDBANKBAGSLOTS_CHANGED", "GUILDBANK_UPDATE_MONEY",
+	"GUILDBANKBAGSLOTS_CHANGED", "GUILDBANK_UPDATE_MONEY",
 	"GUILDBANK_UPDATE_WITHDRAWMONEY", "GUILDBANK_UPDATE_TABS", "GUILDBANK_UPDATE_TEXT", "GUILD_RANKS_UPDATE",
 	"GUILD_ROSTER_UPDATE",
 }
@@ -480,7 +521,12 @@ function BankWatch.HandleEvent(event, ...)
 		if BankWatch.open and BankWatch.ReadMoney() then BankWatch.Changed() end
 		BankWatch.WatchControl()
 	elseif event == "GUILDBANK_UPDATE_TABS" then
-		if BankWatch.open and BankWatch.ReadTabs() > 0 then BankWatch.Changed() end
+		if BankWatch.open and #(BankWatch.viewable or {}) == 0 then
+			-- the tabs were not known when the bank opened (its first opening of the session)
+			BankWatch.Open()
+		elseif BankWatch.open and BankWatch.ReadTabs() > 0 then
+			BankWatch.Changed()
+		end
 		BankWatch.WatchControl()
 	elseif event == "GUILDBANK_UPDATE_TEXT" then
 		if BankWatch.ReadText(tonumber((...))) then BankWatch.Changed() end
@@ -489,7 +535,7 @@ function BankWatch.HandleEvent(event, ...)
 	end
 end
 
-local handlers = {}
+local handlers, stopWaiting = {}, nil
 
 function BankWatch:OnInit(db)
 	Records().BindIfPresent("GetGuildBankMoney", { "GetGuildBankMoney" })
@@ -513,10 +559,13 @@ function BankWatch:OnEnable()
 		handlers[event] = fn
 		GK.On(event, fn)
 	end
+	stopWaiting = GK.OnWindow("GuildBanker", function() BankWatch.HandleEvent("GUILDBANKFRAME_OPENED") end,
+		function() BankWatch.HandleEvent("GUILDBANKFRAME_CLOSED") end)
 end
 
 function BankWatch:OnDisable()
 	for event, fn in pairs(handlers) do GK.Off(event, fn) end
 	handlers = {}
+	if stopWaiting then stopWaiting() end
 	BankWatch.Close()
 end

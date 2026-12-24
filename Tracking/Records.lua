@@ -264,6 +264,21 @@ function Records.ItemKey(link)
 	return link:match("item:(%d+)") or link
 end
 
+--- An item link without what depends on who reads it: after the eighth value of "item:..." come the reader's own level
+--- and specialisation, so the same log line has another link at the next level. The item's id where there is no more.
+function Records.LinkKey(link)
+	if type(link) ~= "string" then return "" end
+	local values = link:match("item:([%-%d:]+)")
+	if not values then return link end
+	local kept = {}
+	for v in (values .. ":"):gmatch("([^:]*):") do
+		kept[#kept + 1] = v
+		if #kept == 8 then break end
+	end
+	while kept[#kept] == "" do kept[#kept] = nil end
+	return "item:" .. table.concat(kept, ":")
+end
+
 --- Binds GK.API[name] to the first of `paths` this client has, and leaves it unbound (nil) when it has none:
 --- a missing API is then skipped by its caller, where GK.BindAPI would say "missing" once in chat. For the
 --- records' optional reads, which a client without them simply does not keep.

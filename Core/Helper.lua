@@ -99,6 +99,31 @@ function Helper.Off()
 	GK.Bus.Changed()
 end
 
+local function CopyOf(v)
+	if type(v) ~= "table" then return v end
+	local out = {}
+	for k, x in pairs(v) do out[k] = CopyOf(x) end
+	return out
+end
+
+--- Helper mode as it is now, for Helper.Restore: everything but the log, which only grows and is not copied.
+function Helper.Keep()
+	local s = State()
+	if not s then return nil end
+	local kept = {}
+	for k, v in pairs(s) do kept[k] = k == "log" and v or CopyOf(v) end
+	return kept
+end
+
+--- Puts helper mode back as Helper.Keep gave it: a setup that could not be applied switches nothing on and is not
+--- recorded as taken.
+function Helper.Restore(kept)
+	if not db then return end
+	db.helper = kept
+	if GK.Roster and GK.Roster.InvalidateReadyCounts then GK.Roster.InvalidateReadyCounts() end
+	GK.Bus.Changed()
+end
+
 --- A setup is being taken in: helper mode on, and the role, who it came from and when, kept.
 function Helper.Begin(kind, payload)
 	local s = Helper.On()
@@ -355,7 +380,7 @@ function Helper.TakeResults(payload)
 			-- a contact of his own since then stands: an older whisper never moves the date back
 			if entry and last and last > at then entry.lastContact, entry.templateId = last, pitch end
 			if entry then entry.via = from end
-			if key and type(outcome) == "string" then GK.Ledger.RecordOutcome(key, outcome, at) end
+			if key and type(outcome) == "string" then GK.Ledger.RecordPast(key, outcome, at) end
 		end
 		counts[rec.act] = (counts[rec.act] or 0) + 1
 		mine.counts = type(mine.counts) == "table" and mine.counts or {}

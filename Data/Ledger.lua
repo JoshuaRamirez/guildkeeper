@@ -500,6 +500,22 @@ function Ledger.RecordOutcome(playerKey, outcome, now)
 	return entry
 end
 
+--- Files an outcome that happened at `at`, learnt only now (a helper's results). A reply that came after it and still
+--- waits stands: the older outcome is not filed, or the reply would be closed, now or at the next /reload. A join is
+--- always filed. A date already later stays. Returns the entry, or nil for an unknown person.
+function Ledger.RecordPast(playerKey, outcome, at)
+	local entry = Ledger.Get(playerKey)
+	if not entry then return nil end
+	if outcome ~= "joined" and entry.replyState == "open" and (tonumber(entry.lastReplyAt) or 0) > at then return entry end
+	local had = { invitedAt = entry.invitedAt, joinedAt = entry.joinedAt, declinedAt = entry.declinedAt,
+		refusedAt = entry.refusedAt }
+	Ledger.RecordOutcome(playerKey, outcome, at)
+	for field, when in pairs(had) do
+		if (tonumber(when) or 0) > at then entry[field] = when end
+	end
+	return entry
+end
+
 -- ---------------------------------------------------------------------------
 -- Retention
 -- ---------------------------------------------------------------------------
@@ -629,9 +645,9 @@ end
 --- all. Deletion has a margin for the same reason, a small one: at the cap, every new contact sorted the whole
 --- history and wrote its warning in chat.
 local MARGIN = 0.9
--- The most contacts kept, whatever `ledger.maxEntries` says: each is about 2.6 different values in the saved file, and
--- the game cannot load a file of more than 262,143 (Core/SyncCatalog.lua, PackSaved). The rest of it needs about 30,000.
-Ledger.SAFE_MAX = 80000
+-- The most contacts kept, whatever `ledger.maxEntries` says. The saved file no longer sets this (Ledger.PackSaved
+-- below): it bounds the memory the running game needs for them.
+Ledger.SAFE_MAX = 120000
 local DELETE_MARGIN = 0.99
 
 function Ledger.EnforceCap(bucket)
@@ -700,6 +716,96 @@ function Ledger.EnforceCap(bucket)
 			GK.Warn(L["LEDGER_PRUNED"], deleted)
 		end
 	end
+end
+
+-- ---------------------------------------------------------------------------
+-- The saved form: older contacts are packed (2026-12-23)
+-- ---------------------------------------------------------------------------
+-- A contact is about 2.6 different values in the saved file, and the game cannot load a file of more than 262,143
+-- (Core/SyncCatalog.lua, PackSaved). So the older ones are saved as text, PACK_SIZE people to a string. Only the
+-- file differs: at login every one of them is a contact again, and nothing that reads the ledger knows of this.
+Ledger.PACK_DAYS = 60       -- last contacted longer ago than this
+Ledger.PACK_KEEP = 50000    -- and whatever is past the newest this many: with the rest of the file, always loadable
+Ledger.PACK_FROM = 500      -- fewer than this many are not worth it
+Ledger.PACK_SIZE = 50
+
+--- The keys of the contacts to pack, in a fixed order.
+local function OlderKeys(entries, now)
+	local cutoff, rows, old = now - Ledger.PACK_DAYS * 86400, {}, {}
+	for key, entry in pairs(entries) do
+		if type(entry) == "table" then rows[#rows + 1] = { key = key, at = tonumber(entry.lastContact) or 0 } end
+	end
+	table.sort(rows, function(a, b)
+		if a.at ~= b.at then return a.at > b.at end
+		return tostring(a.key) < tostring(b.key)
+	end)
+	for i, row in ipairs(rows) do
+		if i > Ledger.PACK_KEEP or row.at < cutoff then old[#old + 1] = row.key end
+	end
+	return old
+end
+
+--- A guild's bucket as it is saved: a copy whose older contacts are strings. The running ledger keeps its own.
+local function PackBucket(bucket, now)
+	if type(bucket) ~= "table" or type(bucket.entries) ~= "table" then return bucket end
+	local old = OlderKeys(bucket.entries, now)
+	if #old < Ledger.PACK_FROM then return bucket end
+	local entries, packed = {}, {}
+	for key, entry in pairs(bucket.entries) do entries[key] = entry end
+	-- strings that could not be read at login are kept: a later version may read them
+	for i, text in ipairs(type(bucket.packed) == "table" and bucket.packed or {}) do packed[i] = text end
+	for from = 1, #old, Ledger.PACK_SIZE do
+		local part = {}
+		for i = from, math.min(from + Ledger.PACK_SIZE - 1, #old) do
+			part[old[i]] = entries[old[i]]
+			entries[old[i]] = nil
+		end
+		local text = GK.Share.Encode(part)
+		if not text then return bucket end
+		packed[#packed + 1] = text
+	end
+	local copy = {}
+	for k, v in pairs(bucket) do copy[k] = v end
+	copy.entries, copy.packed, copy.packedCount = entries, packed, #old
+	return copy
+end
+
+--- The guilds' records as they are saved.
+function Ledger.PackSaved(guilds, now)
+	if type(guilds) ~= "table" then return guilds end
+	local copy = {}
+	for guildKey, bucket in pairs(guilds) do copy[guildKey] = PackBucket(bucket, now or time()) end
+	return copy
+end
+
+--- Makes every packed contact of a saved database a contact again, where it stands. One that is there already is
+--- kept, and what only the packed one knew is added: an older GuildKeeper does not see the packed ones, so a person
+--- who declined can have a new record beside them. A string that cannot be read stays as it is.
+function Ledger.UnpackSaved(saved)
+	for _, bucket in pairs(type(saved) == "table" and type(saved.guilds) == "table" and saved.guilds or {}) do
+		if type(bucket) == "table" and type(bucket.packed) == "table" then
+			local entries, unread = type(bucket.entries) == "table" and bucket.entries or {}, {}
+			for _, text in ipairs(bucket.packed) do
+				local part = GK.Share.Decode(text)
+				if type(part) ~= "table" then unread[#unread + 1] = text end
+				for key, old in pairs(type(part) == "table" and part or {}) do
+					local entry = entries[key]
+					if type(entry) ~= "table" then
+						entries[key] = old
+					else
+						for k, v in pairs(old) do if entry[k] == nil then entry[k] = v end end
+					end
+				end
+			end
+			bucket.entries, bucket.packed, bucket.packedCount = entries, unread[1] and unread or nil, nil
+		end
+	end
+	return saved
+end
+
+--- Packs the running database for the file. Core/Init.lua calls it at logout, after every other logout handler.
+function Ledger.Save()
+	if GK.db then GK.db.guilds = Ledger.PackSaved(GK.db.guilds) end
 end
 
 -- ---------------------------------------------------------------------------

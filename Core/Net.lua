@@ -305,10 +305,13 @@ function Net.NewEndpoint(opts)
 	end
 
 	--- How many chunks are still queued to `target` (a whisper) at `priority` or below in urgency (any when nil).
-	function ep.Pending(target, priority)
+	function ep.Pending(target, priority, kind)
 		local key, n = Net.NameKey(target), 0
 		for _, item in ipairs(ep.queue) do
-			if item.target and Net.NameKey(item.target) == key and (not priority or item.prio >= priority) then n = n + 1 end
+			if item.target and Net.NameKey(item.target) == key and (not priority or item.prio >= priority)
+				and (not kind or item.kind == kind) then
+				n = n + 1
+			end
 		end
 		return n
 	end

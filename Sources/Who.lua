@@ -315,15 +315,13 @@ local function Judge(component, matched, mismatched, message)
 	end
 end
 
---- Checks the server's answer against what was asked for.
+--- Counts, per component, the rows that fit what was asked for and those that do not.
 ---
 --- Reads EVERY row the server returned, before the guild and eligibility
 --- filters remove any. Judging only the survivors would let a run of guilded
 --- or already-contacted rows hide a mismatch -- a sampling error that makes a
 --- verification pass while checking the wrong population.
-local function VerifyFilter(request, rows)
-	if type(rows) ~= "table" or #rows == 0 then return end
-
+local function Tally(request, rows)
 	local group = request.group
 	local low, high = group.low, group.high
 
@@ -361,9 +359,26 @@ local function VerifyFilter(request, rows)
 		end
 	end
 
-	Judge("level", lvlOk, lvlBad, L["WHO_LEVEL_IGNORED"])
-	Judge("class", clsOk, clsBad, L["WHO_CLASS_IGNORED"])
-	Judge("race", raceOk, raceBad, L["WHO_RACE_IGNORED"])
+	return { lvlOk = lvlOk, lvlBad = lvlBad, clsOk = clsOk, clsBad = clsBad, raceOk = raceOk, raceBad = raceBad }
+end
+
+--- Judges each component of the filter by the rows counted.
+local function VerifyFilter(t)
+	Judge("level", t.lvlOk, t.lvlBad, L["WHO_LEVEL_IGNORED"])
+	Judge("class", t.clsOk, t.clsBad, L["WHO_CLASS_IGNORED"])
+	Judge("race", t.raceOk, t.raceBad, L["WHO_RACE_IGNORED"])
+end
+
+--- Whether an answer belongs to another /who: one the player typed, or one another addon sent (LayerSwap uses /who too).
+--- WHO_LIST_UPDATE names no query, so only the rows can tell. Taken as ours, such an answer filed strangers' numbers
+--- under the group, and proved the filter ignored for the rest of the session.
+---
+--- It is another's when no row fits the level and none the class, or when a component the server has honoured before is
+--- missed by most rows: a server does not stop honouring a filter, and one player who has just gained a level is not
+--- most rows. An empty answer says nothing and stays ours.
+local function IsAnothers(t)
+	if t.lvlOk == 0 and t.lvlBad > 0 and t.clsOk == 0 and t.clsBad > 0 then return true end
+	return (verdict.level == true and t.lvlBad > t.lvlOk) or (verdict.class == true and t.clsBad > t.clsOk)
 end
 
 -- ---------------------------------------------------------------------------
@@ -558,9 +573,14 @@ end
 --- The level of the row naming this candidate, from the result in hand.
 --- `n-` is a substring match, so the row must be THIS player, not a longer
 --- name that contains theirs.
+---
+--- @return number|nil level
+--- @return boolean anothers  there are rows and none contains the name asked for: the answer to another /who, which used
+---   to drop the lead as "not found"
 local function LookupLevel(candidate)
 	local shown = GK.API.GetNumWhoResults() or 0
 	local wantName = candidate.name and candidate.name:lower()
+	local rows, fitting = 0, 0
 	local wantRealm = candidate.realm and candidate.realm:lower()
 	for i = 1, shown do
 		local info = GK.API.GetWhoInfo(i)
@@ -568,11 +588,13 @@ local function LookupLevel(candidate)
 			local name, realm = GK.SplitFullName(info.fullName)
 			if name and name:lower() == wantName
 				and (not wantRealm or not realm or realm:lower() == wantRealm) then
-				return info.level
+				return info.level, false
 			end
+			rows = rows + 1
+			if info.fullName:lower():find(wantName, 1, true) then fitting = fitting + 1 end
 		end
 	end
-	return nil
+	return nil, rows > 0 and fitting == 0
 end
 
 -- ---------------------------------------------------------------------------
@@ -585,11 +607,13 @@ function Who:OnEnable()
 
 		if pending.lookup then
 			local request = pending
+			local level, anothers = LookupLevel(request.lookup)
+			if anothers then return end -- ours is still to come, or the timeout
 			pending = nil
 			interval = math.max(MIN_INTERVAL, interval - 0.5)
 			GK.API.SetWhoToUi(false)
 			if request.callback then
-				request.callback(LookupLevel(request.lookup), { timedOut = false })
+				request.callback(level, { timedOut = false })
 			end
 			return
 		end
@@ -597,7 +621,9 @@ function Who:OnEnable()
 		local group = pending.group
 		local candidates, truncated, rawCount, rows = ReadResults(group)
 
-		VerifyFilter(pending, rows)
+		local tally = Tally(pending, rows)
+		if IsAnothers(tally) then return end -- ours is still to come, or the timeout
+		VerifyFilter(tally)
 
 		local eligible, held = FilterEligible(candidates)
 

@@ -569,11 +569,6 @@ CR.adopted = 0
 CR.trimmed = 0
 CR.handlers = {}   -- event -> the handler OnInit registered, for OnDisable
 
-local function OnLogout()
-	local n = CR.Trim(CR.db)
-	if n then CR.trimmed = CR.trimmed + n end
-end
-
 --- Binds the store, copies the old histories in and starts listening. At OnInit every saved variable it reads is in
 --- place: the store starts at PLAYER_LOGIN, when every addon's saved variables are.
 function Recorder:OnInit()
@@ -603,8 +598,7 @@ function Recorder:OnInit()
 			CR.registered = CR.registered + 1
 		end
 	end
-	GK.On("PLAYER_LOGOUT", OnLogout)
-	CR.handlers.PLAYER_LOGOUT = OnLogout
+	-- the trim at logout is Data/Trim.lua's, with every other store's
 	-- No _G.ChatRecorder: its API answers whisper questions (Conversation, Unanswered, Replied) and this history holds
 	-- no whispers, so publishing it would empty GuildKeeper's whisper window instead of letting it keep the session's.
 	GK.Settings.AddPage({ key = "chat", label = "OPT_SECTION_CHAT", module = "ChatFrame", order = 120 })

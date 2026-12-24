@@ -40,7 +40,7 @@ local function Guild() return GK.GuildWatch end
 local function money(c) return Ledger().FormatMoney(c or 0) end
 
 -- ---------------------------------------------------------------------------
--- Rows: { left, right, style = "LABEL" | "BODY" | "MUTED" }
+-- Rows: { left, right, style = "LABEL" | "BODY" | "MUTED", tab = the bank tab a click opens }
 -- ---------------------------------------------------------------------------
 
 local function header(text) return { left = text, style = "LABEL" } end
@@ -162,6 +162,31 @@ function BUILD.taken(words, _)
 	return rows
 end
 
+--- Every tab together: without words, one line a tab that a click opens; with them, each matching item and its tab.
+local function addTabs(rows, words)
+	local list, total = {}, 0
+	for _, tab in ipairs(UI.TabChoices()) do
+		local items, at = {}, nil
+		if type(tab) == "number" then items, at = Bank().Contents(tab, words) end
+		local n = 0
+		for _, it in ipairs(items) do
+			n = n + (it.n or 0)
+			if words ~= "" then
+				list[#list + 1] = line(it.l or "?", format(L["RECORDS_FOUND_RIGHT"], it.n or 0, Bank().TabName(tab)))
+			end
+		end
+		total = total + n
+		if words == "" and at then
+			local row = line(Bank().TabName(tab), format(L["RECORDS_TAB_HOLDS"], n, date("%Y-%m-%d %H:%M", at)))
+			row.tab = tab
+			list[#list + 1] = row
+		end
+	end
+	if #list == 0 then return end
+	rows[#rows + 1] = header(words == "" and L["RECORDS_TABS_HEAD"] or format(L["RECORDS_FOUND_HEAD"], total))
+	for _, r in ipairs(list) do rows[#rows + 1] = r end
+end
+
 function BUILD.bank(words, tab)
 	local rows = { balanceRow() }
 	if tab == "money" then
@@ -183,6 +208,7 @@ function BUILD.bank(words, tab)
 			rows[#rows + 1] = r
 		end
 	else
+		addTabs(rows, words)
 		rows[#rows + 1] = header(L["RECORDS_HISTORY_HEAD"])
 		for _, r in ipairs(merged({ bankLines(words), contentChanges(nil, words), tabHistory(nil, words) }, UI.ROWS_MAX)) do
 			rows[#rows + 1] = r
@@ -232,6 +258,29 @@ function UI.TabLabel(tab)
 	if not tab then return L["RECORDS_TAB_ALL"] end
 	if tab == "money" then return L["RECORDS_TAB_MONEY"] end
 	return Bank().TabName(tab)
+end
+
+--- How many of a view's rows are lines, for the status line: not its headings, nor a line that says there is nothing.
+function UI.LineCount(rows)
+	local n = 0
+	for _, r in ipairs(rows) do if r.style == "BODY" then n = n + 1 end end
+	return n
+end
+
+--- A line's tooltip: the item's own when the line is about one, and the whole line, since a long one is cut at the edge.
+local function ShowLine(owner, item)
+	local left = item.left or ""
+	local link = left:match("|H(item:[^|]+)|h")
+	GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+	if link then
+		GameTooltip:SetHyperlink(link)
+		GameTooltip:AddLine(" ")
+	else
+		GameTooltip:SetText(L["OPT_SECTION_RECORDS"])
+	end
+	GameTooltip:AddLine(left, 1, 1, 1, true)
+	if item.right then GameTooltip:AddLine(item.right, 0.8, 0.8, 0.8, true) end
+	GameTooltip:Show()
 end
 
 --- How much is kept, for the status line.
@@ -353,20 +402,22 @@ local function BuildView(host, width, isShown, top)
 		local r = CreateFrame("Button", nil, v.listArea)
 		r:SetSize(listW, ROW_H)
 		r:SetPoint("TOPLEFT", v.listArea, "TOPLEFT", 0, -(i - 1) * ROW_H)
+		r.glow = r:CreateTexture(nil, "HIGHLIGHT")   -- drawn only under the pointer
+		r.glow:SetAllPoints()
+		r.glow:SetTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight")
+		r.glow:SetBlendMode("ADD")
 		r.left = Style.Text(r, "BODY")
 		r.left:SetPoint("LEFT", r, "LEFT", 4, 0)
 		r.left:SetWordWrap(false)
 		r.right = Style.Text(r, "BODY")
 		r.right:SetPoint("RIGHT", r, "RIGHT", -4, 0)
 		r.right:SetJustifyH("RIGHT")
-		-- The whole line, since a long one is cut at the edge.
-		r:SetScript("OnEnter", function(self)
-			if not self.item then return end
-			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-			GameTooltip:SetText(L["OPT_SECTION_RECORDS"])
-			GameTooltip:AddLine(self.item.left or "", 1, 1, 1, true)
-			if self.item.right then GameTooltip:AddLine(self.item.right, 0.8, 0.8, 0.8, true) end
-			GameTooltip:Show()
+		r:SetScript("OnEnter", function(self) if self.item then ShowLine(self, self.item) end end)
+		r:SetScript("OnClick", function(self)
+			if not (self.item and self.item.tab) then return end
+			v.tab = self.item.tab
+			GameTooltip:Hide()
+			FromTheTop()
 		end)
 		r:SetScript("OnLeave", function() GameTooltip:Hide() end)
 		v.rows[i] = r
@@ -388,6 +439,7 @@ local function BuildView(host, width, isShown, top)
 			if item then
 				local r = Row(i)
 				r.item = item
+				r.glow:SetShown(item.tab ~= nil) -- only a line that a click opens lights up
 				r.left:SetText(item.left or "")
 				Style.Apply(r.left, item.style or "BODY")
 				r.left:SetWidth(item.right and (listW - 190) or (listW - 24))
@@ -399,6 +451,7 @@ local function BuildView(host, width, isShown, top)
 				v.rows[i]:Hide()
 			end
 		end
+		GK.Widgets.RenewTip(v.rows)
 	end
 
 	--- Gathers the lines and draws them.
@@ -414,7 +467,7 @@ local function BuildView(host, width, isShown, top)
 		v.find:SetWidth(math.min(180, maxFindW))
 		v.list = UI.Rows(v.view, v.words, v.tab or nil)
 		v.Paint()
-		v.status:SetText(UI.StatusText(#v.list))
+		v.status:SetText(UI.StatusText(UI.LineCount(v.list)))
 	end
 
 	views[#views + 1] = v
@@ -487,28 +540,30 @@ function UI.Toggle(view, words)
 	windowView.Refresh()
 end
 
---- The "Records" button beside the guild bank, made once, when its window exists (GUILDBANKFRAME_OPENED).
-local launcher
+--- The "Records" button under the guild bank, right of its own tabs, made once, when its window exists (the client loads
+--- it at the first opening). Beside the window it would cover the first of the bank's tabs.
+local launcher, stopWaiting
 function UI.AttachLauncher()
 	local host = GK.GlobalFrame("GuildBankFrame")
 	if host and not launcher then
 		launcher = GK.CreateFrame("Button", "GuildKeeperRecordsBankButton", host, "UIPanelButtonTemplate")
 		launcher:SetSize(96, 22)
-		launcher:SetPoint("TOPLEFT", host, "TOPRIGHT", 2, -28)
+		launcher:SetPoint("TOPRIGHT", host, "BOTTOMRIGHT", -4, 0)
 		launcher:SetText(L["RECORDS_LAUNCHER"])
 		launcher:SetScript("OnClick", function() UI.Toggle("bank") end)
 	end
 	return launcher
 end
 
-local function onBankOpen() UI.AttachLauncher() end
+-- The next frame: this may hear of the opening before the client has made the window.
+local function onBankOpen() GK.After(0, UI.AttachLauncher) end
 
 function UI:OnEnable()
 	GK.Bus.Subscribe("changed", RefreshAll)
-	GK.On("GUILDBANKFRAME_OPENED", onBankOpen)
+	stopWaiting = GK.OnWindow("GuildBanker", onBankOpen)
 end
 
 function UI:OnDisable()
-	GK.Off("GUILDBANKFRAME_OPENED", onBankOpen)
+	if stopWaiting then stopWaiting() end
 	if window then window:Hide() end
 end

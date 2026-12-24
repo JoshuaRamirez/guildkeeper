@@ -211,6 +211,8 @@ local cancelWaiting = {}
 local ListenForRegen
 -- A kick macro that holds someone who became a kick exception in combat, rewritten when combat ends (2026-12-08).
 local recheckWaiting = false
+-- The names said in chat during this wait: someone who becomes an exception later in the same combat is said too.
+local recheckTold = {}
 
 -- THE KICK MACRO NEVER HOLDS A KICK EXCEPTION (2026-12-08). A run is planned once and pressed for minutes: the pass
 -- that chose its names left every exception out, but an exception can arrive while it is armed (a letter, a
@@ -337,8 +339,14 @@ function Macro.RecheckKick()
 	if GK.API.InCombatLockdown() then
 		if not recheckWaiting then
 			recheckWaiting = true
+			recheckTold = {}
 			ListenForRegen()
-			for _, name in ipairs(held) do GK.Print(format(L["ROSTER_MACRO_EXCEPTED_COMBAT"], name)) end
+		end
+		for _, name in ipairs(held) do
+			if not recheckTold[name] then
+				recheckTold[name] = true
+				GK.Print(format(L["ROSTER_MACRO_EXCEPTED_COMBAT"], name))
+			end
 		end
 		return {}
 	end

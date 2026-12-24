@@ -264,6 +264,14 @@ function SyncLog.ReasonText(e)
 	if e.reason == "protocol" then
 		return format(text, tostring(e.ver or "?"), tostring(e.a1 or "?"), tostring(e.a2 or "?"))
 	end
+	-- a push named by its feature, as the Sync page titles it; one of my own too large to send, with its limit
+	if e.reason == "setup-too-large" or e.reason == "setup-taken" then
+		local spec = GK.Sync and GK.Sync.catalog.Feature(e.a1)
+		return format(text, spec and GK.Sync.Title(spec) or tostring(e.a1), tonumber(e.a2) or 0, GK.Courier.SETUP_MAX)
+	end
+	if e.reason == "record-too-large" then
+		return format(text, tostring(e.a1), tonumber(e.a2) or 0, GK.Courier.RECORD_MAX)
+	end
 	if text:find("%", 1, true) then
 		local ok, out = pcall(format, text, e.a1 or 0, e.a2 or 0)
 		return ok and out or text
@@ -284,10 +292,13 @@ function SyncLog.TopicText(e)
 	return k and k.sync or ""
 end
 
+-- What a GuildKeeper finds too large, or not data, among its own: about nobody else.
+local OWN = { ["setup-too-large"] = true, ["record-too-large"] = true, ["not-data"] = true }
+
 --- One entry as a line: "19:34:05 dropped Ghoritch (0.5.2) hello settings: peer version 0.5.2 speaks protocol 0, we speak 1".
 function SyncLog.Line(e)
 	local when = date("%H:%M:%S", math.floor(tonumber(e.t) or 0))
-	local who = e.peer and tostring(e.peer) or L["SYNCLOG_GUILD"]
+	local who = e.peer and tostring(e.peer) or L[OWN[e.reason] and "SYNCLOG_OWN" or "SYNCLOG_GUILD"]
 	if e.ver then who = who .. " (" .. tostring(e.ver) .. ")" end
 	local reason = SyncLog.ReasonText(e)
 	local outcome = L[OUTCOME[e.dir] or "SYNCLOG_D_SENT"]

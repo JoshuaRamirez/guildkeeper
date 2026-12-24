@@ -255,6 +255,11 @@ function KickQueue.Count(guildKey)
 	return n
 end
 
+--- When an entry was put on the queue: skipping moves it back (`at`), and does not make it newer.
+function KickQueue.AddedAt(entry)
+	return tonumber(entry.addedAt) or tonumber(entry.at)
+end
+
 --- Moves `name` (or the current head of the queue) to the back of the FIFO queue.
 function KickQueue.Skip(name, guildKey)
 	local entries = KickQueue.Entries(guildKey)
@@ -273,6 +278,7 @@ function KickQueue.Skip(name, guildKey)
 		local t = tonumber(entries[i].at) or 0
 		if t > maxAt then maxAt = t end
 	end
+	target.addedAt = KickQueue.AddedAt(target) -- `at` is the place in the queue from here on
 	target.at = maxAt
 	target.updatedAt = math.max(tonumber(target.updatedAt) or 0, GK.Now())
 	target.seq = NextSeq(marks)
@@ -341,7 +347,7 @@ function KickQueue.Inspect(now, guildKey)
 			online = rec and rec.online or false,
 			by = entry.by or "?",
 			at = tonumber(entry.at) or 0,
-			added = type(entry.at) == "number" and date("%Y-%m-%d", entry.at) or "?",
+			added = KickQueue.AddedAt(entry) and date("%Y-%m-%d", KickQueue.AddedAt(entry)) or "?",
 			reason = entry.reason or "",
 			source = entry.source or "game",
 			inGuild = inGuild,
@@ -414,7 +420,7 @@ function KickQueue.RecordKick(name, info)
 		at = now,
 		reason = reason,
 		queuedBy = info.queuedBy or (existing and existing.by) or nil,
-		queuedAt = tonumber(info.queuedAt) or (existing and tonumber(existing.at)) or nil,
+		queuedAt = tonumber(info.queuedAt) or (existing and KickQueue.AddedAt(existing)) or nil,
 		source = info.source or (existing and existing.source) or "game",
 	}
 	if log then
@@ -458,7 +464,7 @@ local function SeedMatchesGuild(seedGuild, guildKey)
 end
 
 --- Merges an external seed table (`GK.KickQueueSeed`) into `guildKey` by `updatedAt` against live entries & tombstones.
-function KickQueue.MergeSeed(seed, guildKey, now)
+function KickQueue.MergeSeed(seed, guildKey)
 	if type(seed) ~= "table" or type(seed.entries) ~= "table" then return 0, 0 end
 	local _, gkey = Bucket(guildKey)
 	if not gkey then return nil, "noguild" end
@@ -469,7 +475,6 @@ function KickQueue.MergeSeed(seed, guildKey, now)
 	local tombs = Tombstones(gkey, true)
 	if not (marks and tombs) then return nil, "noguild" end
 	local added, removed = 0, 0
-	local clock = now or GK.Now()
 
 	for _, incoming in ipairs(seed.entries) do
 		if type(incoming) == "table" then
@@ -521,7 +526,6 @@ function KickQueue.MergeSeed(seed, guildKey, now)
 		stats.seedRemoved = stats.seedRemoved + removed
 		NotifyChanged()
 	end
-	local _ = clock
 	return added, removed
 end
 
@@ -587,7 +591,10 @@ function KickQueue.ParseAdd(text, guildKey)
 	if #words >= 3 and GK.Census and GK.Census.Find then
 		for take = 2, 1, -1 do
 			local candidate = table.concat(words, " ", 1, take)
-			local hit = GK.Census.Find(candidate, guildKey)
+			-- "Bob Smith inactive" with a Bob in the guild and no Bob Smith is not about Bob: one name is taken alone
+			-- only when the next word cannot be a surname.
+			local surname = take == 1 and (words[2]:find("^%u") or candidate:find("^%l"))
+			local hit = not surname and GK.Census.Find(candidate, guildKey)
 			if hit and not hit.left then
 				return hit.name or candidate, KickQueue.CleanReason(table.concat(words, " ", take + 1))
 			end

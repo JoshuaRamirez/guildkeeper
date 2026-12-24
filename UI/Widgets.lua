@@ -46,6 +46,22 @@ function Widgets.PaintBar(bar, ready)
 	end
 end
 
+--- After a list has redrawn its rows: an open tooltip that belongs to one of them says what that row shows now, or
+--- goes. The pointer has not left the row, so the game says nothing, and the tooltip went on about the person or
+--- the line that was there before (2026-12-23).
+function Widgets.RenewTip(rows)
+	local tip = GameTooltip
+	if not (tip and tip.IsOwned and tip:IsShown()) then return end
+	for _, row in ipairs(rows) do
+		if tip:IsOwned(row) then
+			tip:Hide()
+			local enter = row:IsShown() and row:GetScript("OnEnter")
+			if enter then enter(row) end
+			return
+		end
+	end
+end
+
 --- Gives a row of a scrolled list of boxes the line `index`. A box with the cursor in it is never redrawn, so one that
 --- now belongs to another line loses the cursor first: its old words would be written over that line at the next key.
 function Widgets.HoldLine(row, index)

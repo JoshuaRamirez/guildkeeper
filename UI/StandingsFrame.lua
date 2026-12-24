@@ -492,7 +492,8 @@ function UI.ToggleExpand(name)
 		expanded = nil
 		scrollToExpanded = false
 	else
-		expanded = (expanded == name) and nil or name
+		-- not "expanded == name and nil or name", which is always the name: a line opened could not be closed (2026-12-23)
+		if expanded == name then expanded = nil else expanded = name end
 		scrollToExpanded = expanded ~= nil
 	end
 	UI.Refresh()
@@ -1036,6 +1037,7 @@ local function UpdateRows()
 			end
 		end
 	end
+	GK.Widgets.RenewTip(rows)
 end
 
 local function LayoutHeader(plan)

@@ -94,11 +94,8 @@ function Contribution:OnInit()
 		if GK.IsActive("promote") then Switch("roster.promoteEnabled", "OPT_PROMOTE_ENABLED", "OPT_PROMOTE_ENABLED_TIP") end
 		if GK.IsActive("demote") then Switch("roster.demoteEnabled", "OPT_DEMOTE_ENABLED", "OPT_DEMOTE_ENABLED_TIP") end
 
-		BindChoice(category, "ui.rosterButton", L["OPT_ROSTER_BUTTON"], L["OPT_ROSTER_BUTTON_TIP"], "OPT_ROSTER_BUTTON", {
-			after = function()
-				if GK.RosterBar and GK.RosterBar.Sync then GK.RosterBar.Sync() end
-			end,
-		})
+		-- the bar follows the setting itself, whoever writes it (UI/RosterBar.lua, its Config.Watch)
+		BindChoice(category, "ui.rosterButton", L["OPT_ROSTER_BUTTON"], L["OPT_ROSTER_BUTTON_TIP"], "OPT_ROSTER_BUTTON")
 
 		-- Button rows: Open Roster Window (before rulesLine so rulesLine remains last added),
 		-- then Rules in Force. Both dynamic labels refresh inside the single OnShow hook.

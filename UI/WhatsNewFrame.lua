@@ -82,6 +82,8 @@ local function Arrow(parent, textures, step)
 	return b
 end
 
+local puttingAway = false -- GuildKeeper hides the window itself: not the player's Escape
+
 local function Build()
 	if f then return end
 	f = GK.CreateFrame("Frame", "GuildKeeperWhatsNew", UIParent, "BackdropTemplate")
@@ -100,6 +102,13 @@ local function Build()
 		f:SetBackdropBorderColor(UI.EDGE[1], UI.EDGE[2], UI.EDGE[3], UI.EDGE[4])
 	end
 	f:Hide()
+	-- Escape is the X. The game hides the frame itself, so the notes are dismissed a moment later (the next addon's
+	-- may come up then). Put away by GuildKeeper (combat), or hidden with the whole interface, they are not dismissed.
+	f:SetScript("OnHide", function(self)
+		if puttingAway or self:IsShown() then return end
+		GK.After(0, function() GK.WhatsNew.Dismiss("close") end)
+	end)
+	GK.CloseOnEscape("GuildKeeperWhatsNew")
 
 	-- The dark panel: a fill of its own under the gold edge, opaque enough that nothing behind shows through.
 	local fill = f:CreateTexture(nil, "BACKGROUND", nil, -6)
@@ -302,7 +311,10 @@ end
 
 --- Takes the window away (nothing is recorded here: Core/WhatsNew.lua decides what a close means).
 function UI.Hide()
-	if f then f:Hide() end
+	if not f then return end
+	puttingAway = true
+	f:Hide()
+	puttingAway = false
 end
 
 --- Whether the window is on screen.

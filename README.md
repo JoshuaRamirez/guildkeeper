@@ -142,8 +142,8 @@ queue. A decline, "already in a guild", "offline" or "no answer" stays on the ro
 window to answer in; select lines there to copy them, and + and - for the text size.
 **Shift-click a name** (on a row or in the window) to put it in the chat you are typing.
 A row stays until you Skip it or they join, whatever you send them (2.8.1). The **Msg**
-tick makes the row you click the big button's next; the **Watch** tick puts the rows
-you click on the watch list.
+tick makes the row you click the big button's next. To put somebody on the watch list, right-click
+the row, or press **Watch** in that person's whispers.
 **No** on a row (2.8.2) marks someone who said no: the row reads [NO], the big button passes it,
 and its Info button becomes **Flyer**, a one-whisper "take my flyer anyway" you write on the Flyer page.
 

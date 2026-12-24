@@ -342,6 +342,7 @@ function ListView.New(parent, opts)
 				pool[i]:Hide()
 			end
 		end
+		GK.Widgets.RenewTip(pool)
 	end
 
 	local function Range() return math.max(0, #view.entries * rowH - Height()) end
@@ -359,10 +360,19 @@ function ListView.New(parent, opts)
 		slider:SetValue(math.max(0, math.min(Range(), pos - delta * rowH * WHEEL_ROWS)))
 		ScrollTo(pos - delta * rowH * WHEEL_ROWS)
 	end)
-	body:SetScript("OnSizeChanged", function()
-		slider:SetMinMaxValues(0, Range())
+
+	--- Fits the bar to the rows there are and shows them from `px`. The place is set after the bar: a shorter range
+	--- moves the bar's own value, and the bar then scrolls the list to where the old value was cut off.
+	local function Settle(px)
+		local range = Range()
+		px = math.max(0, math.min(range, px))
+		slider:SetMinMaxValues(0, range)
+		slider:SetShown(range > 0)
+		slider:SetValue(px)
+		pos = px
 		Layout()
-	end)
+	end
+	body:SetScript("OnSizeChanged", function() Settle(pos) end)
 	view.wheelTarget = body
 
 	function view:SetData(records)
@@ -370,14 +380,7 @@ function ListView.New(parent, opts)
 		local entries = {}
 		for i = 1, #(records or {}) do entries[i] = { rec = records[i], index = i } end
 		self.entries = entries
-		local targetPx = AnchoredOffset(oldEntries, entries, pos)
-		if targetPx then pos = math.floor(targetPx + 0.5) end
-		local range = Range()
-		pos = math.max(0, math.min(range, pos))
-		slider:SetMinMaxValues(0, range)
-		slider:SetShown(range > 0)
-		slider:SetValue(pos)
-		Layout()
+		Settle(math.floor((AnchoredOffset(oldEntries, entries, pos) or pos) + 0.5))
 	end
 
 	function view:Refresh()

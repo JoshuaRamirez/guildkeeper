@@ -115,6 +115,8 @@ local function Refresh(announce)
 	local previous = state
 	state = Permissions.Evaluate()
 	if previous == state then return end
+	-- what the big button offers follows the rank at once, not at the next press or whisper
+	if previous ~= nil then GK.Bus.Changed() end
 
 	if not announce then return end
 

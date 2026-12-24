@@ -201,6 +201,12 @@ local function MatchesAnyGuild(lowered, keyword)
 	return false
 end
 
+--- Whether a phrase starts inside another word: "lf guild" in "wolf guild". Only for a phrase of several words: a
+--- single word of the player's own ("gilde") may be meant to be found inside a longer one ("Raidgilde").
+local function StartsInsideWord(lowered, keyword, s)
+	return s > 1 and keyword:find("^%w+%s") ~= nil and lowered:find("^%w", s - 1) ~= nil
+end
+
 --- Whether a message asks for a guild.
 ---
 --- A phrase that ends in "guild" is passed over where the next word makes it an advertisement (IsOffer): the recruiter
@@ -218,7 +224,10 @@ function ChatWatch.Matches(message)
 		local keyword = db.chatKeywords[i]
 		local s, e = lowered:find(keyword, 1, true)
 		while s do
-			if not (keyword:sub(-5) == "guild" and IsOffer(lowered, e + 1)) then return true, keyword end
+			if not StartsInsideWord(lowered, keyword, s)
+				and not (keyword:sub(-5) == "guild" and IsOffer(lowered, e + 1)) then
+				return true, keyword
+			end
 			s, e = lowered:find(keyword, e + 1, true)
 		end
 		if MatchesDescribed(lowered, keyword) or MatchesAnyGuild(lowered, keyword) then return true, keyword end

@@ -78,13 +78,13 @@ function Bus.Publish(topic, ...)
 	end
 end
 
---- How many listeners a topic has (for tests and the suite page).
 --- Tells every surface to redraw: the `changed` topic. What the core and the members call instead of
 --- Recruiting's Controller.Notify, so a redraw does not depend on Recruiting being installed (3.0.0).
 function Bus.Changed()
 	Bus.Publish("changed")
 end
 
+--- How many listeners a topic has (for tests and the suite page).
 function Bus.Count(topic)
 	local list = listeners[topic]
 	return list and #list or 0

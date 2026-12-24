@@ -33,7 +33,9 @@ local POOLS = {
 	{ key = "welcomeTemplates", seeded = "welcomeSeeded" },
 	{ key = "welcomeGuildTemplates", seeded = "welcomeGuildSeeded" },
 	{ key = "welcomeGroupTemplates", seeded = "welcomeGroupSeeded" },
-	{ key = "welcomeRetired" },
+	-- not welcomeRetired (23 Dec 2026): that list is kept by channel, not in a row, so this setup always carried it empty
+	-- and emptied the retired lines of whoever took it. The Welcomer's setup carries it (Pipeline/WelcomerSetup.lua);
+	-- an older setup's empty one is no longer taken here.
 }
 
 --- A pitch as a setup carries it: its words and switches, never its counts.
@@ -60,40 +62,31 @@ function Setup.Collect(db)
 	return data
 end
 
---- One setting written through the settings store, so a value the rules refuse is refused here too.
---- A table setting the store does not check (the level bands) is copied in when the shapes agree.
-local function SetOne(db, path, value, refused)
-	if value == nil then return end
-	if type(value) == "table" then
-		local section, key = path:match("^(%w+)%.(%w+)$")
-		if section and type(db[section]) == "table" and type(db[section][key]) == "table" then
-			db[section][key] = Copy(value)
-		end
-		return
+--- Sorts one carried setting: a plain value goes to `values`, for the settings store, whose rules may refuse it. A
+--- table the store does not check (the level bands) is copied in here when the shapes agree. Returns how many were copied.
+local function TakeOne(db, section, key, value, values)
+	if type(value) ~= "table" then
+		if value ~= nil then values[section .. "." .. key] = value end
+		return 0
 	end
-	local ok = GK.Config.Set(path, value)
-	if not ok then refused[#refused + 1] = { path = path, value = value } end
+	if type(db[section]) ~= "table" or type(db[section][key]) ~= "table" then return 0 end
+	db[section][key] = Copy(value)
+	return 1
 end
 
 --- Takes a recruiter setup in. Returns the lines saying what changed.
 function Setup.Apply(db, data)
-	local refused = {}
-	local settings = 0
+	local values, copied = {}, 0
 	for k, v in pairs(type(data.pipeline) == "table" and data.pipeline or {}) do
-		if type(k) == "string" then SetOne(db, "pipeline." .. k, v, refused); settings = settings + 1 end
+		if type(k) == "string" then copied = copied + TakeOne(db, "pipeline", k, v, values) end
 	end
 	for _, k in ipairs(SCAN_KEYS) do
-		if type(data.scan) == "table" then SetOne(db, "scan." .. k, data.scan[k], refused); settings = settings + 1 end
+		if type(data.scan) == "table" then copied = copied + TakeOne(db, "scan", k, data.scan[k], values) end
 	end
 	for _, k in ipairs(LEDGER_KEYS) do
-		if type(data.ledger) == "table" then SetOne(db, "ledger." .. k, data.ledger[k], refused); settings = settings + 1 end
+		if type(data.ledger) == "table" then copied = copied + TakeOne(db, "ledger", k, data.ledger[k], values) end
 	end
-	-- a pair (lowest and highest) can be refused only because its other half was still the old one: once more
-	local again = refused
-	refused = {}
-	for _, r in ipairs(again) do
-		if not GK.Config.Set(r.path, r.value) then refused[#refused + 1] = r.path end
-	end
+	local written, refused = GK.Config.SetMany(values)
 	local pitches = 0
 	for _, pool in ipairs(POOLS) do
 		local list = type(data.pools) == "table" and data.pools[pool.key]
@@ -111,7 +104,7 @@ function Setup.Apply(db, data)
 		db.chatKeywordsSeeded = true
 	end
 	if type(data.chatWatchEnabled) == "boolean" then db.chatWatchEnabled = data.chatWatchEnabled end
-	local lines = { format(L["SETUP_RECRUITER_LINES"], pitches, settings - #refused) }
+	local lines = { format(L["SETUP_RECRUITER_LINES"], pitches, written + copied) }
 	if #refused > 0 then lines[#lines + 1] = format(L["SETUP_RECRUITER_REFUSED"], table.concat(refused, ", ")) end
 	return lines
 end

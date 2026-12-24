@@ -56,7 +56,7 @@ local tabButtons = {}
 local tabActiveBars = {}
 local dismissButton
 local strip, gateCheck, yesCheck, yesButton   -- the switch strip (2.5.10)
-local msgCheck, watchCheck                    -- Msg and Watch, as ticks (2.8.1)
+local msgCheck                                -- Msg, as a tick (2.8.1)
 local infoSkipCheck                           -- "Skip after Info" (3.1.0)
 
 -- What /gk diag counts for the queue (3.1.0, diagnostics by default): Info written to the ledger, Info presses
@@ -69,7 +69,6 @@ local function ProfileNow()
 	local clock = rawget(_G, "debugprofilestop")
 	return type(clock) == "function" and clock() or nil
 end
-local watchMode = false     -- Watch ticked: a row click adds to the watch list; this session only
 local rows = {}
 local activeTab = TAB_ALL
 local scrollTop = false      -- back to the top at the next draw (a tab change, 2.8.4)
@@ -917,11 +916,9 @@ function QueueFrame.SendFlyer(key)
 	return true
 end
 
---- Skips a specific queued candidate by key.
---- Adds a queue row's person to the watch list and takes the row away
---- (2.5.19). The reason is filled in on the Watch list page.
-function QueueFrame.WatchRow(key)
-	local candidate = FindCandidate(key)
+--- Adds a person to the watch list, and takes their row away when they have one (2.5.19). The reason is filled in
+--- on the Watch list page.
+function QueueFrame.WatchPerson(candidate)
 	if not candidate or not GK.WatchList then return false end
 	local entry, why = GK.WatchList.Add({
 		names = { candidate.name },
@@ -933,15 +930,23 @@ function QueueFrame.WatchRow(key)
 		if why then GK.Warn(why) end
 		return false
 	end
-	local resolvedKey = candidate.key or key
-	if replyTargetKey == key or replyTargetKey == resolvedKey then CloseReplyBar() end
-	-- WatchList.Add has already taken them out of the queue; a question row is separate.
-	RemoveQuestion(resolvedKey)
+	if candidate.key then
+		if replyTargetKey == candidate.key then CloseReplyBar() end
+		-- WatchList.Add has already taken them out of the queue; a question row is separate.
+		RemoveQuestion(candidate.key)
+	end
 	GK.Print(format(L["WATCH_ADDED"], candidate.name or "?"))
 	GK.Controller.Notify()
+	if GK.WhisperWindow then GK.WhisperWindow.Refresh() end -- their Watch button, when it is open on them
 	return true
 end
 
+--- The same for a row, by its key.
+function QueueFrame.WatchRow(key)
+	return QueueFrame.WatchPerson(FindCandidate(key))
+end
+
+--- Skips a specific queued candidate by key.
 function QueueFrame.SkipRow(key)
 	local candidate = FindCandidate(key)
 	if not candidate then return false end
@@ -1663,7 +1668,6 @@ RefreshStrip = function()
 	if not strip then return end
 	gateCheck:SetChecked(GK.Config.Get("pipeline.whisperGate") and true or false)
 	if msgCheck then msgCheck:SetChecked(QueueFrame.ClickToWhisper()) end
-	if watchCheck then watchCheck:SetChecked(watchMode) end
 	if infoSkipCheck then infoSkipCheck:SetChecked(QueueFrame.InfoThenSkip()) end
 	if not yesCheck then return end   -- Forever: no invite switch or button (2.5.11)
 	local next = GK.Config.Get("pipeline.yesInviteNext") ~= false
@@ -1861,32 +1865,32 @@ function QueueFrame.ClickToWhisper()
 	return GK.Config.Get("pipeline.clickToWhisper") ~= false
 end
 
---- The Watch tick (2.8.1): this session only.
-function QueueFrame.SetWatchMode(on)
-	watchMode = on and true or false
-	if watchCheck then watchCheck:SetChecked(watchMode) end
-	return watchMode
-end
-
--- reach-audit: queried by unit tests and wow-sim verification.
-function QueueFrame.WatchMode()
-	return watchMode
-end
-
---- A plain click on a row (2.8.1). Watch ticked: the person goes on the watch
---- list (and the row away, as the row's Watch did). Otherwise the whispers
---- open, and with Msg ticked a row the big button can whisper goes under it.
+--- A plain click on a row (2.8.1): the whispers open, and with Msg ticked a row the big button can whisper goes
+--- under it.
 function QueueFrame.ClickRow(key)
 	local c = FindCandidate(key)
 	if not c then return false end
-	if watchMode then
-		return QueueFrame.WatchRow(key)
-	end
 	if QueueFrame.ClickToWhisper() and RowModel(c).canWhisper then
 		GK.Queue.Prefer(c.key or key)
 		GK.Controller.Notify()
 	end
 	return QueueFrame.OpenWhispers(key)
+end
+
+--- A right-click on a row: a menu under the person's name with the watch list. The guild lead, 2026-12-23, of the
+--- Watch tick that made every click do it: "this watch is a bad ux ... shouldnt it be a button?". Watch acts on one
+--- person, so it is asked for on that person: here, and as a button in their whispers.
+function QueueFrame.OpenRowMenu(owner, key)
+	local c = FindCandidate(key)
+	if not c then return false end
+	local menu = rawget(_G, "MenuUtil")
+	if not (menu and menu.CreateContextMenu) or not RowModel(c).canWatch then return QueueFrame.ClickRow(key) end
+	if GameTooltip then GameTooltip:Hide() end
+	local ok = pcall(menu.CreateContextMenu, owner, function(_, root)
+		if root.CreateTitle then root:CreateTitle(c.name) end
+		root:CreateButton(L["QUEUE_WATCH_ADD"], function() QueueFrame.WatchPerson(c) end)
+	end)
+	return ok == true
 end
 
 --- How many whispers a row's tooltip shows.
@@ -2109,8 +2113,8 @@ local function BuildRowWidgets(row)
 	local whispW, whispRight = 0, invRight - invW
 
 	-- No Watch button (2.8.1): "these two in fact. make them check marks up
-	-- above next to the other two". The Watch tick in the strip makes a click
-	-- on a row put that person on the watch list.
+	-- above next to the other two". Since 2026-12-23 it is no tick either: the
+	-- row's right-click menu (OpenRowMenu) and a button in the whispers.
 	local watchW, watchRight = 0, whispRight - whispW
 
 	row.statusText = row.cells and row.cells.status or nil
@@ -2163,8 +2167,10 @@ local function BuildQueueListView()
 		build = function(row)
 			BuildRowWidgets(row)
 			-- Our own click and tooltip, over the list's.
-			row:SetScript("OnClick", function(self)
+			row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+			row:SetScript("OnClick", function(self, mouseButton)
 				if not self.key then return end
+				if mouseButton == "RightButton" then QueueFrame.OpenRowMenu(self, self.key) return end
 				if GK.API.IsShiftKeyDown() and self.item then
 					GK.InsertNameInChat(self.item.fullName or self.item.name)
 					return
@@ -2198,6 +2204,8 @@ local function BuildQueueListView()
 	emptyText:SetWordWrap(true)
 	emptyText:SetText(L["QUEUE_EMPTY"])
 end
+
+local OnClosed
 
 local function Build()
 	if frame then return true end
@@ -2235,6 +2243,8 @@ local function Build()
 	end)
 	frame:SetClampedToScreen(true)
 	frame:Hide()
+	frame:SetScript("OnHide", function() OnClosed() end)
+	GK.CloseOnEscape("GuildKeeperQueueFrame")
 
 	titleText = frame.TitleText
 		or (frame.TitleContainer and frame.TitleContainer.TitleText)
@@ -2307,12 +2317,8 @@ local function Build()
 		if box.SetHitRectInsets then box:SetHitRectInsets(0, -(width + 2), 0, 0) end
 		box:SetScript("OnClick", function(self)
 			local on = self:GetChecked() and true or false
-			if type(path) == "table" then
-				path.set(on)
-			else
-				local ok, reason = GK.Config.Set(path, on)
-				if not ok and reason then GK.Warn(reason) end
-			end
+			local ok, reason = GK.Config.Set(path, on)
+			if not ok and reason then GK.Warn(reason) end
 			GK.Controller.Notify()
 		end)
 		box:SetScript("OnEnter", function(self)
@@ -2347,18 +2353,14 @@ local function Build()
 		yesButton:Hide()
 	end
 
-	-- Msg and Watch (2.8.1), the row buttons he took off ("make them check
-	-- marks up above next to the other two"), as modes of a click on a row.
-	-- Msg (on, saved): the row clicked goes under the big button, which then
-	-- whispers it out of order, as the row's Msg did. Watch (off, this session
-	-- only, so it is never left on by mistake): each row clicked goes on the
-	-- watch list, as the row's Watch did.
+	-- Msg (2.8.1), a row button he took off ("make them check marks up above
+	-- next to the other two"), as a mode of a click on a row (on, saved): the
+	-- row clicked goes under the big button, which then whispers it out of
+	-- order, as the row's Msg did.
 	msgCheck = Switch("second line", "QUEUE_BTN_MSG", "QUEUE_MSG_MODE", "QUEUE_MSG_MODE_TIP",
 		"pipeline.clickToWhisper")
-	watchCheck = Switch(msgCheck, "QUEUE_BTN_WATCH", "QUEUE_WATCH_MODE", "QUEUE_WATCH_MODE_TIP",
-		{ set = function(on) QueueFrame.SetWatchMode(on) end })
 	-- "Skip after Info" (3.1.0, saved): his rule, a mode gets a visible control on the surface it affects.
-	infoSkipCheck = Switch(watchCheck, "QUEUE_INFO_SKIP", "QUEUE_INFO_SKIP_MODE", "QUEUE_INFO_SKIP_MODE_TIP",
+	infoSkipCheck = Switch(msgCheck, "QUEUE_INFO_SKIP", "QUEUE_INFO_SKIP_MODE", "QUEUE_INFO_SKIP_MODE_TIP",
 		"pipeline.infoThenSkip")
 
 	body = frame.Inset
@@ -2568,14 +2570,20 @@ function QueueFrame.Show()
 	return true
 end
 
-function QueueFrame.Hide()
-	if not frame then return false end
+--- What closing the window ends, whichever way it was closed: its X, a command, or Escape, for which the game hides
+--- the frame itself. Hidden with the whole interface (Alt+Z), it is still open, and a reply being typed stays.
+OnClosed = function()
+	if frame:IsShown() then return end
 	StopAgeTicker()
 	if sizing then
 		sizing = false
 		if frame.StopMovingOrSizing then frame:StopMovingOrSizing() end
 	end
 	CloseReplyBar()
+end
+
+function QueueFrame.Hide()
+	if not frame then return false end
 	frame:Hide()
 	return true
 end
@@ -2622,7 +2630,6 @@ function QueueFrame.Widgets()
 		strip       = strip,
 		gateCheck   = gateCheck,
 		msgCheck    = msgCheck,
-		watchCheck  = watchCheck,
 		infoSkipCheck = infoSkipCheck,
 		yesCheck    = yesCheck,
 		yesButton   = yesButton,
